@@ -857,7 +857,7 @@ struct Args {
     /// Draw at most 15 frames per second between loading covers. Simulation stays active.
     #[arg(long, requires = "pilot", conflicts_with_all = ["screenshot", "timelapse", "frame_json"])]
     pilot_low_render: bool,
-    /// Run bounded 60 Hz simulation ticks at the requested pilot speed (1 to 4).
+    /// Run bounded 60 Hz simulation ticks at the requested pilot speed (1 to 12).
     #[arg(long, requires = "pilot", value_parser = pilot_frame::parse_speed)]
     pilot_speed: Option<f64>,
     /// Walking speed of --npc-travel NPCs, game units per second.

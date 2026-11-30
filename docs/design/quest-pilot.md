@@ -47,7 +47,7 @@ The pilot's performance options can be used independently.
 - `--pilot-low-render` draws up to 15 frames per second during play and draws at the
   usual cadence while a loading cover is up. Asset uploads and pipeline compilation
   continue between draws. The player still moves and targets through the simulation.
-- `--pilot-speed N` accepts speeds from 1 to 4, including fractions. Above 1, the main
+- `--pilot-speed N` accepts speeds from 1 to 12, including fractions. Above 1, the main
   schedule runs multiple 1/60 s steps between render extractions. During loading it
   runs one step per outer frame so the renderer and streamers can release the cover.
   Pilot waits and deadlines use the fixed-step clock. The requested speed assumes

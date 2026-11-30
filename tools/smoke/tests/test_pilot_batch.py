@@ -108,8 +108,9 @@ class PilotOptions(unittest.TestCase):
                 self.assertEqual(game_cmd[:3], ["nice", "-n", "10"])
 
     def test_invalid_speed_values(self):
-        self.assertEqual(batch.pilot_speed("2.5"), 2.5)
-        for text in ("NaN", "Infinity", "0", "4.01", "bad"):
+        for text, speed in (("2.5", 2.5), ("6", 6.0), ("8", 8.0), ("12", 12.0)):
+            self.assertEqual(batch.pilot_speed(text), speed)
+        for text in ("NaN", "Infinity", "0", "12.01", "bad"):
             with self.subTest(text=text), self.assertRaises(argparse.ArgumentTypeError):
                 batch.pilot_speed(text)
 

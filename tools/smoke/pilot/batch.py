@@ -146,13 +146,17 @@ def launch_command(cmd: list[str], low_load: bool) -> tuple[list[str], dict]:
     return ["nice", "-n", "10", *cmd], {}
 
 
+MAX_SPEED = 12
+
+
 def pilot_speed(text: str) -> float:
+    message = f"speed must be a number from 1 to {MAX_SPEED}"
     try:
         speed = float(text)
     except ValueError as error:
-        raise argparse.ArgumentTypeError("speed must be a number from 1 to 4") from error
-    if not 1 <= speed <= 4:
-        raise argparse.ArgumentTypeError("speed must be a number from 1 to 4")
+        raise argparse.ArgumentTypeError(message) from error
+    if not 1 <= speed <= MAX_SPEED:
+        raise argparse.ArgumentTypeError(message)
     return speed
 
 
@@ -336,7 +340,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--low-load", action="store_true", help="reduce rendering settings and lower game and trace process priority")
     ap.add_argument("--fast-voice", action="store_true", help="shorten the pilot's silent dialogue")
     ap.add_argument("--low-render", action="store_true", help="draw fewer frames without slowing pilot ticks")
-    ap.add_argument("--speed", type=pilot_speed, help="pilot simulation multiplier from 1 to 4")
+    ap.add_argument("--speed", type=pilot_speed, help=f"pilot simulation multiplier from 1 to {MAX_SPEED}")
     ap.add_argument("--fast", action="store_true", help="enable low load, fast voice, low render and 2x speed (overridable with --speed)")
     ap.add_argument("--window-at", default="", help="where the game window's top-left corner goes, X,Y on the desktop (a batch each its own place)")
     ap.add_argument("--start", default="pilot-after-intro", help="save to start each chain from (in <home>/saves); empty for a new game. A named save that is missing stops the batch")
