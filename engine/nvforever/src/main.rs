@@ -157,6 +157,7 @@ mod memory_budget;
 mod wine;
 mod gpu_poll;
 mod pilot;
+mod pilot_frame;
 mod pipeline_gate;
 mod pipeline_disk_cache;
 mod pipeline_prewarm;
@@ -839,8 +840,8 @@ struct Args {
     /// The game's state goes through a save and a load before each milestone is read.
     #[arg(long, requires = "pilot")]
     pilot_save_load: bool,
-    /// The run ends after this many minutes of real time, with the report written (a
-    /// game's own `--run-seconds` does not count time in menus and dialogue).
+    /// End the run and write the report after this many minutes on the pilot clock.
+    /// This is real time by default and fixed-step time with `--pilot-speed`.
     #[arg(long, requires = "pilot")]
     pilot_minutes: Option<f64>,
     /// The first chain begins at this step (0-based), from the game's state as loaded: a
@@ -850,6 +851,15 @@ struct Args {
     /// Where the pilot writes its report (`fnv.pilot.report/1`).
     #[arg(long, requires = "pilot")]
     pilot_out: Option<PathBuf>,
+    /// Shorten spoken responses to 50 ms under the silent quest pilot.
+    #[arg(long, requires_all = ["pilot", "no_voice"])]
+    pilot_fast_voice: bool,
+    /// Draw at most 15 frames per second between loading covers. Simulation stays active.
+    #[arg(long, requires = "pilot", conflicts_with_all = ["screenshot", "timelapse", "frame_json"])]
+    pilot_low_render: bool,
+    /// Run bounded 60 Hz simulation ticks at the requested pilot speed (1 to 4).
+    #[arg(long, requires = "pilot", value_parser = pilot_frame::parse_speed)]
+    pilot_speed: Option<f64>,
     /// Walking speed of --npc-travel NPCs, game units per second.
     #[arg(long, default_value_t = nav::WALK_SPEED)]
     npc_speed: f32,
@@ -2066,6 +2076,16 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     if let Some(file) = args.handoff.as_deref() {
         handoff::before_gpu(file);
     }
+    let pilot_speed = args.pilot_speed.filter(|speed| *speed > 1.0);
+    let pace_pilot = pilot_speed.is_some() || args.pilot_low_render;
+    let frame_pace = frame_pace::FramePace {
+        sync: if args.log_frame_times.is_none() && !benchmarking && !pace_pilot {
+            frame_pace::DisplaySync::Vsync
+        } else {
+            frame_pace::DisplaySync::Off
+        },
+        cap: args.frame_cap.unwrap_or(if pace_pilot { pilot_frame::FRAME_CAP } else { 0 }),
+    };
     let mut app = App::new();
     // A command for an entity that is gone is logged, not fatal (stray_commands.rs).
     app.set_error_handler(stray_commands::handler);
@@ -2270,7 +2290,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .add_plugins(perf_overlay::PerfOverlayPlugin(args.fps, play.is_some().then(|| settings::given_switches(&args, &command_line()))))
     // Vsync as Bevy's default, off while frame times are measured; no frame-rate cap unless
     // --frame-cap asks for one (a measuring run only: the page's row decides otherwise).
-    .add_plugins(frame_pace::FramePacePlugin(frame_pace::FramePace { sync: if args.log_frame_times.is_none() && !benchmarking { frame_pace::DisplaySync::Vsync } else { frame_pace::DisplaySync::Off }, cap: args.frame_cap.unwrap_or(0) }))
+    .add_plugins(frame_pace::FramePacePlugin(frame_pace))
     .add_plugins(anti_lag::AntiLagPlugin(args.latency_reduction))
     // Defaults snapshots this command-line/default choice before apply_stored reads the INI.
     .add_plugins(frame_gen::FrameGenPlugin(args.frame_generation.unwrap_or_default()))
@@ -2467,7 +2487,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     if args.no_messages {
         app.insert_resource(nvf_play::script::NoMessages);
     }
-    app.insert_resource(nvf_play::voice::VoiceSettings { play: !args.no_voice, volume: args.voice_volume, ..Default::default() });
+    app.insert_resource(nvf_play::voice::VoiceSettings { play: !args.no_voice, volume: args.voice_volume, fast_silent: args.pilot_fast_voice, ..Default::default() });
     app.insert_resource(nvf_play::sfx::SfxSettings { play: !args.no_sound, reverb: !args.no_reverb, ..Default::default() });
     app.insert_resource(nvf_play::combat::HitMarks { show: args.hit_markers });
     if args.god {
@@ -2708,6 +2728,12 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     }
     if !args.pilot.is_empty() {
         app.add_plugins(pilot::PilotPlugin { chains: args.pilot.clone(), expect: args.pilot_expect.clone(), out: args.pilot_out.clone(), campaign: args.pilot_campaign, set_given: args.pilot_given, god: !args.pilot_no_god, known: args.pilot_known.clone(), save_load: args.pilot_save_load, minutes: args.pilot_minutes, from: args.pilot_from });
+        if args.pilot_low_render {
+            pilot_frame::install_low_render(&mut app);
+        }
+        if let Some(speed) = pilot_speed {
+            pilot_frame::install_speed(&mut app, speed);
+        }
     }
     if let Some(n) = nav_state {
         let follow = n.follow;

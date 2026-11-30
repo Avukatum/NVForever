@@ -2276,6 +2276,7 @@ type ScreenAndMenus<'w, 's> = (
     Res<'w, crate::pause::Page>,
     ResMut<'w, crate::tiles::mods::ModsPage>,
     Option<Res<'w, crate::main_menu::MainMenuStart>>,
+    Option<Res<'w, crate::voice::VoiceSettings>>,
 );
 
 /// Whether the runtime waits, its data ready or not: held, or with the main menu still to
@@ -2323,7 +2324,7 @@ pub(crate) fn run_scripts(
     mut used: MessageReader<ItemUsed>,
     (mut sit, mut terminals, mut doors, mut refused, pending_engine, joining, tweak_settings): UsesAndLoads,
     paused: Res<crate::pause::Paused>,
-    (mut screen, bindings, tiles, page, mut mods_ticks, menu_to_open): ScreenAndMenus,
+    (mut screen, bindings, tiles, page, mut mods_ticks, menu_to_open, voice): ScreenAndMenus,
 ) {
     // Items the player used up in the inventory menu (the menu already removed them),
     // kept until the runtime runs.
@@ -2349,6 +2350,7 @@ pub(crate) fn run_scripts(
                 let mut rt = Runtime::new(data, &mut sim, st.new_game, play.0.packages, tweaks);
                 // A save loaded later keeps the game's configuration (`Runtime::restore_save`).
                 rt.game.cfg.answer_ok_boxes = st.no_messages;
+                rt.game.cfg.fast_silent_voice = voice.is_some_and(|settings| settings.fast_silent);
                 rt.start = st.start.clone();
                 // Before any script runs, so the restart's and the load's questions count.
                 if crate::mod_log::on() {

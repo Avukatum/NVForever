@@ -26,8 +26,8 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
-import re
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -136,7 +136,54 @@ def for_load_order(chain: Path, out: Path, order: list[str]) -> Path:
     return dst
 
 
-def headless_trace(chain: Path, out: Path, fnvtool: Path, data: Path) -> Path | None:
+def launch_command(cmd: list[str], low_load: bool) -> tuple[list[str], dict]:
+    """Lower the child's priority without changing the batch's own priority."""
+    if not low_load:
+        return cmd, {}
+    if os.name == "nt":
+        return cmd, {"creationflags": subprocess.BELOW_NORMAL_PRIORITY_CLASS}
+    # preexec_fn is unsafe with the batch's thread pool. nice execs the tool in the child.
+    return ["nice", "-n", "10", *cmd], {}
+
+
+def pilot_speed(text: str) -> float:
+    try:
+        speed = float(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("speed must be a number from 1 to 4") from error
+    if not 1 <= speed <= 4:
+        raise argparse.ArgumentTypeError("speed must be a number from 1 to 4")
+    return speed
+
+
+def pilot_options(args: argparse.Namespace, home: Path) -> list[str]:
+    low_load = getattr(args, "low_load", False)
+    size = getattr(args, "size", None)
+    if size is None:
+        size = "320x180" if low_load else "640x360"
+    speed = getattr(args, "speed", None)
+    options = ["--size", size] if size else []
+    if low_load:
+        options += ["--graphics", "vanilla", "--no-sun-shadows", "--no-grass", "--no-lod"]
+        # This home belongs to the low-load job. Keep its bootstrap settings predictable
+        # across repeated jobs even if a chain changed a graphics setting in the last run.
+        (home / "NVForever.ini").write_text(
+            "[Settings]\nanti-aliasing=Off\nsun-shadows=Off\nlight-shadows=Off\n"
+            "ambient-occlusion=Off\nbloom=0\nglow=0\nvolumetric-clouds=Off\n"
+            "upscaler=Off\nframe-generation=Off\nvoice=0\n"
+            + ("frame-cap=60\ndisplay-sync=off\n" if speed and speed > 1 else "frame-cap=60\n"),
+            encoding="utf-8",
+        )
+    if getattr(args, "fast_voice", False):
+        options.append("--pilot-fast-voice")
+    if getattr(args, "low_render", False):
+        options.append("--pilot-low-render")
+    if speed is not None:
+        options += ["--pilot-speed", str(speed)]
+    return options
+
+
+def headless_trace(chain: Path, out: Path, fnvtool: Path, data: Path, low_load: bool = False) -> Path | None:
     """The chain's headless trace, made again when the chain or fnvtool is newer."""
     trace = out / "traces" / f"{name_of(chain)}.trace.json"
     newest = max(chain.stat().st_mtime, fnvtool.stat().st_mtime)
@@ -147,8 +194,9 @@ def headless_trace(chain: Path, out: Path, fnvtool: Path, data: Path) -> Path | 
     # otherwise.
     plugins = json.loads(chain.read_text(encoding="utf-8")).get("plugins") or ["FalloutNV.esm"]
     cmd = [str(fnvtool), "script", "run", str(data), *plugins, "--schema", str(REPO / "schemas" / "fnv"), "--actions", str(chain)]
+    cmd, priority = launch_command(cmd, low_load)
     with open(trace, "w", encoding="utf-8") as f:
-        code = subprocess.run(cmd, stdout=f, stderr=subprocess.DEVNULL, cwd=REPO).returncode
+        code = subprocess.run(cmd, stdout=f, stderr=subprocess.DEVNULL, cwd=REPO, **priority).returncode
     return trace if code == 0 else None
 
 
@@ -170,9 +218,10 @@ def run_one(chain: Path, args: argparse.Namespace, slot: int) -> dict:
     order = load_order(args)
     if order:
         chain = for_load_order(chain, out, order)
-    trace = headless_trace(chain, out, Path(args.fnvtool), Path(args.data))
+    low_load = getattr(args, "low_load", False)
+    trace = headless_trace(chain, out, Path(args.fnvtool), Path(args.data), low_load)
     # A home of its own for each slot, with the start save in it.
-    home = Path(args.home) / f"batch-{slot}"
+    home = Path(args.home) / (f"batch-low-load-{slot}" if low_load else f"batch-{slot}")
     saves = home / "saves"
     saves.mkdir(parents=True, exist_ok=True)
     start = Path(args.home) / "saves" / f"{args.start}.nvfsave"
@@ -180,8 +229,7 @@ def run_one(chain: Path, args: argparse.Namespace, slot: int) -> dict:
         shutil.copy2(start, saves / start.name)
     cmd = [str(args.exe), "--data", str(args.data), "--play", "--no-voice", "--no-music", "--run-seconds", str(args.minutes * 60)]
     # A small window, placed, so several batches can be watched side by side.
-    if getattr(args, "size", ""):
-        cmd += ["--size", args.size]
+    cmd += pilot_options(args, home)
     if getattr(args, "window_at", ""):
         cmd += [f"--window-at={args.window_at}"]
     # A chain that names its own start ("save": the intro and new-game chains) begins there:
@@ -208,10 +256,11 @@ def run_one(chain: Path, args: argparse.Namespace, slot: int) -> dict:
     env = dict(os.environ, NVFOREVER_HOME=str(home), **AIDS)
     env.pop("NVF_REPORTS", None)
     report.unlink(missing_ok=True)
+    cmd, priority = launch_command(cmd, low_load)
     began = time.monotonic()
     with open(log, "w", encoding="utf-8", errors="replace") as f:
         try:
-            code = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, env=env, timeout=args.minutes * 60 + 300).returncode
+            code = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, env=env, timeout=args.minutes * 60 + 300, **priority).returncode
         except subprocess.TimeoutExpired:
             code = None
     facts = {"chain": name, "exit": code, "seconds": round(time.monotonic() - began), "trace": bool(trace), "log": str(log)}
@@ -283,7 +332,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--data", required=True)
     ap.add_argument("--fnvtool", required=True)
     ap.add_argument("--home", required=True, help="the pilot's NVForever home (never the player's): holds the start save")
-    ap.add_argument("--size", default="640x360", help="the game window's size, WxH (small, to watch several batches at once); empty for the game's own")
+    ap.add_argument("--size", help="window size, WxH (default 640x360, or 320x180 with --low-load); empty for the game's own")
+    ap.add_argument("--low-load", action="store_true", help="reduce rendering settings and lower game and trace process priority")
+    ap.add_argument("--fast-voice", action="store_true", help="shorten the pilot's silent dialogue")
+    ap.add_argument("--low-render", action="store_true", help="draw fewer frames without slowing pilot ticks")
+    ap.add_argument("--speed", type=pilot_speed, help="pilot simulation multiplier from 1 to 4")
+    ap.add_argument("--fast", action="store_true", help="enable low load, fast voice, low render and 2x speed (overridable with --speed)")
     ap.add_argument("--window-at", default="", help="where the game window's top-left corner goes, X,Y on the desktop (a batch each its own place)")
     ap.add_argument("--start", default="pilot-after-intro", help="save to start each chain from (in <home>/saves); empty for a new game. A named save that is missing stops the batch")
     ap.add_argument("--out", default=str(REPO / "target" / "pilot-batch"))
@@ -296,6 +350,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--plugins-file", help="a load order of its own, one plugin a line (a mod list merged by mo2_merge.py: Tale of Two Wastelands); the chains' FormIDs are moved to it")
     ap.add_argument("--resume", action="store_true", help="keep the chains that already have a report in --out; run the others")
     args = ap.parse_args(argv)
+    if args.fast:
+        args.low_load = args.fast_voice = args.low_render = True
+        if args.speed is None:
+            args.speed = 2.0
     # A missing start save once let a batch fall back to a new game without a word: every
     # chain then began in Doc Mitchell's house with the controls held (2026-11-17).
     if args.start and not (Path(args.home) / "saves" / f"{args.start}.nvfsave").exists():

@@ -1,8 +1,11 @@
 """The quest pilot's batch runner (tools/smoke/pilot/batch.py): chain picking and the summary."""
 
+import argparse
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parents[1] / "pilot"
 sys.path.insert(0, str(HERE))
@@ -48,6 +51,67 @@ class LoadOrder(unittest.TestCase):
 
     def test_a_plugin_missing_from_the_order_keeps_its_ids(self):
         self.assertEqual(batch.remap_ids("0x01000001", [0, None]), "0x01000001")
+
+
+class PilotOptions(unittest.TestCase):
+    def test_default_window_and_no_ini(self):
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw)
+            self.assertEqual(batch.pilot_options(argparse.Namespace(), home), ["--size", "640x360"])
+            self.assertFalse((home / "NVForever.ini").exists())
+
+    def test_low_load_and_explicit_size(self):
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw)
+            flags = batch.pilot_options(argparse.Namespace(low_load=True), home)
+            self.assertEqual(flags, ["--size", "320x180", "--graphics", "vanilla", "--no-sun-shadows", "--no-grass", "--no-lod"])
+            args = argparse.Namespace(size="", low_load=True, fast_voice=True, low_render=True, speed=3.5)
+            self.assertEqual(batch.pilot_options(args, home), flags[2:] + ["--pilot-fast-voice", "--pilot-low-render", "--pilot-speed", "3.5"])
+            ini = (home / "NVForever.ini").read_text(encoding="utf-8")
+            self.assertIn("anti-aliasing=Off\n", ini)
+            self.assertIn("display-sync=off\n", ini)
+
+    def test_low_load_child_priority(self):
+        cmd = ["tool", "argument"]
+        fallback = patch.object(batch.subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0x4000, create=True)
+        with fallback, patch.object(batch.os, "name", "nt"):
+            self.assertEqual(batch.launch_command(cmd, True), (cmd, {"creationflags": 0x4000}))
+        with patch.object(batch.os, "name", "posix"):
+            self.assertEqual(batch.launch_command(cmd, True), (["nice", "-n", "10", *cmd], {}))
+            self.assertEqual(batch.launch_command(cmd, False), (cmd, {}))
+
+    def test_combo_passes_flags_to_the_game_and_both_children_get_priority(self):
+        with tempfile.TemporaryDirectory() as raw, patch.object(batch.subprocess, "run") as run:
+            home = Path(raw).resolve()
+            trace_exe = home / "trace"
+            trace_exe.touch()
+            run.return_value.returncode = 0
+            code = batch.main([
+                "--exe", "game", "--fnvtool", str(trace_exe), "--data", "data", "--home", str(home),
+                "--start=", "--only", "intro", "--out", str(home / "out"), "--fast",
+            ])
+            self.assertEqual(code, 0)
+            self.assertEqual(run.call_count, 2)
+            trace, game = run.call_args_list
+            game_cmd = game.args[0]
+            self.assertIn("--pilot-fast-voice", game_cmd)
+            self.assertIn("--pilot-low-render", game_cmd)
+            self.assertEqual(game_cmd[game_cmd.index("--pilot-speed") + 1], "2.0")
+            job_home = Path(game.kwargs["env"]["NVFOREVER_HOME"])
+            self.assertTrue((job_home / "NVForever.ini").is_file())
+            self.assertFalse((home / "NVForever.ini").exists())
+            if sys.platform == "win32":
+                self.assertEqual(trace.kwargs["creationflags"], game.kwargs["creationflags"])
+                self.assertEqual(game.kwargs["creationflags"], 0x4000)
+            else:
+                self.assertEqual(trace.args[0][:3], game_cmd[:3])
+                self.assertEqual(game_cmd[:3], ["nice", "-n", "10"])
+
+    def test_invalid_speed_values(self):
+        self.assertEqual(batch.pilot_speed("2.5"), 2.5)
+        for text in ("NaN", "Infinity", "0", "4.01", "bad"):
+            with self.subTest(text=text), self.assertRaises(argparse.ArgumentTypeError):
+                batch.pilot_speed(text)
 
 
 class Summary(unittest.TestCase):
