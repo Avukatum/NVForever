@@ -1,6 +1,8 @@
 """The quest pilot's batch runner (tools/smoke/pilot/batch.py): chain picking and the summary."""
 
 import argparse
+import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -37,6 +39,90 @@ class StartSave(unittest.TestCase):
             code = batch.main(["--exe", "x", "--data", "x", "--fnvtool", "x", "--home", home, "--only", "intro", "--out", home])
         self.assertEqual(code, 2, "no game is started from a new game in its place")
         self.assertIn("no start save", err.getvalue())
+
+
+class ProcessReuse(unittest.TestCase):
+    def test_chunks_share_a_save_and_leave_new_games_on_the_cold_path(self):
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw)
+            saves = home / "saves"
+            saves.mkdir()
+            common = saves / "common.nvfsave"
+            common.touch()
+            (saves / "other.nvfsave").touch()
+            chains = []
+            for index, save in enumerate([None, None, None, "other", "intro", None]):
+                chain = home / f"{index}.actions.json"
+                chain.write_text(json.dumps({"save": save}), encoding="utf-8")
+                chains.append(chain)
+            groups = batch.reuse_chunks(chains, argparse.Namespace(home=raw, start="common", chunk_size=2))
+            self.assertEqual(groups, [(common, chains[:2]), (common, chains[2:3]),
+                                      (saves / "other.nvfsave", chains[3:4]), (None, chains[4:5]),
+                                      (common, chains[5:])])
+
+    def test_crash_preserves_completed_report_and_resumes_at_the_following_chain(self):
+        self.check_restart("raise SystemExit(7)", "exited with code 7")
+
+    def test_timeout_kills_worker_and_resumes_at_the_following_chain(self):
+        self.check_restart("time.sleep(60)", "timed out")
+
+    def test_partial_report_accounts_for_the_worker_exit(self):
+        self.check_restart(
+            'Path(entry["out"]).write_text(json.dumps({"format":"fnv.pilot.report/1",'
+            '"findings":[{"kind":"run_ended"}]})); raise SystemExit(0)',
+            "ended on this chain (run_ended)",
+        )
+
+    def check_restart(self, failure, message):
+        fake_game = """
+import json, sys, time
+from pathlib import Path
+for entry in json.loads(Path(sys.argv[1]).read_text())["chains"]:
+    if entry["name"] == "broken":
+        FAILURE
+    path = Path(entry["out"])
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"format": "fnv.pilot.report/1", "steps": []}))
+    temporary.replace(path)
+""".replace("FAILURE", failure)
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw)
+            start = home / "common.nvfsave"
+            start.write_bytes(b"immutable start")
+            names = ("clean", "broken", "remaining")
+            chains = [home / f"{name}.actions.json" for name in names]
+            for chain in chains:
+                chain.write_text("{}", encoding="utf-8")
+            args = argparse.Namespace(out=str(home / "out"), home=raw, exe="game", data="Data", fnvtool="trace",
+                                      low_load=False, window_at="", save_load=False, minutes=4, speed=4.0,
+                                      fast_voice=True, low_render=True)
+            spawn = subprocess.Popen
+            run = batch.run_worker
+            manifests = []
+
+            def launch(cmd, **options):
+                manifest = Path(cmd[-1])
+                contents = json.loads(manifest.read_text(encoding="utf-8"))
+                manifests.append([entry["name"] for entry in contents["chains"]])
+                staged = Path(contents["start_save"])
+                self.assertEqual(staged.read_bytes(), start.read_bytes())
+                self.assertNotIn("saves", staged.relative_to(home).parts)
+                self.assertEqual(cmd[cmd.index("--pilot-speed") + 1], "4.0")
+                return spawn([sys.executable, "-c", fake_game, str(manifest)], **options)
+
+            def short_budget(cmd, jobs, _budget, log, **options):
+                return run(cmd, jobs, 1, log, **options)
+
+            with patch.object(batch, "headless_trace", return_value=None), \
+                    patch.object(batch.subprocess, "Popen", side_effect=launch), \
+                    patch.object(batch, "run_worker", side_effect=short_budget):
+                results = batch.run_chunk(start, chains, args, 0)
+            self.assertEqual(manifests, [list(names), ["remaining"]])
+            self.assertEqual([row["chain"] for row in results], list(names))
+            self.assertIn("report", results[0])
+            self.assertIn(message, results[1]["error"])
+            self.assertIn("report", results[2])
+            self.assertEqual(start.read_bytes(), b"immutable start")
 
 
 class LoadOrder(unittest.TestCase):

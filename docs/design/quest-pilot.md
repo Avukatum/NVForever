@@ -138,6 +138,12 @@ Use `--fast-voice`, `--low-render`, and `--speed N` to pass the individual engin
 options. `--fast` enables them together with `--low-load` at 2×. An explicit
 `--speed` overrides the combo's multiplier.
 
+`batch.py --reuse-process --chunk-size 16` groups chains that use the same start save.
+Each worker starts once, then restores that save between chains while keeping decoded
+assets and the renderer warm. The worker writes each report atomically. If it crashes or
+reaches a chain's wall-clock deadline, the batch records the affected chain and starts a
+fresh worker for the rest. Chains that need a new game get their own process.
+
 A mod list (Tale of Two Wastelands, #2761): `tools/smoke/pilot/mo2_merge.py --instance <MO2 folder>
 --profile <name> --out <folder>` writes the profile merged into a game folder of its own as hard
 links (the game and the mods are never written) and its `plugins.txt`; then `batch.py --data

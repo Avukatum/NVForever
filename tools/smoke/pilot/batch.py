@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import itertools
 import json
 import os
 import re
@@ -33,6 +34,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 REPO = Path(__file__).resolve().parents[3]
 CHAINS = REPO / "crates" / "fnv-game" / "walkthrough"
@@ -211,6 +213,156 @@ def load_order(args: argparse.Namespace) -> list[str]:
     return [line.strip() for line in Path(args.plugins_file).read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]
 
 
+def chain_start(chain: Path, args: argparse.Namespace) -> Path | None:
+    try:
+        own = json.loads(chain.read_text(encoding="utf-8")).get("save")
+    except (OSError, ValueError, AttributeError):
+        # Preparation reports the error for this chain without losing its neighbours.
+        own = None
+    name = own or args.start
+    path = Path(args.home) / "saves" / f"{name}.nvfsave"
+    return path if name and path.is_file() else None
+
+
+def reuse_chunks(todo: list[Path], args: argparse.Namespace) -> list[tuple[Path | None, list[Path]]]:
+    chunks = []
+    for start, group in itertools.groupby(todo, lambda chain: chain_start(chain, args)):
+        # A new game has no immutable save to restore. Keep its ordinary launch.
+        while chunk := list(itertools.islice(group, args.chunk_size if start else 1)):
+            chunks.append((start, chunk))
+    return chunks
+
+
+class ReuseJob(NamedTuple):
+    name: str
+    chain: Path
+    expect: Path | None
+    report: Path
+
+
+def job_environment(home: Path) -> dict[str, str]:
+    env = dict(os.environ, NVFOREVER_HOME=str(home), **AIDS)
+    env.pop("NVF_REPORTS", None)
+    return env
+
+
+def run_worker(cmd: list[str], jobs: list[ReuseJob], budget: float, log: Path, **options) -> list[dict]:
+    """Consume reports in order, with one wall deadline per unfinished chain."""
+    results = []
+    began = time.monotonic()
+    with log.open("w", encoding="utf-8", errors="replace") as stream:
+        try:
+            with subprocess.Popen(cmd, stdout=stream, stderr=subprocess.STDOUT, **options) as process:
+                stopped_after_report = False
+                while len(results) < len(jobs):
+                    code = process.poll()
+                    job = jobs[len(results)]
+                    now = time.monotonic()
+                    facts = {"chain": job.name, "exit": code, "seconds": round(now - began), "trace": bool(job.expect), "log": str(log)}
+                    if job.report.is_file():
+                        stopped = None
+                        try:
+                            report = json.loads(job.report.read_text(encoding="utf-8"))
+                            if report.get("format") != "fnv.pilot.report/1":
+                                raise ValueError("unexpected pilot report format")
+                            stopped = next((f["kind"] for f in report.get("findings", [])
+                                            if f["kind"] in ("run_ended", "pilot_held")), None)
+                            facts["report"] = report
+                        except (OSError, ValueError, AttributeError, KeyError, TypeError) as error:
+                            facts["error"] = f"report unreadable: {error}"
+                        if stopped or stopped_after_report:
+                            facts["error"] = f"reuse worker ended on this chain ({stopped})"
+                        results.append(facts)
+                        if stopped:
+                            break
+                        began = now
+                        continue
+                    if code is not None:
+                        facts["error"] = f"no report (reuse worker exited with code {code})"
+                    elif now - began >= budget:
+                        process.kill()
+                        process.wait()
+                        # The atomic rename can land between the earlier poll and the kill.
+                        if job.report.is_file():
+                            stopped_after_report = True
+                            continue
+                        facts["error"] = "no report (reuse worker timed out on this chain)"
+                    else:
+                        time.sleep(min(0.1, budget - (now - began)))
+                        continue
+                    results.append(facts)
+                    break
+                if process.poll() is None:
+                    try:
+                        process.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+        except OSError as error:
+            if len(results) < len(jobs):
+                job = jobs[len(results)]
+                results.append({"chain": job.name, "exit": None, "seconds": round(time.monotonic() - began),
+                                "trace": bool(job.expect), "log": str(log), "error": f"reuse worker: {error}"})
+    return results
+
+
+def run_chunk(start: Path | None, chains: list[Path], args: argparse.Namespace, slot: int) -> list[dict]:
+    if start is None:
+        try:
+            return [run_one(chains[0], args, slot)]
+        except (OSError, ValueError, AttributeError) as error:
+            return [{"chain": name_of(chains[0]), "exit": None, "seconds": 0, "trace": False,
+                     "error": f"could not prepare chain: {error}"}]
+    out = Path(args.out).resolve()
+    home = (Path(args.home) / f"batch-reuse-{slot}").resolve()
+    home.mkdir(parents=True, exist_ok=True)
+    # The worker writes ordinary saves under its own home. The immutable input lives
+    # beside that directory, so no autosave, quicksave or campaign save can replace it.
+    source = home / "input" / start.name
+    source.parent.mkdir(exist_ok=True)
+    shutil.copyfile(start, source)
+    for folder in ("reports", "logs", "manifests"):
+        (out / folder).mkdir(parents=True, exist_ok=True)
+    order = load_order(args)
+    jobs = []
+    results = []
+    for chain in chains:
+        name = name_of(chain)
+        report = out / "reports" / f"{name}.report.json"
+        report.unlink(missing_ok=True)
+        try:
+            resolved = for_load_order(chain, out, order) if order else chain
+            trace = headless_trace(resolved, out, Path(args.fnvtool), Path(args.data), args.low_load)
+            jobs.append(ReuseJob(name, resolved.resolve(), trace, report))
+        except (OSError, ValueError, AttributeError) as error:
+            results.append({"chain": name, "exit": None, "seconds": 0, "trace": False,
+                            "error": f"could not prepare chain: {error}"})
+    cmd = [str(args.exe), "--data", str(args.data), "--play", "--no-voice", "--no-music"]
+    cmd += pilot_options(args, home)
+    if args.window_at:
+        cmd += [f"--window-at={args.window_at}"]
+    if order:
+        cmd += ["--plugins", *order]
+    if args.save_load:
+        cmd += ["--pilot-save-load"]
+    known = Path(__file__).with_name("known-differences.json")
+    if known.exists():
+        cmd += ["--pilot-known", str(known)]
+    cmd, priority = launch_command(cmd, args.low_load)
+    while jobs:
+        worker = f"reuse-{slot}-{jobs[0].name}"
+        manifest = out / "manifests" / f"{worker}.json"
+        manifest.write_text(json.dumps({"start_save": str(source), "chains": [
+            {"name": job.name, "chain": str(job.chain), "expect": str(job.expect) if job.expect else None,
+             "out": str(job.report), "minutes": args.minutes} for job in jobs
+        ]}, indent=1), encoding="utf-8")
+        completed = run_worker([*cmd, "--pilot-batch", str(manifest)], jobs, args.minutes * 60,
+                               out / "logs" / f"{worker}.log", env=job_environment(home), **priority)
+        results.extend(completed)
+        jobs = jobs[len(completed):]
+    return results
+
+
 def run_one(chain: Path, args: argparse.Namespace, slot: int) -> dict:
     """One chain in the game: its report (or what went wrong), with the run's facts."""
     name = name_of(chain)
@@ -257,8 +409,7 @@ def run_one(chain: Path, args: argparse.Namespace, slot: int) -> dict:
     known = Path(__file__).with_name("known-differences.json")
     if known.exists():
         cmd += ["--pilot-known", str(known)]
-    env = dict(os.environ, NVFOREVER_HOME=str(home), **AIDS)
-    env.pop("NVF_REPORTS", None)
+    env = job_environment(home)
     report.unlink(missing_ok=True)
     cmd, priority = launch_command(cmd, low_load)
     began = time.monotonic()
@@ -347,6 +498,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default=str(REPO / "target" / "pilot-batch"))
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--minutes", type=int, default=40)
+    ap.add_argument("--reuse-process", action="store_true", help="reuse a game process for chains with the same start save")
+    ap.add_argument("--chunk-size", type=int, default=16, help="maximum chains in each reused process (default 16)")
     ap.add_argument("--only", nargs="*", default=[])
     ap.add_argument("--skip-fail", action="store_true", help="leave out the fail-* chains (a quest's failure paths)")
     ap.add_argument("--save-load", action="store_true", help="the game's state through a save and a load before each milestone")
@@ -354,6 +507,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--plugins-file", help="a load order of its own, one plugin a line (a mod list merged by mo2_merge.py: Tale of Two Wastelands); the chains' FormIDs are moved to it")
     ap.add_argument("--resume", action="store_true", help="keep the chains that already have a report in --out; run the others")
     args = ap.parse_args(argv)
+    if args.reuse_process and (args.chunk_size < 1 or args.minutes < 1):
+        ap.error("--reuse-process requires positive --chunk-size and --minutes")
     if args.fast:
         args.low_load = args.fast_voice = args.low_render = True
         if args.speed is None:
@@ -364,6 +519,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"pilot batch: no start save {Path(args.home) / 'saves' / (args.start + '.nvfsave')}: copy one in, or pass --start '' for a new game", file=sys.stderr)
         return 2
     todo = [c for c in chains(args.only, args.chains_dir) if not (args.skip_fail and c.name.startswith("fail-"))]
+    if args.reuse_process and len({name_of(c) for c in todo}) != len(todo):
+        ap.error("--reuse-process requires unique chain names")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     results: list[dict] = []
@@ -379,19 +536,25 @@ def main(argv: list[str] | None = None) -> int:
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         free = list(range(args.jobs))
         futures = {}
-        pending = list(todo)
+        pending = list(reuse_chunks(todo, args) if args.reuse_process else todo)
         while pending or futures:
             while pending and free:
                 slot = free.pop()
-                chain = pending.pop(0)
-                futures[pool.submit(run_one, chain, args, slot)] = slot
+                item = pending.pop(0)
+                if args.reuse_process:
+                    start, chunk = item
+                    future = pool.submit(run_chunk, start, chunk, args, slot)
+                else:
+                    future = pool.submit(run_one, item, args, slot)
+                futures[future] = slot
             done, _ = concurrent.futures.wait(futures, return_when=concurrent.futures.FIRST_COMPLETED)
             for fut in done:
                 free.append(futures.pop(fut))
-                r = fut.result()
-                results.append(r)
-                rep = r.get("report") or {}
-                print(f"{r['chain']}: {len(rep.get('steps', []))} steps, {len(rep.get('findings', []))} findings, {len(rep.get('divergences', []))} divergences, {rep.get('softlocks', 0)} soft locks{' — ' + r['error'] if 'error' in r else ''}", flush=True)
+                batch = fut.result()
+                for r in batch if args.reuse_process else [batch]:
+                    results.append(r)
+                    rep = r.get("report") or {}
+                    print(f"{r['chain']}: {len(rep.get('steps', []))} steps, {len(rep.get('findings', []))} findings, {len(rep.get('divergences', []))} divergences, {rep.get('softlocks', 0)} soft locks{' — ' + r['error'] if 'error' in r else ''}", flush=True)
                 rows = summarise(results)
                 (out / "summary.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
                 (out / "summary.md").write_text(markdown(rows), encoding="utf-8")

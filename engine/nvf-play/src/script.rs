@@ -277,6 +277,26 @@ impl ScriptState {
     pub fn pending_game_waiting(&self) -> bool {
         self.pending_game.is_some()
     }
+
+    /// Start the usual load path again with a fresh runtime and the already decoded plugins.
+    pub(crate) fn queue_pilot_reload(&mut self, pending: PendingGame) -> Result<(), String> {
+        let data = self.rt.as_ref().ok_or("the script runtime is unavailable")?.game.data;
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok((data, 0.0))).map_err(|e| e.to_string())?;
+        self.rt = None;
+        self.loader = Some(Mutex::new(rx));
+        self.pending_game = Some(pending);
+        self.new_game = false;
+        self.aids_started = false;
+        self.gates.clear();
+        self.on_screen = None;
+        self.walks.clear();
+        self.used.clear();
+        self.console.clear();
+        self.console_out.clear();
+        self.mod_log = None;
+        Ok(())
+    }
 }
 
 /// The running game and what the engine side remembers between frames.
