@@ -303,10 +303,24 @@ fn refresh_rows(ui: &mut Ui, s: &Snapshot, st: &mut MenuTiles) -> bool {
 pub(super) fn refresh_shown_windows(
     ui: &mut Ui, st: &mut MenuTiles, fonts: &mut dyn super::stats_menu::PageFonts,
 ) -> bool {
-    if !st.virtualize || st.windows.iter().all(Option::is_none) {
+    let Some(shown) = st.shown.as_ref().filter(|_| st.virtualize) else { return false };
+    let had_window = st.windows.iter().any(Option::is_some);
+    let long_list = |side: Side| shown.lists[side as usize].rows.len() >= list::MIN_VIRTUALIZED_ROWS;
+    if !had_window && (st.text_scale != 1.0 || !SIDES.into_iter().any(long_list)) {
         return false;
     }
-    let Some(shown) = st.shown.take() else { return false };
+
+    // Clipping can change through a trait expression even when the model is unchanged.
+    ui.update();
+    if !had_window && !SIDES.into_iter().any(|side| {
+        long_list(side) && st.list_tile(ui, side).is_some_and(|tile| {
+            ui.tile(tile).get("clipwindow").is_some_and(Value::truthy)
+        })
+    }) {
+        return false;
+    }
+
+    let shown = st.shown.take().unwrap();
     if st.row_offsets.iter().flatten().any(|rows| rows.stale(ui, fonts.text_metrics())) {
         measure_list_rows(ui, &shown, st, fonts);
     }
@@ -591,6 +605,87 @@ mod item_menu_ysi_tests;
 mod tests {
     use super::*;
     use fnv_sim::FormId;
+
+    #[test]
+    fn an_unchanged_list_rebuilds_its_window_when_clipping_returns() {
+        use super::super::draw::Piece;
+        use super::super::stats_menu::PageFonts;
+
+        struct Fonts;
+        impl PageFonts for Fonts {
+            fn write_sizes(&mut self, _: &mut Ui, _: &[TileId], _: &mut SizesWritten) -> usize { 0 }
+            fn set_out(&mut self, _: &Ui, _: TileId) -> Vec<Piece> { Vec::new() }
+        }
+
+        static PATHS: Paths = Paths {
+            menu: "Items",
+            lists: ["Items/Other", "Items/List"],
+            titles: ["Items/OtherTitle", "Items/Title"],
+            template: "RowTemplate",
+            row: "Row",
+            row_text: "Label",
+            row_mark: "Mark",
+            targets: &[],
+        };
+        let source = fnv_ui::MemSource::default().with("items.xml", r#"
+            <menu name="Items">
+                <rect name="List"><height>80</height><user0>1</user0>
+                    <clipwindow><copy src="me()" trait="user0"/></clipwindow>
+                </rect>
+                <template name="RowTemplate">
+                    <rect name="Row"><height>20</height><text name="Label"/></rect>
+                </template>
+            </menu>
+        "#);
+        let mut ui = Ui::new();
+        let root = ui.load_menu(&source, "items.xml").unwrap();
+        let side = Side::Player;
+        let mut model = Snapshot {
+            lists: Default::default(),
+            titles: Default::default(),
+            weight: String::new(),
+            focus: side,
+            pointer_pick: false,
+            asking: false,
+            navigated: 0,
+            card: None,
+            icon: None,
+            take_all: false,
+            take_all_hint: String::new(),
+            note: None,
+            ysi_icons: false,
+        };
+        model.lists[side as usize].rows = (1..=64).map(|id| RowShown {
+            key: RowKey { units: (FormId(id), None, 0), reference: None, nth: 0 },
+            name: format!("Item{id}"),
+            text: format!("Item {id}"),
+            equipped: false,
+            dim: false,
+            ysi: None,
+        }).collect();
+
+        let mut tiles = MenuTiles::new(&PATHS);
+        tiles.set_virtualization(true);
+        assert!(tiles.is_new(root, &model));
+        write_lists(&mut ui, &model, &mut tiles);
+        let count = tiles.rows[side as usize].len();
+        assert!(tiles.windowed(side));
+        assert!(count < 64);
+        assert!(ui.find_tile("Items/List/Item64").is_none());
+
+        assert!(ui.set_float("Items/List/user0", 0.0));
+        assert!(refresh_shown_windows(&mut ui, &mut tiles, &mut Fonts));
+        assert!(!tiles.windowed(side));
+        assert_eq!(tiles.rows[side as usize].len(), 64);
+        assert!(ui.find_tile("Items/List/Item64").is_some());
+
+        assert!(ui.set_float("Items/List/user0", 1.0));
+        assert!(refresh_shown_windows(&mut ui, &mut tiles, &mut Fonts));
+        assert!(tiles.windowed(side));
+        assert_eq!(tiles.rows[side as usize].len(), count);
+        assert!(ui.find_tile("Items/List/Item64").is_none());
+        assert_eq!(tiles.shown(), Some(&model));
+    }
 
     /// #3442: the ammo the weapon loads now carries the equipped mark in the list drawn
     /// from tiles, as in the hand-built one.
