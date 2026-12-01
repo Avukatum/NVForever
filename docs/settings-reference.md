@@ -426,6 +426,63 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 - Greyed while Co-op is off.
 - Registered in `engine/nvf-play/src/extra_games.rs`
 
+### `coop-voice`: Voice chat
+
+- On the page: Talk to the other players by microphone, heard from your character and fading with
+  distance. Off until you choose.
+- In full: Off by default, so nothing is added without your choice. On, in a co-op game: your
+  microphone is opened and your voice sent as Opus frames on the co-op connection; the others'
+  voices play from their characters through the world's sound and the room's reverb.
+  docs/design/coop-voice.md
+- Greyed while Co-op is off.
+- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+
+### `coop-voice-input`: Input device
+
+- On the page: The microphone voice chat uses. The meter shows what it hears while voice chat is on
+  in a co-op game.
+- Its choices: the system's microphones, the first (the default) kept as "the default" so a new
+  default follows.
+- Greyed while Voice chat is off.
+- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+
+### `coop-voice-mode`: Talk mode
+
+- On the page: Push to Talk sends while its control is held; it starts unbound, set it in Controls
+  (Voice: Push to Talk). Open Mic sends while you speak.
+- Its choices: Push to Talk (the default), Open Mic. The Push to Talk control starts unbound
+  (V is the original's V.A.T.S. key and a control never shares its key).
+- Greyed while Voice chat is off.
+- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+
+### `coop-voice-threshold`: Open mic threshold
+
+- On the page: How loud you must be for Open Mic to send, on the level meter's scale. Sending carries on
+  a moment after you stop.
+- Shown only with Open Mic; greyed while Voice chat is off. Default 20%; 200 ms hang.
+- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+
+### `coop-voice-mic`: Mic volume
+
+- On the page: How loud your voice is sent: half is the microphone as it is, full is twice that.
+- A slider, default 50%. Greyed while Voice chat is off.
+- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+
+### `coop-voice-volume`: Voice volume
+
+- On the page: How loud the other players' voices are, before their distance. Dialogue has its own Voice
+  volume in Sound.
+- A slider, default 100%. Greyed while Voice chat is off.
+- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+
+### `coop-voice-range`: Voice range
+
+- On the page: The host's rule: how far a voice carries. It fades with distance and is gone at the range.
+- Its choices: Short (1500 units), Normal (2500, the default), Long (4000), Far (6500).
+  The host's choice counts for all.
+- Greyed while Voice chat is off.
+- Registered in `engine/nvf-play/src/coop_voice/settings.rs`
+
 ### `coop-connection`: Co-op connection
 
 - On the page: Automatic: online codes, and through another player when needed. Direct only:

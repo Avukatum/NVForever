@@ -62,3 +62,69 @@ pub struct VoiceIn { pub player: u8, pub seq: u16, pub data: Vec<u8> }
 `VoiceOut` and `VoiceIn` are Bevy messages (`MessageWriter` / `MessageReader`), registered by
 the co-op plugin; outside a session, writing `VoiceOut` does nothing.
 Single player is unchanged. The audio half decides who hears whom (distance, reverb).
+
+## Audio
+
+The audio half is `engine/nvf-play/src/coop_voice/`. Every number is NVForever's own [design]; the
+original has no voice chat, and nothing here is read from it.
+
+- **Off by default.** Voice Chat starts off; with it off the microphone is never opened and nothing
+  that arrives is played. [design]
+- **Capture** (`capture.rs`): `cpal`, already built for the sound output. The input devices are listed by
+  name, the default first; the saved name opens that device, else the default. Any sample format
+  and any rate and channel count become 48 kHz mono 20 ms frames (`talk::Mono48`: averaging down,
+  interpolating up). The stream lives on a thread of its own and hands frames over a bounded
+  channel (12 frames); a frame the game is too slow to take is dropped. [design]
+- **Level meter**: the frame's level (root mean square) on a square-root scale, rising at once and
+  falling 4% a frame (about a second to empty). The Input Device row's note shows it. [design]
+- **Codec** (`codec.rs`): Opus through `unsafe-libopus` ([dependencies](dependencies.md)): 48 kHz mono, 20 ms
+  (960-sample) frames, voice tuning, 24 kbit/s, variable bit rate, in-band FEC on with 10%
+  expected loss, complexity 5. A frame is about 40 to 100 bytes, always under the lane's 512. [design]
+- **Talk modes** (`talk.rs`): **Push to Talk** sends while the control "Voice: Push to Talk" is held;
+  it starts unbound, because its natural key V is the original's V.A.T.S. key and a control never
+  shares its key (the player binds it under Controls). **Open Mic** sends while the level is over
+  the threshold (default 20% of the meter) and for 10 more frames (200 ms) after. Mic Volume
+  multiplies the sound before both the meter and the gate: 50% is the device as it is, 100% twice
+  that. [design]
+- **Jitter buffer** (`jitter.rs`), one per remote player: it holds 3 frames (60 ms) before it starts
+  and plays one frame a 20 ms tick. A frame that arrives after its tick is late and dropped; a
+  missing frame is rebuilt from the next frame's in-band redundancy when that is held (Opus FEC),
+  else concealed by the decoder (PLC), at most 4 in a row, then the speech is over. More than 8
+  frames held (160 ms behind) skips the oldest to catch up. A frame 32 or more ahead of the next
+  one expected, or any frame after the speech ended, starts a new run. Sequence numbers are `u16`
+  and wrap. [design]
+- **Playback** (`stream.rs`, `mod.rs`): a speaker who is talking, in the same place as the listener and
+  within the range, gets a sound at their head: `sfx::Panned` over an endless 48 kHz stream that
+  plays what the tick decoded. So it goes through `audio_out` like any world sound: panned for the
+  listener (`sfx::pan_gains`, the second listener of split screen too), through the room's reverb
+  (`reverb::for_voice`, the listener's environment at the voice send; the sound starts again when
+  the room changes), in the Voice volume category, not slowed by slow motion. Its loudness is the
+  distance falloff (full within 10% of the range, then a squared line to nothing at the range)
+  times Voice Volume; a muted player is not played and its frames are not kept. The head is the
+  puppet's head bone when known, else the feet and 125 units. A player in another cell or
+  worldspace is not heard. A sound ends 1 s after its speaker stops or goes out of range.
+  Voice does not pass through walls differently: only distance and reverb shape it. [design]
+- **Speaking icon** (`icon.rs`): three amber bars over the head of a player who played a frame in
+  the last 0.3 s, and in a corner of your own HUD while you send. [design]
+- **Test aid** `NVF_PLAY_TEST_VOICE=<file.wav>`: the file (any rate and channels, looped) is sent in
+  place of the microphone as if Push to Talk were held, with Voice Chat treated as on, in a
+  co-op game. The receiving game logs `co-op voice: hearing player N ... at D units (range R), gain
+  G, reverb NAME` when it starts to play a speaker.
+
+## Settings
+
+The rows stand on the Settings page in Gameplay, Co-op, after the name tags and Players can kill NPCs
+in conversation (`crates/nvf-settings-layout`, `docs/settings-reference.md`), and on the pause
+menu's Lobby page. All are the player's own, saved in the settings file, but the host's Voice
+Range, which counts for everyone. Per-player Mute lives on the Lobby page only, one per listed
+player, for this game. [design]
+
+| Row | Key | Choices | Default |
+|---|---|---|---|
+| Voice chat | `coop-voice` | On, Off | Off |
+| Input device | `coop-voice-input` | the microphones | the default |
+| Talk mode | `coop-voice-mode` | Push to Talk, Open Mic | Push to Talk |
+| Open mic threshold | `coop-voice-threshold` | 0 to 100% | 20% |
+| Mic volume | `coop-voice-mic` | 0 to 100% | 50% |
+| Voice volume | `coop-voice-volume` | 0 to 100% | 100% |
+| Voice range | `coop-voice-range` | Short 1500, Normal 2500, Long 4000, Far 6500 units | Normal |
