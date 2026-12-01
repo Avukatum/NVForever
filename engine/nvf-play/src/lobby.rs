@@ -430,6 +430,12 @@ pub struct LobbyScreen {
     kill_ask: bool,
     extra_games: bool,
     extra_ask: bool,
+    /// The voice chat settings as of this frame, and the button taken (done by [`input`]
+    /// next frame).
+    voice: crate::coop_voice::lobby::View,
+    voice_ask: Option<crate::coop_voice::lobby::VoiceRow>,
+    /// The Lobby page's voice chat menu is up.
+    voice_menu: bool,
     /// A change of the wheel's loadout asked for (slot, the emote put in it or None to
     /// empty it), made by [`input`] next frame.
     edit: Option<(usize, Option<usize>)>,
@@ -549,6 +555,10 @@ enum Act {
     /// The Lobby page's "Players can kill NPCs in conversation" switch (the host's).
     KillTalk,
     ExtraGames,
+    /// A voice chat button of the Lobby page (`crate::coop_voice::lobby`).
+    Voice(crate::coop_voice::lobby::VoiceRow),
+    /// The Lobby page's Voice Chat button: opens the voice chat menu.
+    VoiceMenu,
 }
 
 pub struct LobbyPlugin;
@@ -594,12 +604,18 @@ fn option_acts(screen: &LobbyScreen, state: &LobbyState) -> Vec<Act> {
     if !state.guest {
         v.extend([Act::KillTalk, Act::ExtraGames]);
     }
+    v.push(Act::VoiceMenu);
     v.push(Act::Back);
     v
 }
 
 /// The buttons that can be chosen, in order.
 fn acts(screen: &LobbyScreen, state: &LobbyState) -> Vec<Act> {
+    if screen.mode == Some(Mode::Options) && screen.voice_menu {
+        // The range is the host's rule: a guest's copy is greyed, not a button.
+        let rows = crate::coop_voice::lobby::rows(&screen.voice).into_iter().filter(|r| !(state.guest && *r == crate::coop_voice::lobby::VoiceRow::Range));
+        return rows.map(Act::Voice).chain([Act::Back]).collect();
+    }
     if screen.mode == Some(Mode::Options) {
         match screen.emotes {
             Some(None) => return (0..crate::emotes::SLOTS).map(Act::Slot).chain([Act::Back]).collect(),
@@ -799,7 +815,7 @@ fn input(
     mut switch: ResMut<CoopSwitch>,
     sync: Option<Res<QuestSyncView>>,
     mut split: Option<ResMut<crate::split_screen::SplitScreen>>,
-    (mut loadout, book, talk, extra): (Option<ResMut<crate::emotes::EmoteSlots>>, Option<Res<crate::emotes::EmoteBook>>, Option<Res<crate::coop_talk::TalkGuard>>, Option<Res<crate::extra_games::ExtraGames>>),
+    (mut loadout, book, talk, extra, voice, mates): (Option<ResMut<crate::emotes::EmoteSlots>>, Option<Res<crate::emotes::EmoteBook>>, Option<Res<crate::coop_talk::TalkGuard>>, Option<Res<crate::extra_games::ExtraGames>>, Option<Res<crate::coop_voice::VoiceChat>>, Option<Res<crate::coop_mates::SocialMates>>),
 ) {
     screen.frame = frames.map_or(screen.frame.wrapping_add(1), |f| f.0);
     if let Some(l) = loadout.as_deref() {
@@ -823,6 +839,12 @@ fn input(
     if screen.extra_games != extra_on {
         screen.extra_games = extra_on;
     }
+    if let Some(v) = voice.as_deref() {
+        let view = crate::coop_voice::lobby::view(v, mates.as_deref());
+        if screen.voice != view {
+            screen.voice = view;
+        }
+    }
     if let Some((slot, e)) = screen.edit.take() {
         if let Some(l) = loadout.as_deref_mut() {
             match e {
@@ -844,6 +866,9 @@ fn input(
     }
     if std::mem::take(&mut screen.extra_ask) {
         commands.queue(toggle_extra_games);
+    }
+    if let Some(row) = screen.voice_ask.take() {
+        commands.queue(move |w: &mut World| crate::coop_voice::lobby::press(w, row));
     }
     let sync = sync.as_deref().cloned().unwrap_or_default();
     if screen.sync != sync {
@@ -999,6 +1024,7 @@ fn input(
                 "empty-slot" => Some(Act::EmptySlot),
                 "kill-talk" => Some(Act::KillTalk),
                 "extra-games" => Some(Act::ExtraGames),
+                "voice-chat" => Some(Act::Voice(crate::coop_voice::lobby::VoiceRow::Chat)),
                 // Split screen's button (Add Player 2, or End Split Screen while it is on).
                 "split" => Some(Act::Split),
                 "leave" => Some(Act::Leave),
@@ -1113,6 +1139,17 @@ fn take(screen: &mut LobbyScreen, state: &LobbyState, act: Act, asks: &mut Messa
                 info!("lobby: the host sets who can kill NPCs in conversation");
             } else {
                 screen.kill_ask = true;
+            }
+        }
+        Act::VoiceMenu => screen.voice_menu = true,
+        // Back from the voice chat menu: the page.
+        Act::Back if screen.mode == Some(Mode::Options) && screen.voice_menu => screen.voice_menu = false,
+        // A voice button: each player's own, but the range, which is the host's rule.
+        Act::Voice(row) => {
+            if row == crate::coop_voice::lobby::VoiceRow::Range && state.guest {
+                info!("lobby: the host sets the voice range");
+            } else {
+                screen.voice_ask = Some(row);
             }
         }
         Act::ExtraGames => {
@@ -1427,11 +1464,32 @@ fn option_pieces(v: &mut Vec<Piece>, screen: &LobbyScreen, state: &LobbyState) {
         v.push(Line(tr("Extra Co-op Games: games NVForever adds that the original does not have. Off until you choose.").into(), Shade::Dim));
         v.push(Button(Act::ExtraGames, extra_games_label(screen.extra_games)));
     }
+    v.push(Button(Act::VoiceMenu, crate::coop_voice::lobby::label(crate::coop_voice::lobby::VoiceRow::Chat, &screen.voice)));
+}
+
+/// The voice chat menu: yours alone, but the range, the host's rule (a guest sees it greyed).
+fn voice_pieces(v: &mut Vec<Piece>, screen: &LobbyScreen, state: &LobbyState) {
+    use crate::coop_voice::lobby::{label, rows, VoiceRow};
+    v.push(Piece::Title(tr("Voice chat").into()));
+    v.push(Piece::Line(tr("Yours alone: players near you hear you, and the host sets how far.").into(), Shade::Dim));
+    for row in rows(&screen.voice) {
+        let words = label(row, &screen.voice);
+        if row == VoiceRow::Range && state.guest {
+            v.push(Piece::Off(words));
+        } else {
+            v.push(Piece::Button(Act::Voice(row), words));
+        }
+    }
+    v.push(Piece::Button(Act::Back, tr("Back").into()));
 }
 
 fn pieces(screen: &LobbyScreen, state: &LobbyState) -> Vec<Piece> {
     use Piece::*;
     let mut v = Vec::new();
+    if screen.mode == Some(Mode::Options) && screen.voice_menu {
+        voice_pieces(&mut v, screen, state);
+        return v;
+    }
     if screen.mode == Some(Mode::Options) {
         if let Some(slot) = screen.emotes {
             emote_pieces(&mut v, screen, slot);
@@ -1987,6 +2045,7 @@ fn height(p: &Piece, lines: impl Fn(&str) -> usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::coop_voice::lobby::VoiceRow;
 
     fn opened(mode: Mode) -> LobbyScreen {
         let mut s = LobbyScreen::default();
@@ -2410,7 +2469,7 @@ mod tests {
         let mut screen = opened(Mode::Options);
         screen.kill_talk = true;
         let state = LobbyState::default();
-        assert_eq!(acts(&screen, &state), vec![Act::Emotes, Act::KillTalk, Act::ExtraGames, Act::Back]);
+        assert_eq!(acts(&screen, &state), vec![Act::Emotes, Act::KillTalk, Act::ExtraGames, Act::VoiceMenu, Act::Back]);
         let p = pieces(&screen, &state);
         assert!(p.contains(&Piece::Title("Lobby".into())));
         assert!(p.contains(&Piece::Button(Act::KillTalk, "Players can kill NPCs in conversation: On".into())));
@@ -2424,7 +2483,7 @@ mod tests {
         guest.sync = QuestSyncView { guest: true, on: Some(true), ..default() };
         guest.kill_talk = false;
         let gs = guest_state();
-        assert_eq!(acts(&guest, &gs), vec![Act::Emotes, Act::QuestSync, Act::Questlines, Act::Back]);
+        assert_eq!(acts(&guest, &gs), vec![Act::Emotes, Act::QuestSync, Act::Questlines, Act::VoiceMenu, Act::Back]);
         let p = pieces(&guest, &gs);
         assert!(!p.iter().any(|x| matches!(x, Piece::Off(t) if t.starts_with("Players can kill"))), "a guest is shown no value for the host's rule");
         assert!(p.contains(&Piece::Button(Act::QuestSync, "Quest Sync: On".into())));
@@ -2433,6 +2492,27 @@ mod tests {
         assert!(pieces(&guest, &gs).contains(&Piece::Off("Extra Co-op Games: Off".into())), "a guest sees the host's choice greyed");
         run_take(&mut guest, &gs, &[Act::ExtraGames]);
         assert!(!guest.extra_ask, "a guest cannot change the party's extra games");
+        // Voice chat: Voice Chat is the first button; on, the rest follow, and the range is the
+        // host's alone (a guest sees it greyed).
+        run_take(&mut screen, &state, &[Act::VoiceMenu]);
+        assert!(screen.voice_menu);
+        assert_eq!(acts(&screen, &state), vec![Act::Voice(VoiceRow::Chat), Act::Back]);
+        run_take(&mut screen, &state, &[Act::Voice(VoiceRow::Chat)]);
+        assert_eq!(screen.voice_ask, Some(VoiceRow::Chat));
+        screen.voice = crate::coop_voice::lobby::View { enabled: true, mode: Some(crate::coop_voice::talk::TalkMode::PushToTalk), range: Some(crate::coop_voice::VoiceRange::Normal), ..default() };
+        assert!(acts(&screen, &state).contains(&Act::Voice(VoiceRow::Range)));
+        assert!(pieces(&screen, &state).contains(&Piece::Button(Act::Voice(VoiceRow::Range), "Voice Range: Normal".into())));
+        guest.voice = screen.voice.clone();
+        guest.voice_menu = true;
+        assert!(fits(&pieces(&guest, &gs)));
+        assert!(!acts(&guest, &gs).contains(&Act::Voice(VoiceRow::Range)));
+        assert!(pieces(&guest, &gs).contains(&Piece::Off("Voice Range: Normal".into())));
+        run_take(&mut guest, &gs, &[Act::Voice(VoiceRow::Range)]);
+        assert_eq!(guest.voice_ask, None, "a guest cannot change the host's range");
+        run_take(&mut guest, &gs, &[Act::Voice(VoiceRow::Mic)]);
+        assert_eq!(guest.voice_ask, Some(VoiceRow::Mic), "the rest is each player's own");
+        run_take(&mut guest, &gs, &[Act::Back]);
+        assert!(!guest.voice_menu && guest.mode == Some(Mode::Options), "Back leaves the voice menu for the page");
         // The Questlines menu opens from the page and Back returns to the page's buttons.
         run_take(&mut guest, &gs, &[Act::Questlines]);
         assert!(guest.lines);

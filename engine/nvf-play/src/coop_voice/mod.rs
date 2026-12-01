@@ -26,6 +26,7 @@ pub mod capture;
 pub mod codec;
 pub mod icon;
 pub mod jitter;
+pub mod lobby;
 pub mod rule;
 pub mod settings;
 pub mod stream;
