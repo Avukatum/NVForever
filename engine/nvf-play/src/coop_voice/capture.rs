@@ -14,7 +14,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use rodio::cpal::{FromSample, Sample, SampleFormat, SizedSample};
+use rodio::cpal::{FromSample, SampleFormat, SizedSample};
 
 use super::talk::Mono48;
 
