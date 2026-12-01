@@ -1968,8 +1968,7 @@ pub(crate) mod tests {
 
         let mut app = App::new();
         add_main_world(&mut app);
-        app.insert_resource(AirWanted(true))
-            .init_resource::<crate::sky::SkyState>()
+        app.init_resource::<crate::sky::SkyState>()
             .init_resource::<Time<Real>>()
             .insert_resource(Location { world: 1, interior: None })
             .insert_resource(CameraSubmerged(false));
@@ -1978,6 +1977,9 @@ pub(crate) mod tests {
             Projection::default(),
             GlobalTransform::default(),
         )).id();
+        // Startup reads the developer aid before the test takes control of demand.
+        app.update();
+        app.insert_resource(AirWanted(true));
         let step = |app: &mut App, seconds| {
             app.world_mut().resource_mut::<Time<Real>>().advance_by(Duration::from_secs(seconds));
             app.update();
