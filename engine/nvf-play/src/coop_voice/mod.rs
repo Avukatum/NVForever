@@ -312,7 +312,7 @@ fn send(
                 Ok(data) => {
                     out.write(VoiceOut { data });
                     s.sent += 1;
-                    if s.sent == 1 || s.sent % 500 == 0 {
+                    if s.sent == 1 || s.sent.is_multiple_of(500) {
                         info!("co-op voice: sent {} frames", s.sent);
                     }
                 }

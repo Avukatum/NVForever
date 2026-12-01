@@ -184,7 +184,7 @@ mod tests {
         assert_eq!(rms(&[]), 0.0);
         assert!((rms(&[0.5; 100]) - 0.5).abs() < 1e-6);
         let sine: Vec<f32> = (0..4800).map(|i| (i as f32 / 4800.0 * 100.0 * std::f32::consts::TAU).sin()).collect();
-        assert!((rms(&sine) - 0.7071).abs() < 0.01);
+        assert!((rms(&sine) - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.01);
     }
 
     #[test]
