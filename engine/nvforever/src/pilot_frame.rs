@@ -3,6 +3,7 @@
 use bevy::app::Main;
 use bevy::ecs::message::MessageUpdateSystems;
 use bevy::ecs::schedule::ScheduleLabel;
+use bevy::pbr::FirstRenderSubstep;
 use bevy::prelude::*;
 use bevy::render::renderer::{RenderGraph, RenderGraphSystems};
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
@@ -25,12 +26,9 @@ pub fn parse_speed(text: &str) -> Result<f64, String> {
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 struct PilotFrame;
 
-#[derive(Resource)]
-struct FirstSubstep(bool);
-
 pub fn first_substep(world: &World) -> bool {
     world
-        .get_resource::<FirstSubstep>()
+        .get_resource::<FirstRenderSubstep>()
         .is_none_or(|step| step.0)
 }
 
@@ -51,18 +49,18 @@ pub fn install_speed(app: &mut App, speed: f64) {
     // the clock, so disconnect that channel instead of polling it each substep.
     app.world_mut().remove_resource::<TimeReceiver>();
     app.insert_resource(TimeUpdateStrategy::ManualDuration(TICK))
-        .insert_resource(FirstSubstep(true))
+        .insert_resource(FirstRenderSubstep(true))
         // Asset events and other messages extracted once per outer frame must survive
         // all its substeps. Each reader still consumes each message only once.
         .configure_sets(
             First,
-            MessageUpdateSystems.run_if(|step: Res<FirstSubstep>| step.0),
+            MessageUpdateSystems.run_if(|step: Res<FirstRenderSubstep>| step.0),
         )
         .add_systems(
             PilotFrame,
             move |world: &mut World, mut budget: Local<TickBudget>| {
                 for tick in 0..budget.take(speed) {
-                    world.resource_mut::<FirstSubstep>().0 = tick == 0;
+                    world.resource_mut::<FirstRenderSubstep>().0 = tick == 0;
                     world.run_schedule(Main);
                     // Loading needs real opportunities to stream, compile and present. Let
                     // those frames run at 1x, and let Winit see an exit before another tick.
@@ -198,6 +196,97 @@ mod tests {
         assert_eq!(ticks.len(), steps.iter().sum::<usize>());
         assert_eq!(ticks[0], Duration::ZERO);
         assert!(ticks[1..].iter().all(|&dt| dt == TICK));
+    }
+
+    #[test]
+    fn mesh_specialization_survives_early_substep_changes_and_removals() {
+        for steps in [1, 4] {
+            check_specialization_at_extraction(steps);
+        }
+    }
+
+    fn check_specialization_at_extraction(steps: usize) {
+        use bevy::asset::AssetEventSystems;
+        use bevy::pbr::{
+            check_entities_needing_specialization,
+            wireframe::{
+                check_wireframe_entities_needing_specialization, Mesh3dWireframe, WireframeConfig,
+                WireframeEntitiesNeedingSpecialization, WireframeMaterial,
+            },
+            EntitiesNeedingSpecialization,
+        };
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<WireframeMaterial>()
+            .init_resource::<EntitiesNeedingSpecialization<StandardMaterial>>()
+            .init_resource::<WireframeConfig>()
+            .init_resource::<WireframeEntitiesNeedingSpecialization>()
+            .add_systems(
+                PostUpdate,
+                (
+                    check_entities_needing_specialization::<StandardMaterial>,
+                    check_wireframe_entities_needing_specialization,
+                )
+                    .after(AssetEventSystems),
+            );
+
+        let (indexed, non_indexed) = {
+            let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+            let mut mesh = Mesh::from(Cuboid::default());
+            assert!(mesh.indices().is_some());
+            let indexed = meshes.add(mesh.clone());
+            mesh.duplicate_vertices();
+            assert!(mesh.indices().is_none());
+            (indexed, meshes.add(mesh))
+        };
+        let mut spawn = || {
+            app.world_mut()
+                .spawn((
+                    Mesh3d(indexed.clone()),
+                    MeshMaterial3d::<StandardMaterial>(Handle::default()),
+                    Mesh3dWireframe(Handle::default()),
+                ))
+                .id()
+        };
+        let changed = spawn();
+        let removed = spawn();
+        app.add_systems(Update, move |world: &mut World, mut tick: Local<usize>| {
+            if *tick == steps {
+                world
+                    .entity_mut(changed)
+                    .insert(Mesh3d(non_indexed.clone()));
+                world.entity_mut(removed).remove::<Mesh3d>();
+            }
+            *tick += 1;
+        });
+
+        let mut extract = SubApp::new();
+        let mut frame = 0;
+        extract.set_extract(move |main, _| {
+            let materials = main.resource::<EntitiesNeedingSpecialization<StandardMaterial>>();
+            let wireframes = main.resource::<WireframeEntitiesNeedingSpecialization>();
+            if frame == 1 {
+                assert!(materials.changed.contains(&changed));
+                assert!(wireframes.changed.contains(&changed));
+                assert!(materials.removed.contains(&removed));
+                assert!(wireframes.removed.contains(&removed));
+            }
+            if frame == 2 {
+                assert!(materials.changed.is_empty() && materials.removed.is_empty());
+                assert!(wireframes.changed.is_empty() && wireframes.removed.is_empty());
+            }
+            frame += 1;
+        });
+        app.insert_sub_app(Extractor, extract);
+        if steps > 1 {
+            install_speed(&mut app, steps as f64);
+        }
+        app.update();
+        app.update();
+        app.update();
     }
 
     #[test]
