@@ -6,6 +6,8 @@
 name = "Français"
 
 [words]
+"Virtualize long menu lists" = "Virtualiser les longues listes des menus"
+"On: build only visible rows and nearby rows in long lists. Mods that read list rows may break. Off: keep every row available." = "Oui : les longues listes créent uniquement les lignes visibles et proches. Les mods qui lisent les lignes peuvent cesser de fonctionner. Non : toutes les lignes restent disponibles."
 # [design, #2200; engine/nvf-play/src/pause.rs] NVForever's device selection.
 "Automatic Input Switching" = "Changement automatique de périphérique"
 "On: a controller button, stick or trigger selects Controller; a key or mouse click selects Keyboard and Mouse (mouse motion does not). Off: choose Input Device yourself." = "Activé : un bouton, stick ou gâchette choisit la manette ; une touche ou un clic, clavier et souris (bouger la souris, non). Désactivé : périphérique choisi à la main."

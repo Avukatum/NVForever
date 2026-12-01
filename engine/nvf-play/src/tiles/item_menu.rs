@@ -111,6 +111,9 @@ pub struct MenuTiles {
     /// The menu while it is drawn from tiles (the adapter's decision this frame).
     pub menu: Option<TileId>,
     pub(super) rows: [Vec<RowTile<RowKey>>; 2],
+    windows: [Option<list::RowWindow>; 2],
+    virtualize: bool,
+    pub(super) row_offsets: [Option<list::RowOffsets>; 2],
     paths: &'static Paths,
     views: [ListView<RowKey>; 2],
     shown: Option<Snapshot>,
@@ -121,6 +124,9 @@ pub struct MenuTiles {
     pub drag: Option<Drag>,
     /// The scroll last logged as drawn.
     drawn: [Option<f64>; 2],
+    written_rows: [(bool, Vec<RowShown>); 2],
+    written_titles: [Option<String>; 2],
+    written_filtered: [Option<usize>; 2],
     /// [design] The fallback's reason is warned once per session.
     pub warned: bool,
 }
@@ -152,11 +158,27 @@ impl Default for MenuTiles {
 }
 
 impl MenuTiles {
+    pub(super) fn set_virtualization(&mut self, enabled: bool) -> bool {
+        if self.virtualize == enabled {
+            return false;
+        }
+        self.virtualize = enabled;
+        self.written_in = None;
+        self.row_offsets = Default::default();
+        self.written_rows = Default::default();
+        self.written_titles = Default::default();
+        self.written_filtered = Default::default();
+        self.sizes.clear();
+        true
+    }
+
     pub fn name(&self) -> &'static str { self.paths.menu }
 
     pub fn new(paths: &'static Paths) -> Self {
-        Self { paths, menu: None, rows: Default::default(), views: Default::default(), shown: None,
-            written_in: None, sizes: Default::default(), text_scale:1.0, drag: None, drawn: [None; 2], warned: false }
+        Self { paths, menu: None, rows: Default::default(), windows: Default::default(), virtualize: false, row_offsets: Default::default(), views: Default::default(), shown: None,
+            written_in: None, sizes: Default::default(), text_scale:1.0, drag: None, drawn: [None; 2],
+            written_rows: [(false, Vec::new()), (false, Vec::new())], written_titles: [None, None],
+            written_filtered: [None, None], warned: false }
     }
 }
 
@@ -170,29 +192,127 @@ pub(super) fn on(b: bool) -> Value {
     Value::Num(f64::from(u8::from(b)))
 }
 
-/// [design] Reconcile row identity and write the common list content.
-pub fn write_lists(ui: &mut Ui, s: &Snapshot, st: &mut MenuTiles) {
+/// Reuse full-list distances when the model only moves its selection.
+pub(super) fn measure_list_rows(
+    ui: &mut Ui, s: &Snapshot, st: &mut MenuTiles, fonts: &mut dyn super::stats_menu::PageFonts,
+) {
+    if !st.virtualize || st.text_scale != 1.0 {
+        return;
+    }
     for side in SIDES {
         let i = side as usize;
-        let wanted: Vec<Wanted<'_, RowKey>> = s.lists[i].rows.iter().map(|r| Wanted { key: &r.key, name: &r.name }).collect();
-        list::reconcile(ui, st.paths.lists[i], st.paths.template, &mut st.rows[i], &wanted);
-        for (row, shown) in st.rows[i].iter().zip(&s.lists[i].rows) {
-            if let Some(t) = list::child(ui, row.tile, st.paths.row_text) {
-                ui.set_trait(t, "string", Value::Str(shown.text.clone()));
-                ui.set_trait(t, "alpha", Value::Num(if shown.dim { 128.0 } else { 255.0 }));
-            }
-            if let Some(t) = list::child(ui, row.tile, st.paths.row_mark) {
-                ui.set_trait(t, "visible", on(shown.equipped));
-            }
-            if s.ysi_icons {
-                fnv_game::ui_ysi::apply_row_icon(ui, &fnv_ui::MemSource::default(), row.tile, shown.ysi.as_ref());
-            } else {
-                fnv_game::ui_ysi::remove_row_icon(ui, row.tile);
+        let rows = &s.lists[i].rows;
+        st.row_offsets[i] = if rows.len() >= list::MIN_VIRTUALIZED_ROWS {
+            let labels = rows.iter().map(|row| row.text.as_str()).collect::<Vec<_>>();
+            let ysi_flags: Option<Vec<bool>> = s.ysi_icons.then(|| {
+                rows.iter().map(|row| row.ysi.as_ref().is_some_and(|y| y.icon.is_some() || y.tag.is_some())).collect()
+            });
+            list::template_offsets_with_ysi(ui, st.paths.lists[i], st.paths.template, st.paths.row_text, &labels, ysi_flags.as_deref(), fonts)
+        } else {
+            None
+        };
+    }
+}
+
+/// [design] Reconcile row identity and write the common list content.
+pub fn write_lists(ui: &mut Ui, s: &Snapshot, st: &mut MenuTiles) {
+    if st.virtualize && s.lists.iter().any(|list| list.rows.len() >= list::MIN_VIRTUALIZED_ROWS) && st.windows.iter().all(Option::is_none) {
+        ui.update();
+    }
+    refresh_rows(ui, s, st);
+    for side in SIDES {
+        let i = side as usize;
+        if !st.virtualize || st.written_titles[i].as_deref() != Some(s.titles[i].as_str()) {
+            set(ui, st.paths.titles[i], "string", Value::Str(s.titles[i].clone()));
+            if st.virtualize {
+                st.written_titles[i] = Some(s.titles[i].clone());
             }
         }
-        set(ui, st.paths.titles[i], "string", Value::Str(s.titles[i].clone()));
-        set(ui, st.paths.lists[i], "_num_filtered", Value::Num(s.lists[i].filtered as f64));
+        if !st.virtualize || st.written_filtered[i] != Some(s.lists[i].filtered) {
+            set(ui, st.paths.lists[i], "_num_filtered", Value::Num(s.lists[i].filtered as f64));
+            if st.virtualize {
+                st.written_filtered[i] = Some(s.lists[i].filtered);
+            }
+        }
     }
+}
+
+fn refresh_rows(ui: &mut Ui, s: &Snapshot, st: &mut MenuTiles) -> bool {
+    let mem = fnv_ui::MemSource::default();
+    let mut changed = false;
+    for side in SIDES {
+        let i = side as usize;
+        let shown = &s.lists[i];
+        let mut window = None;
+        if !st.virtualize && st.windows[i].is_some() {
+            for row in st.rows[i].drain(..) {
+                ui.unload_tile(row.tile);
+            }
+        }
+        if let Some(tile) = st.list_tile(ui, side).filter(|_| st.virtualize) {
+            let layout = list::RowLayout { selected: shown.selected, group: shown.category as u32, pointer_pick: s.pointer_pick,
+                navigated: s.navigated, text_scale: st.text_scale, minimum_height: 51.0 };
+            window = list::RowWindow::prepare(ui, tile, (st.paths.template, st.row_offsets[i].as_ref()), shown.rows.len(), &mut st.views[i],
+                layout, shown.selected.and_then(|index| shown.rows.get(index)).map(|row| row.key));
+        }
+        let range = window.as_ref().map_or(0..shown.rows.len(), |window| window.range.clone());
+        let start = range.start;
+        let next_rows = &shown.rows[range];
+        let rows_live = st.virtualize && st.rows[i].len() == next_rows.len() && st.rows[i].iter().all(|r| ui.is_live(r.tile));
+        let same_rows = rows_live && st.written_rows[i].0 == s.ysi_icons && st.written_rows[i].1 == next_rows && st.row_start(side) == start;
+        if !same_rows {
+            let prev_ysi = st.written_rows[i].0;
+            let prev_by_tile: std::collections::HashMap<TileId, usize> = if st.virtualize {
+                st.rows[i].iter().enumerate().filter(|(_, r)| ui.is_live(r.tile)).map(|(idx, r)| (r.tile, idx)).collect()
+            } else {
+                Default::default()
+            };
+            let wanted: Vec<Wanted<'_, RowKey>> = next_rows.iter().map(|r| Wanted { key: &r.key, name: &r.name }).collect();
+            list::reconcile_at(ui, st.paths.lists[i], st.paths.template, &mut st.rows[i], &wanted, start);
+            for (row, shown) in st.rows[i].iter().zip(next_rows) {
+                let prev_row = prev_by_tile.get(&row.tile).and_then(|&idx| st.written_rows[i].1.get(idx));
+                if st.virtualize && prev_ysi == s.ysi_icons && prev_row == Some(shown) {
+                    continue;
+                }
+                if let Some(t) = list::child(ui, row.tile, st.paths.row_text) {
+                    ui.set_trait(t, "string", Value::Str(shown.text.clone()));
+                    ui.set_trait(t, "alpha", Value::Num(if shown.dim { 128.0 } else { 255.0 }));
+                }
+                if let Some(t) = list::child(ui, row.tile, st.paths.row_mark) {
+                    ui.set_trait(t, "visible", on(shown.equipped));
+                }
+                if s.ysi_icons {
+                    fnv_game::ui_ysi::apply_row_icon(ui, &mem, row.tile, shown.ysi.as_ref());
+                } else {
+                    fnv_game::ui_ysi::remove_row_icon(ui, row.tile);
+                }
+            }
+            if st.virtualize {
+                st.written_rows[i] = (s.ysi_icons, next_rows.to_vec());
+            }
+            changed = true;
+        }
+        if let Some(window) = &window {
+            window.place(ui, &st.rows[i]);
+        }
+        st.windows[i] = window;
+    }
+    changed
+}
+
+pub(super) fn refresh_shown_windows(
+    ui: &mut Ui, st: &mut MenuTiles, fonts: &mut dyn super::stats_menu::PageFonts,
+) -> bool {
+    if !st.virtualize || st.windows.iter().all(Option::is_none) {
+        return false;
+    }
+    let Some(shown) = st.shown.take() else { return false };
+    if st.row_offsets.iter().flatten().any(|rows| rows.stale(ui, fonts.text_metrics())) {
+        measure_list_rows(ui, &shown, st, fonts);
+    }
+    let changed = refresh_rows(ui, &shown, st);
+    st.shown = Some(shown);
+    changed
 }
 
 /// A tiled frame's sizes and places, after what changed was written (see the module notes):
@@ -221,6 +341,9 @@ pub fn settle(ui: &mut Ui, s: &Snapshot, st: &mut MenuTiles, write_sizes: &mut d
     }
     for side in SIDES {
         let i = side as usize;
+        if st.windows[i].is_some() {
+            continue;
+        }
         let Some(list_tile) = ui.find_tile(st.paths.lists[i]) else { continue };
         let shown = &s.lists[i];
         list::settle_list_sized(ui,list_tile,&st.rows[i],st.paths.row_text,&mut st.views[i],
@@ -268,7 +391,7 @@ impl MenuTiles {
     fn stands_for(&self, ui: &Ui, tile: TileId) -> MenuTile {
         let lists = SIDES.map(|side| (self.paths.lists[side as usize].rsplit('/').next().unwrap_or_default(), self.rows[side as usize].as_slice()));
         match list::hit(ui, tile, &lists, self.paths.targets) {
-            list::Hit::Row(at, index) => MenuTile::Row(SIDES[at], index),
+            list::Hit::Row(at, index) => MenuTile::Row(SIDES[at], self.row_start(SIDES[at]) + index),
             list::Hit::Bar(at, piece) => MenuTile::Bar(SIDES[at], piece),
             list::Hit::Target(what) => what,
             list::Hit::Other => MenuTile::Other,
@@ -278,25 +401,43 @@ impl MenuTiles {
     /// The index of `side`'s row at `index` when the row the tree shows is still the model's
     /// row there; a tile whose row moved or left the list acts on nothing.
     pub fn row_at(&self, m: &MenuModel, side: Side, index: usize) -> Option<usize> {
-        self.row_in(side, index, &rows_shown(&m.list(side).rows))
+        let tile_key = self.row_tile(side, index)?.key;
+        (RowKey::at(&m.list(side).rows, index)? == tile_key).then_some(index)
     }
 
     /// [`Self::row_at`] over the rows `now`.
+    #[cfg(test)]
     pub(super) fn row_in(&self, side: Side, index: usize, now: &[RowShown]) -> Option<usize> {
-        let tile_key = &self.rows[side as usize].get(index)?.key;
-        (now.get(index)?.key == *tile_key).then_some(index)
+        let tile_key = self.row_tile(side, index)?.key;
+        (now.get(index)?.key == tile_key).then_some(index)
     }
 
     /// The guard for commands on `side`'s row `index`: what its tile stands for, in the menu
     /// `mode`. `selected`: they act on it as the selected row.
     pub fn guard(&self, mode: Mode, side: Side, index: usize, selected: bool, then: u8) -> Option<RowGuard> {
-        let key = self.rows[side as usize].get(index)?.key;
+        let key = match self.row_tile(side, index) {
+            Some(row) => row.key,
+            None if selected => self.shown.as_ref()?.lists[side as usize].rows.get(index)?.key,
+            None => return None,
+        };
         Some(RowGuard { mode, side, index, key, selected, then })
+    }
+
+    pub(super) fn windowed(&self, side: Side) -> bool {
+        self.windows[side as usize].is_some()
+    }
+
+    pub(super) fn row_start(&self, side: Side) -> usize {
+        self.windows[side as usize].as_ref().map_or(0, |window| window.range.start)
+    }
+
+    pub(super) fn row_tile(&self, side: Side, index: usize) -> Option<&RowTile<RowKey>> {
+        self.rows[side as usize].get(index.checked_sub(self.row_start(side))?)
     }
 
     /// The list tile of `side`.
     pub fn list_tile(&self, ui: &Ui, side: Side) -> Option<TileId> {
-        ui.find_tile(self.paths.lists[side as usize])
+        list::find_or_resolve(ui, self.paths.lists[side as usize])
     }
 
     /// A list's scroll now.
