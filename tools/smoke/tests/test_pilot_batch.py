@@ -60,6 +60,27 @@ class ProcessReuse(unittest.TestCase):
                                       (saves / "other.nvfsave", chains[3:4]), (None, chains[4:5]),
                                       (common, chains[5:])])
 
+    def test_report_cleanup_refuses_a_link_to_chain_input(self):
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw)
+            start = home / "common.nvfsave"
+            start.write_bytes(b"immutable start")
+            chain = home / "first.actions.json"
+            chain.write_text("{}", encoding="utf-8")
+            out = home / "out"
+            report = out / "reports" / "first.report.json"
+            report.parent.mkdir(parents=True)
+            report.hardlink_to(chain)
+            args = argparse.Namespace(out=str(out), home=raw, exe="game", data="Data", fnvtool="trace",
+                                      low_load=False, window_at="", save_load=False, minutes=4)
+            with patch.object(batch, "headless_trace", return_value=None), \
+                    patch.object(batch, "run_worker") as worker:
+                results = batch.run_chunk(start, [chain], args, 0)
+            worker.assert_not_called()
+            self.assertIn("report would overwrite another batch file", results[0]["error"])
+            self.assertEqual(chain.read_text(encoding="utf-8"), "{}")
+            self.assertTrue(report.samefile(chain))
+
     def test_crash_preserves_completed_report_and_resumes_at_the_following_chain(self):
         self.check_restart("raise SystemExit(7)", "exited with code 7")
 

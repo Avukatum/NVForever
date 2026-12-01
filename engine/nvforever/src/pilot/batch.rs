@@ -1,4 +1,5 @@
 use super::{Chain, Pilot};
+use crate::sky::{self, SkyState};
 use bevy::prelude::*;
 use nvf_play::{
     loading::{Loading, StartCover, TravelRequest},
@@ -31,7 +32,7 @@ struct Entry {
 }
 
 impl Manifest {
-    pub fn read(path: &Path) -> Result<Self, String> {
+    pub fn read(path: &Path, known: Option<&Path>) -> Result<Self, String> {
         let file = path
             .canonicalize()
             .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -50,7 +51,7 @@ impl Manifest {
             return Err("the batch start save is not a file".into());
         }
         let mut names = HashSet::new();
-        let mut outputs = HashSet::new();
+
         for entry in &mut manifest.chains {
             if entry.name.trim().is_empty() || !names.insert(entry.name.clone()) {
                 return Err(format!("empty or repeated chain name {:?}", entry.name));
@@ -84,19 +85,23 @@ impl Manifest {
                 .canonicalize()
                 .map_err(|e| format!("{}: {e}", out.display()))?;
             entry.out = parent.join(name);
-            let existing = entry
-                .out
-                .canonicalize()
-                .unwrap_or_else(|_| entry.out.clone());
-            let key = |p: &Path| {
-                let s = p.to_string_lossy();
-                if cfg!(windows) {
-                    s.to_lowercase()
-                } else {
-                    s.into_owned()
-                }
-            };
-            if key(&existing) == key(&manifest.start_save) || !outputs.insert(key(&existing)) {
+        }
+
+        // Admit every input before checking any report, including later chains'
+        // inputs and the CLI path resolved from the process's working directory.
+        let mut files = BatchFiles::default();
+        files.insert(&file);
+        files.insert(&manifest.start_save);
+        for input in manifest
+            .chains
+            .iter()
+            .flat_map(|entry| std::iter::once(entry.chain.as_path()).chain(entry.expect.as_deref()))
+            .chain(known)
+        {
+            files.insert(input);
+        }
+        for entry in &manifest.chains {
+            if !files.insert(&entry.out) {
                 return Err(format!(
                     "{}: report would overwrite another batch file",
                     entry.name
@@ -104,6 +109,74 @@ impl Manifest {
             }
         }
         Ok(manifest)
+    }
+}
+
+#[derive(Default)]
+struct BatchFiles {
+    paths: HashSet<String>,
+    identities: HashSet<same_file::Handle>,
+}
+
+impl BatchFiles {
+    fn insert(&mut self, path: &Path) -> bool {
+        let resolved = path.canonicalize().unwrap_or_else(|_| {
+            // A report or optional input can be absent. Normalize its parent
+            // where possible so a relative path still compares to its absolute form.
+            match (path.file_name(), path.parent()) {
+                (Some(name), Some(parent)) => {
+                    let parent = if parent.as_os_str().is_empty() {
+                        Path::new(".")
+                    } else {
+                        parent
+                    };
+                    parent
+                        .canonicalize()
+                        .map_or_else(|_| path.to_path_buf(), |p| p.join(name))
+                }
+                _ => path.to_path_buf(),
+            }
+        });
+        let key = resolved.to_string_lossy();
+        let new_path = self.paths.insert(if cfg!(windows) {
+            key.to_lowercase()
+        } else {
+            key.into_owned()
+        });
+        // An existing file can also be named by a hard link at a different path.
+        let new_file = if resolved.is_file() {
+            same_file::Handle::from_path(&resolved)
+                .ok()
+                .is_none_or(|handle| self.identities.insert(handle))
+        } else {
+            true
+        };
+        new_path && new_file
+    }
+}
+
+#[derive(Resource)]
+pub(crate) struct StartSky {
+    initial: SkyState,
+    // The saved sky already belongs to this world. Retain it when the covered
+    // reload switches the rendered world, even when the saved weather is unheld.
+    destination: Option<u32>,
+}
+
+impl StartSky {
+    pub(crate) fn new(initial: SkyState) -> Self {
+        Self {
+            initial,
+            destination: None,
+        }
+    }
+
+    pub(crate) fn awaiting_destination(&self) -> bool {
+        self.destination.is_some()
+    }
+
+    pub(crate) fn take_destination(&mut self, world: u32) -> bool {
+        self.destination.take() == Some(world)
     }
 }
 
@@ -275,6 +348,14 @@ fn advance(world: &mut World) {
             world.insert_resource(fresh);
         }
         nvf_play::save::reload_for_pilot(world, batch.save.clone(), start)?;
+        world.resource_scope(|world, sky: Mut<SkyState>| {
+            let saved = batch.save.body.engine.extra.get(sky::SAVE_HOOK.key);
+            let rendered = world.resource::<crate::world::WorldData>().world;
+            let mut start_sky = world.resource_mut::<StartSky>();
+            start_sky.destination = (rendered != start.world).then_some(start.world);
+            sky.into_inner()
+                .restore_pilot_start(&start_sky.initial, saved);
+        });
         if world.contains_resource::<nvf_play::pause::WorldAidClock>() {
             world.insert_resource(nvf_play::pause::WorldAidClock::from_env());
         }
@@ -359,7 +440,7 @@ mod tests {
                 json!({"start_save": "start.nvfsave", "chains": chains}).to_string(),
             )
             .unwrap();
-            Manifest::read(&path)
+            Manifest::read(&path, None)
         }
     }
 
@@ -400,6 +481,50 @@ mod tests {
         assert!(fixture
             .read_manifest(vec![entry("first", "one", 4.0), entry("first", "two", 4.0)])
             .is_err());
+    }
+
+    #[test]
+    fn reports_cannot_replace_the_manifest_or_any_chain_input() {
+        let fixture = Fixture::new();
+        for out in [
+            "batch.json",
+            "first.actions.json",
+            "second.actions.json",
+            "trace.json",
+            "other.trace.json",
+        ] {
+            let mut second = entry("second", "second.report.json", 4.0);
+            second["expect"] = json!("other.trace.json");
+            let error = fixture
+                .read_manifest(vec![entry("first", out, 4.0), second])
+                .err()
+                .expect(out);
+            assert!(
+                error.contains("report would overwrite another batch file"),
+                "{out}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn reports_cannot_replace_known_differences_through_a_hard_link() {
+        let fixture = Fixture::new();
+        let known = fixture.0.join("known.json");
+        fs::write(&known, "[]").unwrap();
+        fs::hard_link(&known, fixture.0.join("alias.json")).unwrap();
+        for out in ["known.json", "alias.json"] {
+            assert!(fixture
+                .read_manifest(vec![entry("first", out, 4.0)])
+                .is_ok());
+            let error = Manifest::read(&fixture.0.join("batch.json"), Some(&known))
+                .err()
+                .expect(out);
+            assert!(
+                error.contains("report would overwrite another batch file"),
+                "{out}: {error}"
+            );
+        }
+        assert_eq!(fs::read_to_string(&known).unwrap(), "[]");
     }
 
     #[test]

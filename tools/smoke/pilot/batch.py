@@ -306,6 +306,14 @@ def run_worker(cmd: list[str], jobs: list[ReuseJob], budget: float, log: Path, *
     return results
 
 
+def file_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino
+
+
 def run_chunk(start: Path | None, chains: list[Path], args: argparse.Namespace, slot: int) -> list[dict]:
     if start is None:
         try:
@@ -329,7 +337,6 @@ def run_chunk(start: Path | None, chains: list[Path], args: argparse.Namespace, 
     for chain in chains:
         name = name_of(chain)
         report = out / "reports" / f"{name}.report.json"
-        report.unlink(missing_ok=True)
         try:
             resolved = for_load_order(chain, out, order) if order else chain
             trace = headless_trace(resolved, out, Path(args.fnvtool), Path(args.data), args.low_load)
@@ -346,8 +353,26 @@ def run_chunk(start: Path | None, chains: list[Path], args: argparse.Namespace, 
     if args.save_load:
         cmd += ["--pilot-save-load"]
     known = Path(__file__).with_name("known-differences.json")
+    inputs = [start, source, *chains]
+    for job in jobs:
+        inputs.append(job.chain)
+        if job.expect is not None:
+            inputs.append(job.expect)
+        inputs.append(out / "manifests" / f"reuse-{slot}-{job.name}.json")
     if known.exists():
         cmd += ["--pilot-known", str(known)]
+        inputs.append(known)
+    protected_paths = {path.resolve() for path in inputs}
+    protected_files = {identity for path in inputs if (identity := file_identity(path)) is not None}
+    for job in jobs[:]:
+        try:
+            if job.report.resolve() in protected_paths or file_identity(job.report) in protected_files:
+                raise ValueError("report would overwrite another batch file")
+            job.report.unlink(missing_ok=True)
+        except (OSError, ValueError) as error:
+            jobs.remove(job)
+            results.append({"chain": job.name, "exit": None, "seconds": 0, "trace": bool(job.expect),
+                            "error": f"could not prepare report: {error}"})
     cmd, priority = launch_command(cmd, args.low_load)
     while jobs:
         worker = f"reuse-{slot}-{jobs[0].name}"

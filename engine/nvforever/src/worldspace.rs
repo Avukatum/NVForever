@@ -145,6 +145,7 @@ pub fn switch(
     sky_entities: Query<Entity, SkyEntity>,
     game: Res<GameData>,
     args: Res<Args>,
+    mut start_sky: Option<ResMut<crate::pilot::batch::StartSky>>,
 ) {
     let drawn = world.world;
     let Some(to) = msgs.read().last().and_then(|t| t.world).filter(|&w| w != drawn) else { return };
@@ -156,17 +157,28 @@ pub fn switch(
     info!("render: worldspace {:08X} -> {to:08X} ({name})", world.world);
     world.set_world(to);
 
-    match SkyState::new(&world, args.weather.as_deref(), None, sky.hour, sky.rng) {
-        Ok(mut s) => {
-            carry_sky(&sky, &mut s);
-            info!("render: {name}: {}", s.describe());
-            *sky = s;
-            for e in &sky_entities {
-                commands.entity(e).despawn();
+    let restored = start_sky.as_mut().is_some_and(|start| start.take_destination(to));
+    let rebuild = if restored {
+        true
+    } else {
+        match SkyState::new(&world, args.weather.as_deref(), None, sky.hour, sky.rng) {
+            Ok(mut s) => {
+                carry_sky(&sky, &mut s);
+                info!("render: {name}: {}", s.describe());
+                *sky = s;
+                true
             }
-            commands.run_system_cached(sky::setup_sky);
+            Err(e) => {
+                warn!("render: sky of {name}: {e}; keeping the previous worldspace's sky");
+                false
+            }
         }
-        Err(e) => warn!("render: sky of {name}: {e}; keeping the previous worldspace's sky"),
+    };
+    if rebuild {
+        for e in &sky_entities {
+            commands.entity(e).despawn();
+        }
+        commands.run_system_cached(sky::setup_sky);
     }
 
     lod.set_enabled(&mut commands, false);
