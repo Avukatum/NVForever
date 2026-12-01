@@ -474,8 +474,16 @@ pub(super) type RowOffsets = std::sync::Arc<MeasuredRows>;
 
 pub(super) struct MeasuredRows {
     edges: Vec<f64>,
-    sources: Vec<(TileId, String, Option<Value>)>,
+    sources: Vec<RowMeasurementSource>,
     font_revision: super::draw::TextMetricsRevision,
+}
+
+pub(super) type RowMeasurementSource = (TileId, String, Option<Value>);
+
+pub(super) fn measurement_sources_changed(ui: &Ui, sources: &[RowMeasurementSource]) -> bool {
+    sources.iter().any(|(tile, name, value)| {
+        !ui.is_live(*tile) || ui.tile(*tile).get(name) != value.as_ref()
+    })
 }
 
 impl MeasuredRows {
@@ -484,9 +492,7 @@ impl MeasuredRows {
     }
 
     pub(super) fn stale(&self, ui: &Ui, metrics: super::draw::TextMetricsRevision) -> bool {
-        self.font_revision != metrics || self.sources.iter().any(|(tile, name, value)| {
-            !ui.is_live(*tile) || ui.tile(*tile).get(name) != value.as_ref()
-        })
+        self.font_revision != metrics || measurement_sources_changed(ui, &self.sources)
     }
 
     #[cfg(test)]
@@ -555,23 +561,27 @@ impl RowGeometry {
 
 /// A positive literal height overrides the text's measured height in the existing
 /// list layout. Evaluate no new tiles when the template already gives that answer.
-pub(super) fn fixed_template_height(ui: &Ui, list: TileId, name: &str) -> Option<f64> {
-    use fnv_ui::xml::Node;
+pub(super) fn row_template<'a>(ui: &'a Ui, list: TileId, name: &str) -> Option<&'a [fnv_ui::xml::Node]> {
     let mut ancestor = Some(list);
     while let Some(tile) = ancestor {
         let tile = ui.tile(tile);
         if let Some(template) = tile.templates.iter().find(|entry| entry.name.eq_ignore_ascii_case(name)) {
-            let row = template.body.iter().find_map(|node| match node {
-                Node::Element(row) => Some(row),
-                _ => None,
-            })?;
-            let height = row.elements().find(|entry| entry.is("height"))?;
-            let [Node::Text(text)] = height.children.as_slice() else { return None };
-            return text.trim().parse::<f64>().ok().filter(|height| height.is_finite() && *height > 0.0);
+            return Some(&template.body);
         }
         ancestor = tile.parent;
     }
     None
+}
+
+pub(super) fn fixed_template_height(ui: &Ui, list: TileId, name: &str) -> Option<f64> {
+    use fnv_ui::xml::Node;
+    let row = row_template(ui, list, name)?.iter().find_map(|node| match node {
+        Node::Element(row) => Some(row),
+        _ => None,
+    })?;
+    let height = row.elements().find(|entry| entry.is("height"))?;
+    let [Node::Text(text)] = height.children.as_slice() else { return None };
+    text.trim().parse::<f64>().ok().filter(|height| height.is_finite() && *height > 0.0)
 }
 
 /// Measure model labels against a single template row when its typography is
@@ -580,31 +590,41 @@ pub(super) fn template_offsets(
     ui: &mut Ui, path: &str, template: &str, text_name: &str, labels: &[&str],
     fonts: &mut dyn super::stats_menu::PageFonts,
 ) -> Option<RowOffsets> {
-    template_offsets_with_ysi(ui, path, template, text_name, labels, None, fonts)
+    let list = find_or_resolve(ui, path)?;
+    ui.update();
+    template_offsets_with_ysi(ui, list, template, text_name, labels, None, fonts).ok()
 }
 
 /// [`template_offsets`] with optional per-row ySI icon tagging so templates whose
 /// `ListItemText/wrapwidth` shrinks when `apply_row_icon` shifts `ListItemText/x` still
 /// virtualize with exact wrapped row heights [design].
 pub(super) fn template_offsets_with_ysi(
-    ui: &mut Ui, path: &str, template: &str, text_name: &str, labels: &[&str],
+    ui: &mut Ui, list: TileId, template: &str, text_name: &str, labels: &[&str],
     ysi_rows: Option<&[bool]>,
     fonts: &mut dyn super::stats_menu::PageFonts,
-) -> Option<RowOffsets> {
-    if labels.len() < MIN_VIRTUALIZED_ROWS {
-        return None;
+) -> Result<RowOffsets, Vec<RowMeasurementSource>> {
+    let mut sources = Vec::new();
+    match probe_row_offsets(ui, list, (template, text_name), labels, ysi_rows, fonts, &mut sources) {
+        Some(edges) => Ok(MeasuredRows { edges, sources, font_revision: fonts.text_metrics() }.into()),
+        None => Err(sources),
     }
-    let list = find_or_resolve(ui, path)?;
-    ui.update();
-    if !ui.tile(list).get("clipwindow").is_some_and(Value::truthy) || fixed_template_height(ui, list, template).is_some() {
+}
+
+fn probe_row_offsets(
+    ui: &mut Ui, list: TileId, (template, text_name): (&str, &str), labels: &[&str],
+    ysi_rows: Option<&[bool]>, fonts: &mut dyn super::stats_menu::PageFonts, sources: &mut Vec<RowMeasurementSource>,
+) -> Option<Vec<f64>> {
+    if labels.len() < MIN_VIRTUALIZED_ROWS
+        || !ui.tile(list).get("clipwindow").is_some_and(Value::truthy)
+        || fixed_template_height(ui, list, template).is_some()
+    {
         return None;
     }
     let probe = ui.add_code_tile_from_template_under(&fnv_ui::MemSource::default(), list, template, Some("__nvf_row_measure"))?;
     ui.update();
-    let mut sources = Vec::new();
     let style = (|| {
         let text = child(ui, probe, text_name)?;
-        let mut stable = |tile, name| size_dep_is_stable(ui, probe, tile, name, &mut sources, &mut 256);
+        let mut stable = |tile, name| size_dep_is_stable(ui, probe, tile, name, sources, &mut 256);
         if ui.tile(text).trait_index("height").is_some_and(|i| ui.tile(text).traits[i].expr.is_some())
             || !stable(probe, "_VerticalSpacing")
             || !["font", "wrapwidth"].into_iter().all(|name| stable(text, name))
@@ -688,7 +708,7 @@ pub(super) fn template_offsets_with_ysi(
         offset += height;
         offsets.push(offset);
     }
-    Some(MeasuredRows { edges: offsets, sources, font_revision: fonts.text_metrics() }.into())
+    Some(offsets)
 }
 
 /// Measure full-list row offsets for `StatsMenu` using a single probe tile, supporting both

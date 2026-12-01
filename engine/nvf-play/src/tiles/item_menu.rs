@@ -105,6 +105,25 @@ pub fn rows_shown(rows: &[Row]) -> Vec<RowShown> {
     out
 }
 
+/// Inputs of a probe that could not produce offsets.
+struct FailedRowMeasurement {
+    list: TileId,
+    ui_instance: u64,
+    metrics: super::draw::TextMetricsRevision,
+    template: Option<Vec<fnv_ui::xml::Node>>,
+    sources: Vec<list::RowMeasurementSource>,
+}
+
+impl FailedRowMeasurement {
+    fn matches(&self, ui: &Ui, list: TileId, template: &str, metrics: super::draw::TextMetricsRevision) -> bool {
+        self.list == list
+            && self.ui_instance == ui.instance_id()
+            && self.metrics == metrics
+            && self.template.as_deref() == list::row_template(ui, list, template)
+            && !list::measurement_sources_changed(ui, &self.sources)
+    }
+}
+
 /// The tile menu's state: what input and the writer share.
 #[derive(Resource)]
 pub struct MenuTiles {
@@ -113,7 +132,8 @@ pub struct MenuTiles {
     pub(super) rows: [Vec<RowTile<RowKey>>; 2],
     windows: [Option<list::RowWindow>; 2],
     virtualize: bool,
-    pub(super) row_offsets: [Option<list::RowOffsets>; 2],
+    row_offsets: [Option<list::RowOffsets>; 2],
+    failed_measurements: [Option<FailedRowMeasurement>; 2],
     paths: &'static Paths,
     views: [ListView<RowKey>; 2],
     shown: Option<Snapshot>,
@@ -165,6 +185,7 @@ impl MenuTiles {
         self.virtualize = enabled;
         self.written_in = None;
         self.row_offsets = Default::default();
+        self.failed_measurements = Default::default();
         self.written_rows = Default::default();
         self.written_titles = Default::default();
         self.written_filtered = Default::default();
@@ -175,7 +196,7 @@ impl MenuTiles {
     pub fn name(&self) -> &'static str { self.paths.menu }
 
     pub fn new(paths: &'static Paths) -> Self {
-        Self { paths, menu: None, rows: Default::default(), windows: Default::default(), virtualize: false, row_offsets: Default::default(), views: Default::default(), shown: None,
+        Self { paths, menu: None, rows: Default::default(), windows: Default::default(), virtualize: false, row_offsets: Default::default(), failed_measurements: Default::default(), views: Default::default(), shown: None,
             written_in: None, sizes: Default::default(), text_scale:1.0, drag: None, drawn: [None; 2],
             written_rows: [(false, Vec::new()), (false, Vec::new())], written_titles: [None, None],
             written_filtered: [None, None], warned: false }
@@ -199,18 +220,44 @@ pub(super) fn measure_list_rows(
     if !st.virtualize || st.text_scale != 1.0 {
         return;
     }
+    ui.update();
     for side in SIDES {
         let i = side as usize;
-        let rows = &s.lists[i].rows;
-        st.row_offsets[i] = if rows.len() >= list::MIN_VIRTUALIZED_ROWS {
-            let labels = rows.iter().map(|row| row.text.as_str()).collect::<Vec<_>>();
-            let ysi_flags: Option<Vec<bool>> = s.ysi_icons.then(|| {
-                rows.iter().map(|row| row.ysi.as_ref().is_some_and(|y| y.icon.is_some() || y.tag.is_some())).collect()
+        st.row_offsets[i] = None;
+        st.failed_measurements[i] = None;
+        if let Some(tile) = st.clipped_list(ui, s, side) {
+            if list::fixed_template_height(ui, tile, st.paths.template).is_none() {
+                measure_list(ui, s, st, fonts, side, tile);
+            }
+        }
+    }
+}
+
+fn measure_list(
+    ui: &mut Ui, s: &Snapshot, st: &mut MenuTiles, fonts: &mut dyn super::stats_menu::PageFonts,
+    side: Side, tile: TileId,
+) {
+    let i = side as usize;
+    let rows = &s.lists[i].rows;
+    let labels = rows.iter().map(|row| row.text.as_str()).collect::<Vec<_>>();
+    let ysi_flags: Option<Vec<bool>> = s.ysi_icons.then(|| {
+        rows.iter().map(|row| row.ysi.as_ref().is_some_and(|y| y.icon.is_some() || y.tag.is_some())).collect()
+    });
+    match list::template_offsets_with_ysi(ui, tile, st.paths.template, st.paths.row_text, &labels, ysi_flags.as_deref(), fonts) {
+        Ok(offsets) => {
+            st.row_offsets[i] = Some(offsets);
+            st.failed_measurements[i] = None;
+        }
+        Err(sources) => {
+            st.row_offsets[i] = None;
+            st.failed_measurements[i] = Some(FailedRowMeasurement {
+                list: tile,
+                ui_instance: ui.instance_id(),
+                metrics: fonts.text_metrics(),
+                template: list::row_template(ui, tile, st.paths.template).map(<[_]>::to_vec),
+                sources,
             });
-            list::template_offsets_with_ysi(ui, st.paths.lists[i], st.paths.template, st.paths.row_text, &labels, ysi_flags.as_deref(), fonts)
-        } else {
-            None
-        };
+        }
     }
 }
 
@@ -312,29 +359,31 @@ pub(super) fn refresh_shown_windows(
 
     // Clipping can change through a trait expression even when the model is unchanged.
     ui.update();
-    let clipped_list = |side: Side| st.list_tile(ui, side).filter(|&tile| {
-        long_list(side) && ui.tile(tile).get("clipwindow").is_some_and(Value::truthy)
-    });
-    if !had_window && !SIDES.into_iter().any(|side| clipped_list(side).is_some()) {
-        return false;
-    }
-
-    let metrics = fonts.text_metrics();
-    let remeasure = SIDES.into_iter().any(|side| {
-        let i = side as usize;
-        let offsets = st.row_offsets[i].as_ref();
-        offsets.is_some_and(|rows| rows.stale(ui, metrics))
-            || (st.text_scale == 1.0
-                && offsets.is_none_or(|rows| !rows.covers(shown.lists[i].rows.len()))
-                && clipped_list(side).is_some_and(|tile| {
-                    list::fixed_template_height(ui, tile, st.paths.template).is_none()
-                }))
-    });
     let shown = st.shown.take().unwrap();
-    if remeasure {
-        measure_list_rows(ui, &shown, st, fonts);
+    let mut has_window_geometry = false;
+    for side in SIDES {
+        let i = side as usize;
+        let metrics = fonts.text_metrics();
+        let stale = st.row_offsets[i].as_ref().is_some_and(|offsets| offsets.stale(ui, metrics));
+        let Some(tile) = st.clipped_list(ui, &shown, side) else {
+            st.failed_measurements[i] = None;
+            if stale {
+                st.row_offsets[i] = None;
+            }
+            continue;
+        };
+        if st.row_offsets[i].as_ref().is_some_and(|offsets| !stale && offsets.covers(shown.lists[i].rows.len())) {
+            has_window_geometry = true;
+        } else if !st.failed_measurements[i].as_ref().is_some_and(|failure| failure.matches(ui, tile, st.paths.template, metrics)) {
+            if list::fixed_template_height(ui, tile, st.paths.template).is_some() {
+                has_window_geometry = true;
+            } else {
+                measure_list(ui, &shown, st, fonts, side, tile);
+                has_window_geometry |= st.row_offsets[i].is_some();
+            }
+        }
     }
-    let changed = refresh_rows(ui, &shown, st);
+    let changed = (had_window || has_window_geometry) && refresh_rows(ui, &shown, st);
     st.shown = Some(shown);
     changed
 }
@@ -460,6 +509,15 @@ impl MenuTiles {
     }
 
     /// The list tile of `side`.
+    fn clipped_list(&self, ui: &Ui, shown: &Snapshot, side: Side) -> Option<TileId> {
+        if self.text_scale != 1.0 || shown.lists[side as usize].rows.len() < list::MIN_VIRTUALIZED_ROWS {
+            return None;
+        }
+        self.list_tile(ui, side).filter(|&tile| {
+            ui.tile(tile).get("clipwindow").is_some_and(Value::truthy)
+        })
+    }
+
     pub fn list_tile(&self, ui: &Ui, side: Side) -> Option<TileId> {
         list::find_or_resolve(ui, self.paths.lists[side as usize])
     }
@@ -488,6 +546,15 @@ impl MenuTiles {
         }
         if self.shown.as_ref() == Some(s) {
             return false;
+        }
+        for side in SIDES {
+            let i = side as usize;
+            if self.shown.as_ref().is_none_or(|old| {
+                old.ysi_icons != s.ysi_icons || old.lists[i].rows != s.lists[i].rows
+            }) {
+                self.row_offsets[i] = None;
+                self.failed_measurements[i] = None;
+            }
         }
         self.shown = Some(s.clone());
         true
@@ -626,24 +693,30 @@ mod tests {
         check_clipping_toggle(true);
     }
 
-    fn check_clipping_toggle(variable_height: bool) {
-        use super::super::draw::{Piece, TextMetricsRevision};
-        use super::super::stats_menu::PageFonts;
+    #[derive(Default)]
+    struct TestFonts {
+        revision: usize,
+        attempts: usize,
+        unavailable: bool,
+    }
 
-        struct Fonts(usize);
-        impl PageFonts for Fonts {
-            fn text_metrics(&self) -> TextMetricsRevision {
-                TextMetricsRevision::for_test(self.0)
-            }
-
-            fn row_text_heights(&mut self, _: f64, _: Option<f64>, labels: &[&str], _: bool) -> Option<Vec<f64>> {
-                Some(labels.iter().map(|label| 10.0 + label.len() as f64 + self.0 as f64).collect())
-            }
-
-            fn write_sizes(&mut self, _: &mut Ui, _: &[TileId], _: &mut SizesWritten) -> usize { 0 }
-            fn set_out(&mut self, _: &Ui, _: TileId) -> Vec<Piece> { Vec::new() }
+    impl super::super::stats_menu::PageFonts for TestFonts {
+        fn text_metrics(&self) -> super::super::draw::TextMetricsRevision {
+            super::super::draw::TextMetricsRevision::for_test(self.revision)
         }
 
+        fn row_text_heights(&mut self, _: f64, _: Option<f64>, labels: &[&str], _: bool) -> Option<Vec<f64>> {
+            self.attempts += 1;
+            (!self.unavailable).then(|| {
+                labels.iter().map(|label| 10.0 + label.len() as f64 + self.revision as f64).collect()
+            })
+        }
+
+        fn write_sizes(&mut self, _: &mut Ui, _: &[TileId], _: &mut SizesWritten) -> usize { 0 }
+        fn set_out(&mut self, _: &Ui, _: TileId) -> Vec<super::super::draw::Piece> { Vec::new() }
+    }
+
+    fn clipping_fixture(variable_height: bool) -> (Ui, MenuTiles, Snapshot) {
         static PATHS: Paths = Paths {
             menu: "Items",
             lists: ["Items/Other", "Items/List"],
@@ -655,7 +728,7 @@ mod tests {
             targets: &[],
         };
         let xml = r#"
-            <menu name="Items">
+            <menu name="Items"><user1>120</user1>
                 <rect name="List"><height>80</height><user0>1</user0>
                     <clipwindow><copy src="me()" trait="user0"/></clipwindow>
                 </rect>
@@ -666,6 +739,7 @@ mod tests {
         "#;
         let xml = if variable_height {
             xml.replace("<height>20</height>", "<_VerticalSpacing>4</_VerticalSpacing>")
+                .replace(r#"<text name="Label"/>"#, r#"<text name="Label"><wrapwidth><copy src="Items" trait="user1"/></wrapwidth></text>"#)
         } else {
             xml.to_owned()
         };
@@ -700,7 +774,52 @@ mod tests {
         let mut tiles = MenuTiles::new(&PATHS);
         tiles.set_virtualization(true);
         assert!(tiles.is_new(root, &model));
-        let mut fonts = Fonts(0);
+        (ui, tiles, model)
+    }
+
+    #[test]
+    fn an_unmeasurable_list_retries_only_when_inputs_change() {
+        let (mut ui, mut tiles, model) = clipping_fixture(true);
+        let side = Side::Player;
+        let i = side as usize;
+        let mut fonts = TestFonts { unavailable: true, ..Default::default() };
+        measure_list_rows(&mut ui, &model, &mut tiles, &mut fonts);
+        write_lists(&mut ui, &model, &mut tiles);
+        assert_eq!(fonts.attempts, 1);
+        assert!(tiles.row_offsets[i].is_none());
+        assert_eq!(tiles.rows[i].len(), 64);
+
+        let shape = ui.shape();
+        assert!(!refresh_shown_windows(&mut ui, &mut tiles, &mut fonts));
+        assert_eq!(fonts.attempts, 1);
+        assert_eq!(ui.shape(), shape, "an unchanged frame should create no probe tile");
+
+        fonts.revision += 1;
+        assert!(!refresh_shown_windows(&mut ui, &mut tiles, &mut fonts));
+        assert_eq!(fonts.attempts, 2);
+        assert!(!refresh_shown_windows(&mut ui, &mut tiles, &mut fonts));
+        assert_eq!(fonts.attempts, 2);
+
+        assert!(ui.set_float("Items/user1", 180.0));
+        assert!(!refresh_shown_windows(&mut ui, &mut tiles, &mut fonts));
+        assert_eq!(fonts.attempts, 3);
+
+        assert!(ui.set_float("Items/List/user0", 0.0));
+        assert!(!refresh_shown_windows(&mut ui, &mut tiles, &mut fonts));
+        assert_eq!(fonts.attempts, 3);
+        assert!(ui.set_float("Items/List/user0", 1.0));
+        fonts.unavailable = false;
+        assert!(refresh_shown_windows(&mut ui, &mut tiles, &mut fonts));
+        assert_eq!(fonts.attempts, 4);
+        assert!(tiles.row_offsets[i].as_ref().unwrap().covers(64));
+        assert!(tiles.windowed(side));
+        assert!(tiles.rows[i].len() < 64);
+    }
+
+    fn check_clipping_toggle(variable_height: bool) {
+        let (mut ui, mut tiles, model) = clipping_fixture(variable_height);
+        let side = Side::Player;
+        let mut fonts = TestFonts::default();
         measure_list_rows(&mut ui, &model, &mut tiles, &mut fonts);
         let original_offsets = tiles.row_offsets[side as usize].clone();
         assert_eq!(original_offsets.is_some(), variable_height);
@@ -712,7 +831,7 @@ mod tests {
 
         assert!(ui.set_float("Items/List/user0", 0.0));
         ui.update();
-        fonts.0 += 1;
+        fonts.revision += 1;
         assert!(refresh_shown_windows(&mut ui, &mut tiles, &mut fonts));
         assert!(tiles.row_offsets[side as usize].is_none());
         assert!(!tiles.windowed(side));
