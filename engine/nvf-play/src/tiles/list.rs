@@ -478,12 +478,62 @@ pub(super) struct MeasuredRows {
     font_revision: super::draw::TextMetricsRevision,
 }
 
-pub(super) type RowMeasurementSource = (TileId, String, Option<Value>);
+pub(super) enum RowMeasurementSource {
+    Value(TileId, String, Option<Value>),
+    Missing(TileId, fnv_ui::expr::Src),
+    MissingName(TileId, String),
+}
 
 pub(super) fn measurement_sources_changed(ui: &Ui, sources: &[RowMeasurementSource]) -> bool {
-    sources.iter().any(|(tile, name, value)| {
-        !ui.is_live(*tile) || ui.tile(*tile).get(name) != value.as_ref()
+    sources.iter().any(|source| match source {
+        RowMeasurementSource::Value(tile, name, value) => {
+            !ui.is_live(*tile) || ui.tile(*tile).get(name) != value.as_ref()
+        }
+        RowMeasurementSource::Missing(tile, src) => !ui.is_live(*tile) || ui.resolve(*tile, src).is_some(),
+        RowMeasurementSource::MissingName(root, name) => {
+            !ui.is_live(*root) || super::stats_menu::find_named(ui, *root, name).is_some() || ui.menu(name).is_some()
+        }
     })
+}
+
+fn remember_missing_source(
+    ui: &Ui, row: TileId, from: TileId, src: &fnv_ui::expr::Src, sources: &mut Vec<RowMeasurementSource>,
+) {
+    use fnv_ui::expr::Src;
+    if !super::stats_menu::inside(ui, from, row) {
+        sources.push(RowMeasurementSource::Missing(from, src.clone()));
+        return;
+    }
+    // Probe tiles are temporary. Keep a live origin for lookups that can
+    // start resolving after the probe is removed.
+    let root = ui.root_of(row);
+    let mut relative = src;
+    let bare;
+    match src {
+        Src::Named(name) => {
+            bare = Src::parse(&format!("{name}()"));
+            if matches!(bare, Src::Parent | Src::Grandparent | Src::Child(None) | Src::Sibling(None)) {
+                // These bare names can fall back to a relative lookup. Check
+                // the name separately so the menu root's relatives cannot
+                // satisfy a reference from inside the deleted probe.
+                sources.push(RowMeasurementSource::MissingName(root, name.clone()));
+                relative = &bare;
+            } else {
+                sources.push(RowMeasurementSource::Missing(root, src.clone()));
+                return;
+            }
+        }
+        Src::Screen | Src::Globals | Src::Strings => {
+            sources.push(RowMeasurementSource::Missing(root, src.clone()));
+            return;
+        }
+        _ => {}
+    }
+    if let Src::Sibling(name) = relative {
+        if let Some(list) = ui.tile(row).parent.filter(|_| from == row) {
+            sources.push(RowMeasurementSource::Missing(list, Src::Child(name.clone())));
+        }
+    }
 }
 
 impl MeasuredRows {
@@ -806,19 +856,24 @@ pub(super) fn template_offsets_stats(
 }
 
 fn size_dep_is_stable(
-    ui: &Ui, row: TileId, tile: TileId, name: &str, sources: &mut Vec<(TileId, String, Option<Value>)>, budget: &mut usize,
+    ui: &Ui, row: TileId, tile: TileId, name: &str, sources: &mut Vec<RowMeasurementSource>, budget: &mut usize,
 ) -> bool {
     use fnv_ui::expr::{Arg, Op, OpKind};
     fn stable_ops(
-        ui: &Ui, row: TileId, tile: TileId, ops: &[Op], sources: &mut Vec<(TileId, String, Option<Value>)>, budget: &mut usize,
+        ui: &Ui, row: TileId, tile: TileId, ops: &[Op], sources: &mut Vec<RowMeasurementSource>, budget: &mut usize,
     ) -> bool {
         if *budget == 0 {
             return false;
         }
         *budget -= 1;
         ops.iter().all(|op| op.kind != OpKind::Rand && match &op.arg {
-            Arg::Ref { src, name } => ui.resolve(tile, src)
-                .is_some_and(|source| size_dep_is_stable(ui, row, source, name, sources, budget)),
+            Arg::Ref { src, name } => {
+                let Some(source) = ui.resolve(tile, src) else {
+                    remember_missing_source(ui, row, tile, src, sources);
+                    return false;
+                };
+                size_dep_is_stable(ui, row, source, name, sources, budget)
+            },
             Arg::Seq(ops) => stable_ops(ui, row, tile, ops, sources, budget),
             Arg::None | Arg::Const(_) => true,
         })
@@ -842,8 +897,10 @@ fn size_dep_is_stable(
         {
             return false;
         }
-    } else if !sources.iter().any(|(source, trait_name, _)| *source == tile && trait_name.eq_ignore_ascii_case(name)) {
-        sources.push((tile, name.to_string(), entry.get(name).cloned()));
+    } else if !sources.iter().any(|source| {
+        matches!(source, RowMeasurementSource::Value(id, trait_name, _) if *id == tile && trait_name.eq_ignore_ascii_case(name))
+    }) {
+        sources.push(RowMeasurementSource::Value(tile, name.to_string(), entry.get(name).cloned()));
     }
     entry.trait_index(name).and_then(|index| entry.traits[index].expr.as_deref())
         .is_none_or(|ops| stable_ops(ui, row, tile, ops, sources, budget))

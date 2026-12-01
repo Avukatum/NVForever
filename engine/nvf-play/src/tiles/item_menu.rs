@@ -716,7 +716,7 @@ mod tests {
         fn set_out(&mut self, _: &Ui, _: TileId) -> Vec<super::super::draw::Piece> { Vec::new() }
     }
 
-    fn clipping_fixture(variable_height: bool) -> (Ui, MenuTiles, Snapshot) {
+    fn clipping_fixture(variable_height: bool, wrap_source: &str) -> (Ui, MenuTiles, Snapshot) {
         static PATHS: Paths = Paths {
             menu: "Items",
             lists: ["Items/Other", "Items/List"],
@@ -739,7 +739,7 @@ mod tests {
         "#;
         let xml = if variable_height {
             xml.replace("<height>20</height>", "<_VerticalSpacing>4</_VerticalSpacing>")
-                .replace(r#"<text name="Label"/>"#, r#"<text name="Label"><wrapwidth><copy src="Items" trait="user1"/></wrapwidth></text>"#)
+                .replace(r#"<text name="Label"/>"#, &format!(r#"<text name="Label"><wrapwidth><copy src="{wrap_source}" trait="user1"/></wrapwidth></text>"#))
         } else {
             xml.to_owned()
         };
@@ -779,7 +779,7 @@ mod tests {
 
     #[test]
     fn an_unmeasurable_list_retries_only_when_inputs_change() {
-        let (mut ui, mut tiles, model) = clipping_fixture(true);
+        let (mut ui, mut tiles, model) = clipping_fixture(true, "Items");
         let side = Side::Player;
         let i = side as usize;
         let mut fonts = TestFonts { unavailable: true, ..Default::default() };
@@ -816,8 +816,34 @@ mod tests {
         assert!(tiles.rows[i].len() < 64);
     }
 
+    #[test]
+    fn a_late_wrap_width_source_retries_a_failed_probe() {
+        let (mut ui, mut tiles, model) = clipping_fixture(true, "LateWidth");
+        let side = Side::Player;
+        let i = side as usize;
+        let mut fonts = TestFonts::default();
+        measure_list_rows(&mut ui, &model, &mut tiles, &mut fonts);
+        write_lists(&mut ui, &model, &mut tiles);
+        assert!(tiles.failed_measurements[i].is_some());
+        assert_eq!(fonts.attempts, 0);
+        assert_eq!(tiles.rows[i].len(), 64);
+
+        let shape = ui.shape();
+        assert!(!refresh_shown_windows(&mut ui, &mut tiles, &mut fonts));
+        assert_eq!(ui.shape(), shape, "an unchanged frame should create no probe tile");
+
+        assert!(ui.inject_text(&fnv_ui::MemSource::default(), "Items",
+            r#"<rect name="LateWidth"><user1>180</user1></rect>"#));
+        assert!(refresh_shown_windows(&mut ui, &mut tiles, &mut fonts));
+        assert_eq!(fonts.attempts, 1);
+        assert!(tiles.failed_measurements[i].is_none());
+        assert!(tiles.row_offsets[i].as_ref().unwrap().covers(64));
+        assert!(tiles.windowed(side));
+        assert!(tiles.rows[i].len() < 64);
+    }
+
     fn check_clipping_toggle(variable_height: bool) {
-        let (mut ui, mut tiles, model) = clipping_fixture(variable_height);
+        let (mut ui, mut tiles, model) = clipping_fixture(variable_height, "Items");
         let side = Side::Player;
         let mut fonts = TestFonts::default();
         measure_list_rows(&mut ui, &model, &mut tiles, &mut fonts);
