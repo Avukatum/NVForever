@@ -24,17 +24,23 @@ about audio devices or codecs: a frame is opaque bytes. [design]
   (`nvforever::coop::voice`), then forwards each to every other player. The host's own
   frames go to every guest. The `player` field of a guest's frame must be its own id; the
   host forwards it with that id. [design]
-- **Host checks** (a frame failing any is dropped and counted, never forwarded):
-  1. `data.len() <= VOICE_FRAME_MAX`;
+- **Host checks** (a frame failing any is dropped and counted against the guest, never
+  forwarded; the guard runs them, `nvf_coop::voice::check` and the `Kind::Voice` rate):
+  1. `data.len() <= VOICE_FRAME_MAX` (a longer one does not even parse);
   2. `player` is the sender's own id;
   3. rate: a token bucket per player, a burst of `VOICE_BURST` = 10 frames, refilled at
      `VOICE_RATE` = 60 frames a second. [design]
+- **Relay:** the session reports a guest's accepted frame as `Event::Voice`; the co-op
+  plugin (`nvforever` `coop/voice.rs`) passes it to every other guest (`Link::relay_voice`)
+  and writes it as `VoiceIn` on the host. Each frame goes once. The protocol is version 144. [design]
 - **Wire:** one message kind, `player: u8`, `seq: u16` little-endian, then the bytes.
   `voice::encode` / `voice::decode` (decode is None on a cut-short or oversize frame).
 
 ### API for the audio half (names are stable) [design]
 
-All in `nvf_coop::voice`, re-exported by the co-op plugin (`nvforever::coop`):
+`VoiceFrame` is in `nvf_coop::voice`. The two Bevy messages are in `nvf_play::coop_voice`
+(nvf-play does not depend on nvf-coop); `nvforever` bridges them to the lane
+(`coop/voice.rs`) and registers them. [design]
 
 ```rust
 pub const VOICE_FRAME_MAX: usize = 512;
@@ -42,7 +48,7 @@ pub const VOICE_FRAME_MAX: usize = 512;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VoiceFrame { pub player: u8, pub seq: u16, pub data: Vec<u8> }
 
-/// Written by nvf-play for each encoded frame of the local player's microphone.
+/// (nvf_play::coop_voice) Written by nvf-play for each encoded frame of the local player's microphone.
 /// The lane numbers it (`seq`) and stamps the local id; frames over the maximum are dropped.
 #[derive(Message, Clone, Debug)]
 pub struct VoiceOut { pub data: Vec<u8> }
@@ -54,5 +60,5 @@ pub struct VoiceIn { pub player: u8, pub seq: u16, pub data: Vec<u8> }
 ```
 
 `VoiceOut` and `VoiceIn` are Bevy messages (`MessageWriter` / `MessageReader`), registered by
-the co-op plugin only while a session runs; outside one, writing `VoiceOut` does nothing.
+the co-op plugin; outside a session, writing `VoiceOut` does nothing.
 Single player is unchanged. The audio half decides who hears whom (distance, reverb).
