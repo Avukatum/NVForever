@@ -312,16 +312,26 @@ pub(super) fn refresh_shown_windows(
 
     // Clipping can change through a trait expression even when the model is unchanged.
     ui.update();
-    if !had_window && !SIDES.into_iter().any(|side| {
-        long_list(side) && st.list_tile(ui, side).is_some_and(|tile| {
-            ui.tile(tile).get("clipwindow").is_some_and(Value::truthy)
-        })
-    }) {
+    let clipped_list = |side: Side| st.list_tile(ui, side).filter(|&tile| {
+        long_list(side) && ui.tile(tile).get("clipwindow").is_some_and(Value::truthy)
+    });
+    if !had_window && !SIDES.into_iter().any(|side| clipped_list(side).is_some()) {
         return false;
     }
 
+    let metrics = fonts.text_metrics();
+    let remeasure = SIDES.into_iter().any(|side| {
+        let i = side as usize;
+        let offsets = st.row_offsets[i].as_ref();
+        offsets.is_some_and(|rows| rows.stale(ui, metrics))
+            || (st.text_scale == 1.0
+                && offsets.is_none_or(|rows| !rows.covers(shown.lists[i].rows.len()))
+                && clipped_list(side).is_some_and(|tile| {
+                    list::fixed_template_height(ui, tile, st.paths.template).is_none()
+                }))
+    });
     let shown = st.shown.take().unwrap();
-    if st.row_offsets.iter().flatten().any(|rows| rows.stale(ui, fonts.text_metrics())) {
+    if remeasure {
         measure_list_rows(ui, &shown, st, fonts);
     }
     let changed = refresh_rows(ui, &shown, st);
@@ -608,11 +618,28 @@ mod tests {
 
     #[test]
     fn an_unchanged_list_rebuilds_its_window_when_clipping_returns() {
-        use super::super::draw::Piece;
+        check_clipping_toggle(false);
+    }
+
+    #[test]
+    fn a_variable_height_list_remeasures_when_clipping_returns() {
+        check_clipping_toggle(true);
+    }
+
+    fn check_clipping_toggle(variable_height: bool) {
+        use super::super::draw::{Piece, TextMetricsRevision};
         use super::super::stats_menu::PageFonts;
 
-        struct Fonts;
+        struct Fonts(usize);
         impl PageFonts for Fonts {
+            fn text_metrics(&self) -> TextMetricsRevision {
+                TextMetricsRevision::for_test(self.0)
+            }
+
+            fn row_text_heights(&mut self, _: f64, _: Option<f64>, labels: &[&str], _: bool) -> Option<Vec<f64>> {
+                Some(labels.iter().map(|label| 10.0 + label.len() as f64 + self.0 as f64).collect())
+            }
+
             fn write_sizes(&mut self, _: &mut Ui, _: &[TileId], _: &mut SizesWritten) -> usize { 0 }
             fn set_out(&mut self, _: &Ui, _: TileId) -> Vec<Piece> { Vec::new() }
         }
@@ -627,7 +654,7 @@ mod tests {
             row_mark: "Mark",
             targets: &[],
         };
-        let source = fnv_ui::MemSource::default().with("items.xml", r#"
+        let xml = r#"
             <menu name="Items">
                 <rect name="List"><height>80</height><user0>1</user0>
                     <clipwindow><copy src="me()" trait="user0"/></clipwindow>
@@ -636,7 +663,13 @@ mod tests {
                     <rect name="Row"><height>20</height><text name="Label"/></rect>
                 </template>
             </menu>
-        "#);
+        "#;
+        let xml = if variable_height {
+            xml.replace("<height>20</height>", "<_VerticalSpacing>4</_VerticalSpacing>")
+        } else {
+            xml.to_owned()
+        };
+        let source = fnv_ui::MemSource::default().with("items.xml", &xml);
         let mut ui = Ui::new();
         let root = ui.load_menu(&source, "items.xml").unwrap();
         let side = Side::Player;
@@ -667,6 +700,10 @@ mod tests {
         let mut tiles = MenuTiles::new(&PATHS);
         tiles.set_virtualization(true);
         assert!(tiles.is_new(root, &model));
+        let mut fonts = Fonts(0);
+        measure_list_rows(&mut ui, &model, &mut tiles, &mut fonts);
+        let original_offsets = tiles.row_offsets[side as usize].clone();
+        assert_eq!(original_offsets.is_some(), variable_height);
         write_lists(&mut ui, &model, &mut tiles);
         let count = tiles.rows[side as usize].len();
         assert!(tiles.windowed(side));
@@ -674,15 +711,25 @@ mod tests {
         assert!(ui.find_tile("Items/List/Item64").is_none());
 
         assert!(ui.set_float("Items/List/user0", 0.0));
-        assert!(refresh_shown_windows(&mut ui, &mut tiles, &mut Fonts));
+        ui.update();
+        fonts.0 += 1;
+        assert!(refresh_shown_windows(&mut ui, &mut tiles, &mut fonts));
+        assert!(tiles.row_offsets[side as usize].is_none());
         assert!(!tiles.windowed(side));
         assert_eq!(tiles.rows[side as usize].len(), 64);
         assert!(ui.find_tile("Items/List/Item64").is_some());
 
         assert!(ui.set_float("Items/List/user0", 1.0));
-        assert!(refresh_shown_windows(&mut ui, &mut tiles, &mut Fonts));
+        assert!(refresh_shown_windows(&mut ui, &mut tiles, &mut fonts));
         assert!(tiles.windowed(side));
-        assert_eq!(tiles.rows[side as usize].len(), count);
+        if let Some(before) = original_offsets {
+            let offsets = tiles.row_offsets[side as usize].as_ref().unwrap();
+            assert!(offsets.covers(64));
+            assert!(offsets.edges()[64] > before.edges()[64]);
+            assert!(tiles.rows[side as usize].len() < 64);
+        } else {
+            assert_eq!(tiles.rows[side as usize].len(), count);
+        }
         assert!(ui.find_tile("Items/List/Item64").is_none());
         assert_eq!(tiles.shown(), Some(&model));
     }

@@ -479,6 +479,10 @@ pub(super) struct MeasuredRows {
 }
 
 impl MeasuredRows {
+    pub(super) fn covers(&self, rows: usize) -> bool {
+        self.edges.len() == rows + 1
+    }
+
     pub(super) fn stale(&self, ui: &Ui, metrics: super::draw::TextMetricsRevision) -> bool {
         self.font_revision != metrics || self.sources.iter().any(|(tile, name, value)| {
             !ui.is_live(*tile) || ui.tile(*tile).get(name) != value.as_ref()
@@ -847,7 +851,7 @@ impl RowWindow {
         let geometry = if let Some(height) = fixed_template_height(ui, list, template) {
             RowGeometry::Uniform(height)
         } else {
-            RowGeometry::Measured(offsets.filter(|offsets| offsets.edges.len() == len + 1)?.clone())
+            RowGeometry::Measured(offsets.filter(|offsets| offsets.covers(len))?.clone())
         };
         let counts = counts_from_extent(len, geometry.top(len), page);
         let selection = layout.selected.zip(selected).map(|(index, key)| (key, geometry.top(index), geometry.row_height(index)));
