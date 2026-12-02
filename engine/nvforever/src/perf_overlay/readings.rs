@@ -289,7 +289,8 @@ pub struct Split {
     /// The main thread's frame: the main schedule and what comes between two runs of it.
     pub main_ms: f32,
     /// The part of `main_ms` between two runs of the main schedule: the pipelined-rendering
-    /// handoff, the extraction and the window events.
+    /// handoff, the extraction, the window events, and a frame limit's wait where the
+    /// anti-lag plugin moves it to the handoff.
     pub extract_ms: f32,
     /// The render schedule's whole span, the wait for the window's next image included;
     /// none until the render world has run a frame for the window.

@@ -9,10 +9,10 @@
 //!   render thread at extraction and the window events, which come between two runs of
 //!   the schedule [design: bevy_render 0.20.1 `pipelined_rendering.rs`, the main app
 //!   hands its world to the render thread after `Last`]; so `main` is what the main
-//!   thread worked, not the frame's time. What comes between two runs of the schedule,
-//!   from after the frame limit's wait to the next run's start — the handoff, the
-//!   extraction and the window events — is **extract**: it is not work, but with `main`
-//!   it is the main thread's frame.
+//!   thread worked, not the frame's time. What comes between two runs of the schedule —
+//!   the handoff, the extraction, the window events, and a frame limit's wait where the
+//!   anti-lag plugin moves it to the handoff — is **extract**: it is not work, but with
+//!   `main` it is the main thread's frame.
 //! - **render**: the render world's whole `Render` schedule, from before its first system
 //!   set (`RenderSystems::ExtractCommands`) to after its last (`RenderSystems::PostCleanup`),
 //!   on the render thread (pipelined rendering). It includes the wait for the window's
@@ -416,8 +416,8 @@ fn extract_begin(clock: Res<SplitClock>, mut span: ResMut<ExtractSpan>) {
     span.0 = clock.0.stamp();
 }
 
-fn extract_end(clock: Res<SplitClock>, span: Res<ExtractSpan>) {
-    if let Some(s) = span.0 {
+fn extract_end(clock: Res<SplitClock>, mut span: ResMut<ExtractSpan>) {
+    if let Some(s) = span.0.take() {
         clock.0.extract.add(s.generation, s.at.elapsed());
     }
 }

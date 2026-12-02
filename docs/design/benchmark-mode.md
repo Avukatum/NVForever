@@ -468,7 +468,8 @@ pool the raw frame intervals for a preset.
 
 [design] Main and render wall times reuse the performance overlay's schedule spans. The
 main thread's frame is its own schedule plus what comes between two runs of it: the
-pipelined-rendering handoff, the extraction and the window events, given separately as
+pipelined-rendering handoff, the extraction, the window events, and a frame limit's wait
+where the anti-lag plugin moves it to the handoff; it is given separately as
 `extract_wait_ms`. The render span includes surface wait, which is also given separately.
 A missing reading is null. Cell and entity counts are snapshots. GPU memory uses the
 latest engine-tracked VRAM reading in MiB, which can be reused across consecutive frames.
