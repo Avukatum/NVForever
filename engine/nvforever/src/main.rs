@@ -97,6 +97,7 @@ mod creator_view;
 mod death_cam;
 mod deaths;
 mod decals;
+mod deferred_present;
 mod dismember;
 mod distant_lights;
 mod knockouts;
@@ -2995,6 +2996,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     if let Some(job) = benchmark {
         benchmark::install(&mut app, job, launched);
     }
+    deferred_present::install(&mut app);
     let exit = app.run();
     // The device-polling thread ended and waited for before anything else (gpu_poll.rs, #1825):
     // on Linux a thread still polling while `main` returns faults inside the GPU driver's
