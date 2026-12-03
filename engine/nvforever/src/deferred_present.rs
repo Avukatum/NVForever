@@ -41,7 +41,7 @@ impl Drop for Presenter {
 }
 
 pub fn install(app: &mut App) {
-    if std::env::var("NVF_TEST_DEFERRED_PRESENT").is_err() {
+    if std::env::var("NVF_TEST_DEFERRED_PRESENT").as_deref() != Ok("1") {
         return;
     }
     if app
@@ -125,10 +125,16 @@ fn run(received: &mpsc::Receiver<Frame>, surface: &SharedSurface, device: &wgpu:
         if frame.texture.format() != format || frame.texture.size() != image.texture.size() {
             continue;
         }
-        let target = image.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(view_format), ..default() });
-        let source = frame.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(view_format), ..default() });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("deferred_present_blit") });
-        blit.draw(device, &mut encoder, &source, &target, view_format, "deferred_present_blit");
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("deferred_present_copy") });
+        if image.texture.usage().contains(wgpu::TextureUsages::COPY_DST) {
+            // Bit for bit: same format and size, no sampling, no colour conversion, alpha kept.
+            encoder.copy_texture_to_texture(frame.texture.as_image_copy(), image.texture.as_image_copy(), frame.texture.size());
+        } else {
+            // A surface that does not offer COPY_DST: the nearest 1:1 blit (same format).
+            let target = image.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(view_format), ..default() });
+            let source = frame.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(view_format), ..default() });
+            blit.draw(device, &mut encoder, &source, &target, view_format, "deferred_present_blit");
+        }
         queue.submit([encoder.finish()]);
         guard.present(queue, image);
     }
