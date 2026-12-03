@@ -128,6 +128,11 @@ pub const TRAFFIC_ADDRS: usize = MAX_GUESTS + 4;
 /// sender keeps them.
 pub const EVENTS_MAX: usize = 4096;
 
+/// Voice frames waiting for the game at most; the oldest are dropped first [design: 256, about
+/// a second of five talkers at 50 frames a second, so a stalled game never fills
+/// [`EVENTS_MAX`] with voice].
+pub const VOICE_EVENTS_MAX: usize = 256;
+
 /// Where a player is: an interior cell, or a worldspace (exterior), by FormID in the
 /// game's load order. Both games must run the same load order for the IDs to agree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1503,6 +1508,16 @@ impl Session {
                 }
                 if old.about() == Some(id) && !matches!(old, Event::State { .. } | Event::Look { .. }) {
                     break;
+                }
+            }
+        }
+        // Voice never crowds the others out: a talker's backlog drops its own oldest first.
+        if matches!(e, Event::Voice(_)) {
+            let held = self.events.iter().filter(|o| matches!(o, Event::Voice(_))).count();
+            if held >= VOICE_EVENTS_MAX {
+                if let Some(i) = self.events.iter().position(|o| matches!(o, Event::Voice(_))) {
+                    self.events.remove(i);
+                    self.events_dropped += 1;
                 }
             }
         }
@@ -3794,6 +3809,27 @@ mod tests {
         assert!(host.heard.len() <= TRAFFIC_ADDRS && host.sent.borrow().len() <= TRAFFIC_ADDRS);
         assert!(host.heard.contains_key(&addr(2)));
         assert!(host.traffic().iter().any(|t| t.id == 1 && t.heard > 0 && t.sent > 0));
+    }
+
+    /// A game that takes no events keeps a bounded backlog of voice, the oldest dropped first,
+    /// and other events are not crowded out by it.
+    #[test]
+    fn waiting_voice_is_bounded_and_does_not_crowd_out_other_events() {
+        let (h, _) = pair(addr(1), addr(2));
+        let mut s = Session::host_on(Box::new(h), Box::new(secret()));
+        s.push_event(Event::Joined { id: 1, name: String::new() });
+        for i in 0..(VOICE_EVENTS_MAX * 3) as u16 {
+            s.push_event(Event::Voice(crate::voice::VoiceFrame { player: 1, seq: i, data: vec![1, 2, 3] }));
+        }
+        let voice = s.events.iter().filter(|e| matches!(e, Event::Voice(_))).count();
+        assert_eq!(voice, VOICE_EVENTS_MAX);
+        assert!(matches!(s.events[0], Event::Joined { .. }));
+        for _ in 0..16 {
+            s.push_event(Event::Left(1));
+        }
+        assert_eq!(s.events.iter().filter(|e| matches!(e, Event::Left(_))).count(), 16, "other events still fit");
+        let oldest = s.events.iter().find_map(|e| if let Event::Voice(f) = e { Some(f.seq) } else { None });
+        assert_eq!(oldest, Some((VOICE_EVENTS_MAX * 2) as u16), "the oldest were the ones dropped");
     }
 
     /// Waiting events stay bounded when the game takes none: a player's state replaces

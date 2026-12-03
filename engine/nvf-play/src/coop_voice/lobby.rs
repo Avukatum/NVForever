@@ -55,7 +55,7 @@ pub fn view(chat: &VoiceChat, mates: Option<&SocialMates>) -> View {
         mode: Some(chat.mode),
         mic: chat.mic_volume,
         volume: chat.voice_volume,
-        range: Some(chat.range),
+        range: Some(chat.range_now()),
         mates: mates_of,
     }
 }
@@ -157,7 +157,7 @@ pub fn press(world: &mut World, row: VoiceRow) {
             }
         }
         VoiceRow::Range => {
-            let now = world.resource::<VoiceChat>().range;
+            let now = world.resource::<VoiceChat>().range_now();
             let names: Vec<String> = VoiceRange::ALL.iter().map(|r| r.name().to_string()).collect();
             if let (Some(next), Some(i)) = (next_name(&names, now.name()), row_of(world, "coop-voice-range")) {
                 let next = next.to_string();

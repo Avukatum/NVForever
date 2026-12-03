@@ -113,8 +113,10 @@ pub struct VoiceChat {
     pub voice_volume: f32,
     /// Players muted by this player (their co-op ids), this game only.
     pub muted: BTreeSet<u8>,
-    /// The host's Voice Range (`nvforever` sets it from the host's rule on a guest).
+    /// This player's own Voice Range (the one saved; used when hosting).
     pub range: VoiceRange,
+    /// The host's Voice Range while this player is a guest of it; never saved.
+    pub host_range: Option<VoiceRange>,
 }
 
 impl Default for VoiceChat {
@@ -129,6 +131,7 @@ impl Default for VoiceChat {
             voice_volume: 1.0,
             muted: BTreeSet::new(),
             range: VoiceRange::default(),
+            host_range: None,
         }
     }
 }
@@ -137,6 +140,11 @@ impl VoiceChat {
     /// The gain Mic Volume gives.
     pub fn mic_gain(&self) -> f32 {
         self.mic_volume.clamp(0.0, 1.0) * 2.0
+    }
+
+    /// The range in use: the host's while a guest, else this player's own.
+    pub fn range_now(&self) -> VoiceRange {
+        self.host_range.unwrap_or(self.range)
     }
 
     pub fn toggle_mute(&mut self, player: u8) -> bool {
@@ -213,10 +221,25 @@ pub fn load_wav(path: &std::path::Path) -> Result<Vec<Vec<f32>>, String> {
     Ok(frames)
 }
 
+/// A mute belongs to the player in a slot, not to the slot: it ends when that player leaves the
+/// game (or the lobby ends), so whoever takes the id next is not muted.
+fn forget_left(mates: Res<SocialMates>, mut chat: ResMut<VoiceChat>) {
+    if chat.muted.is_empty() {
+        return;
+    }
+    let me = mates.me.is_some();
+    if !me || chat.muted.iter().any(|id| !mates.mates.iter().any(|m| m.id == *id)) {
+        let keep: BTreeSet<u8> = if me { chat.muted.iter().copied().filter(|id| mates.mates.iter().any(|m| m.id == *id)).collect() } else { BTreeSet::new() };
+        chat.muted = keep;
+    }
+}
+
 /// The sending side's state, kept by [`send`].
 #[derive(Default)]
 struct Sender {
     capture: Option<capture::Capture>,
+    /// The device name the capture was started for (the saved choice then).
+    opened_for: String,
     encoder: Option<codec::Encoder>,
     gate: Gate,
     meter: Meter,
@@ -272,12 +295,17 @@ fn send(
             }
         }
     } else {
+        // Another input device chosen: the old one closes and the new one opens.
+        if s.capture.is_some() && s.opened_for != chat.device {
+            s.capture = None;
+            s.retry_at = 0.0;
+            status.device = None;
+            info!("co-op voice: input device changed");
+        }
         if s.capture.is_none() && now >= s.retry_at {
-            match capture::Capture::start(&chat.device) {
+            match capture::Capture::begin(&chat.device) {
                 Ok(c) => {
-                    info!("co-op voice: microphone {} open", c.device);
-                    status.device = Some(c.device.clone());
-                    status.error = None;
+                    s.opened_for = chat.device.clone();
                     s.capture = Some(c);
                 }
                 Err(e) => {
@@ -287,6 +315,23 @@ fn send(
                     s.retry_at = now + 5.0;
                 }
             }
+        }
+        // A microphone still opening is waited for on later frames, never on this one.
+        let opened = s.capture.as_mut().and_then(|c| c.poll().map(|r| r.map(|()| c.device.clone())));
+        match opened {
+            Some(Ok(device)) if status.device.as_deref() != Some(device.as_str()) => {
+                info!("co-op voice: microphone {device} open");
+                status.device = Some(device);
+                status.error = None;
+            }
+            Some(Err(e)) => {
+                warn!("co-op voice: no microphone: {e}");
+                status.error = Some(e);
+                status.device = None;
+                s.capture = None;
+                s.retry_at = now + 5.0;
+            }
+            _ => {}
         }
         if let Some(c) = s.capture.as_ref() {
             frames.extend(c.frames.try_iter().take(10));
@@ -392,7 +437,7 @@ fn hear(
         r.jitter.push(m.seq, m.data.clone());
     }
     let eye = player.as_deref().map(Player::eye);
-    let range = chat.range.units();
+    let range = chat.range_now().units();
     let mut speaking = BTreeSet::new();
     let preset = room.as_deref().and_then(|r| r.preset);
     let reverb_on = sfx.as_deref().is_none_or(|s| s.reverb);
@@ -509,7 +554,7 @@ impl Plugin for CoopVoicePlugin {
             .add_message::<VoiceOut>()
             .add_message::<VoiceIn>()
             .add_audio_source::<Panned<VoiceStream>>()
-            .add_systems(Update, (send, hear).chain().in_set(crate::PlaySet::Ui));
+            .add_systems(Update, (forget_left, send, hear).chain().in_set(crate::PlaySet::Ui));
         settings::register(app);
         icon::build(app);
         rule::build(app);
@@ -538,6 +583,24 @@ mod tests {
         assert!(c.muted.contains(&2));
         assert!(!c.toggle_mute(2));
         assert!(c.muted.is_empty());
+    }
+
+    #[test]
+    fn a_mute_ends_when_the_player_leaves() {
+        use crate::coop_mates::Mate;
+        let mut app = App::new();
+        app.init_resource::<VoiceChat>().init_resource::<SocialMates>().add_systems(Update, forget_left);
+        app.world_mut().resource_mut::<SocialMates>().me = Some(1);
+        app.world_mut().resource_mut::<SocialMates>().mates = vec![Mate { id: 2, ..default() }, Mate { id: 3, ..default() }];
+        app.world_mut().resource_mut::<VoiceChat>().muted = [2, 3].into();
+        app.update();
+        assert_eq!(app.world().resource::<VoiceChat>().muted.len(), 2, "both still here");
+        app.world_mut().resource_mut::<SocialMates>().mates.retain(|m| m.id != 2);
+        app.update();
+        assert_eq!(app.world().resource::<VoiceChat>().muted, [3].into(), "player 2 left, so its slot's mute ended");
+        app.world_mut().resource_mut::<SocialMates>().me = None;
+        app.update();
+        assert!(app.world().resource::<VoiceChat>().muted.is_empty(), "the lobby ended");
     }
 
     #[test]

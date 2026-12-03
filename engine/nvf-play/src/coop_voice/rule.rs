@@ -38,6 +38,9 @@ fn sync(time: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut chat: ResMut<
     let Some(mut tables) = tables else { return };
     if !tables.on {
         told.range = None;
+        if chat.host_range.is_some() {
+            chat.host_range = None;
+        }
         return;
     }
     let now = time.elapsed_secs();
@@ -56,9 +59,9 @@ fn sync(time: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut chat: ResMut<
             continue;
         }
         if let Some(r) = decode(&blob) {
-            if chat.range != r {
+            if chat.host_range != Some(r) {
                 info!("co-op voice: the host's voice range is {} ({:.0} units)", r.name(), r.units());
-                chat.range = r;
+                chat.host_range = Some(r);
             }
         }
     }
@@ -112,14 +115,15 @@ mod tests {
         // A guest's claim is ignored, the host's taken.
         guest.world_mut().resource_mut::<Tables>().actions_in.push((2, game::EVERYONE, game::VOICE_RULE, encode(VoiceRange::Short)));
         guest.update();
-        assert_eq!(guest.world().resource::<VoiceChat>().range, VoiceRange::Normal);
+        assert_eq!(guest.world().resource::<VoiceChat>().range_now(), VoiceRange::Normal);
         guest.world_mut().resource_mut::<Tables>().actions_in.push((0, game::EVERYONE, game::VOICE_RULE, encode(VoiceRange::Far)));
         guest.update();
-        assert_eq!(guest.world().resource::<VoiceChat>().range, VoiceRange::Far);
+        assert_eq!(guest.world().resource::<VoiceChat>().range_now(), VoiceRange::Far);
+        assert_eq!(guest.world().resource::<VoiceChat>().range, VoiceRange::Normal, "the guest's own saved range stays");
         // A blob that is not a rule changes nothing.
         guest.world_mut().resource_mut::<Tables>().actions_in.push((0, game::EVERYONE, game::VOICE_RULE, vec![200]));
         guest.update();
-        assert_eq!(guest.world().resource::<VoiceChat>().range, VoiceRange::Far);
+        assert_eq!(guest.world().resource::<VoiceChat>().range_now(), VoiceRange::Far);
     }
 
     #[test]

@@ -8,10 +8,10 @@
 //! is dropped, never waited for.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rodio::cpal::{FromSample, SampleFormat, SizedSample};
@@ -63,18 +63,26 @@ pub fn pick_index(saved: &str, listed: &[String]) -> usize {
     listed.iter().position(|n| n == saved).unwrap_or(0)
 }
 
+/// How long a microphone may take to open.
+const OPEN_WAIT: Duration = Duration::from_secs(5);
+
 /// A running capture; stopped (and its thread joined) when dropped.
 pub struct Capture {
     pub frames: Receiver<Vec<f32>>,
-    /// The name of the device that opened.
+    /// The name of the device that opened (empty while it is still opening).
     pub device: String,
+    /// The opening's answer, until it came.
+    ready: Option<Receiver<Result<String, String>>>,
+    began: Instant,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Capture {
-    /// Opens `saved` (or the default device). `Err`: why not, for the log.
-    pub fn start(saved: &str) -> Result<Capture, String> {
+    /// Starts opening `saved` (or the default device) on a thread of its own, without waiting
+    /// (a device that is slow or stuck must not stall the game): [`Capture::poll`] says when
+    /// it is open. `Err`: the thread could not start.
+    pub fn begin(saved: &str) -> Result<Capture, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = sync_channel::<Vec<f32>>(FRAMES_QUEUED);
         let (ready_tx, ready_rx) = sync_channel::<Result<String, String>>(1);
@@ -84,16 +92,26 @@ impl Capture {
             .name("coop-voice-capture".into())
             .spawn(move || run(&saved, tx, ready_tx, flag))
             .map_err(|e| format!("could not start the capture thread ({e})"))?;
-        match ready_rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(device)) => Ok(Capture { frames: rx, device, stop, thread: Some(thread) }),
+        Ok(Capture { frames: rx, device: String::new(), ready: Some(ready_rx), began: Instant::now(), stop, thread: Some(thread) })
+    }
+
+    /// `None` while it is still opening; `Some(Ok)` once open; `Some(Err)`: why not, for the
+    /// log (the capture is then to be dropped).
+    pub fn poll(&mut self) -> Option<Result<(), String>> {
+        let Some(ready) = self.ready.as_ref() else { return Some(Ok(())) };
+        match ready.try_recv() {
+            Ok(Ok(name)) => {
+                self.device = name;
+                self.ready = None;
+                Some(Ok(()))
+            }
             Ok(Err(e)) => {
-                let _ = thread.join();
-                Err(e)
+                self.ready = None;
+                Some(Err(e))
             }
-            Err(_) => {
-                stop.store(true, Ordering::Relaxed);
-                Err("the microphone took too long to open".into())
-            }
+            Err(TryRecvError::Empty) if self.began.elapsed() < OPEN_WAIT => None,
+            Err(TryRecvError::Empty) => Some(Err("the microphone took too long to open".into())),
+            Err(TryRecvError::Disconnected) => Some(Err("the capture thread ended".into())),
         }
     }
 }
