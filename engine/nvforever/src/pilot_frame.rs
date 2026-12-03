@@ -152,6 +152,18 @@ mod tests {
         assert_eq!(args.pilot_speed, Some(2.5));
     }
 
+    #[test]
+    fn co_op_follower_accepts_the_pilot_launchers_speed_aids() {
+        let args = crate::Args::try_parse_from([
+            "nvforever", "--play", "--join", "127.0.0.1:47990", "--pilot-follow",
+            "--pilot-out", "guest.json", "--pilot-minutes", "22", "--no-voice",
+            "--pilot-fast-voice", "--pilot-low-render", "--pilot-speed", "2.5",
+        ]).unwrap();
+        assert!(args.pilot_follow && args.pilot_fast_voice && args.pilot_low_render);
+        assert_eq!(args.pilot_speed, Some(2.5));
+        assert_eq!(args.pilot_minutes, Some(22.0));
+    }
+
     #[derive(Message)]
     struct Extracted;
 

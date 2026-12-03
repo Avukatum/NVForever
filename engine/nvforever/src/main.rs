@@ -102,6 +102,7 @@ mod distant_lights;
 mod knockouts;
 mod coop;
 mod emote_play;
+mod puppet_pipboy;
 mod mate_heads;
 mod split;
 mod player_knockdown;
@@ -334,7 +335,7 @@ const MASTERS: [&str; 10] = [
 /// another world argument without `--play`. Without the schema options the schemas are
 /// read from `schemas/` beside the program when it is there (the release archive).
 #[derive(Parser, Clone, Resource)]
-#[command(name = "nvforever", version, group(clap::ArgGroup::new("pilot_mode").args(["pilot", "pilot_batch"])))]
+#[command(name = "nvforever", version, group(clap::ArgGroup::new("pilot_mode").args(["pilot", "pilot_batch", "pilot_follow"])))]
 struct Args {
     /// On Windows, use the parent terminal or open a console for this game run.
     #[cfg(windows)]
@@ -737,6 +738,30 @@ struct Args {
     /// scenes and --benchmark-actors keep one process per scene).
     #[arg(long, value_enum, requires = "benchmark")]
     benchmark_process: Option<benchmark::Process>,
+    /// After the run, send the result to NVForever's report server (#5090): written first to
+    /// the reports folder in the engine home, sent once. Needs reports turned on (Settings >
+    /// Gameplay > Bug Reports); without them nothing is written or sent.
+    #[arg(long, requires = "benchmark")]
+    benchmark_upload: bool,
+    /// flags (default): the look is the presets' and the command line's alone. stored: the
+    /// Graphics and Display rows of NVForever.ini apply over them as in the game (the file is
+    /// only read, and switches given here still win); the report lists the rows.
+    #[arg(long, value_enum, requires = "benchmark")]
+    benchmark_settings: Option<benchmark::SettingsSource>,
+    /// on (default): every scene process draws the performance overlay's frame rate row and
+    /// frame-time graph from its first frame, whatever --fps and the settings say. off: drawn
+    /// without it, for measuring what it costs; the report records which, and a comparison
+    /// refuses to mix the two.
+    #[arg(long, value_enum, requires = "benchmark")]
+    benchmark_overlay: Option<benchmark::Overlay>,
+    /// Apply the game folder's quality preset (low.ini to VeryHigh.ini; steam-deck: High's
+    /// without sun shadows or smooth terrain) over each look in every scene process, as the
+    /// settings' Quality row sets it (no INI is read or written); a switch given here for a
+    /// row the preset sets keeps its value. Not with --benchmark-settings stored or torture
+    /// scenes; the report records the preset and its rows. The look's anti-aliasing stays (a
+    /// Deck's first start also takes SMAA, which no switch here sets; --msaa sets multisampling).
+    #[arg(long, value_enum, requires = "benchmark")]
+    benchmark_quality: Option<benchmark::QualityArg>,
     /// Compare two JSON benchmark reports without starting the renderer.
     #[arg(long, value_names = ["BEFORE", "AFTER"], num_args = 2, conflicts_with = "benchmark")]
     benchmark_compare: Vec<PathBuf>,
@@ -853,14 +878,14 @@ struct Args {
     pilot_save_load: bool,
     /// End the run and write the report after this many minutes on the pilot clock.
     /// This is real time by default and fixed-step time with `--pilot-speed`.
-    #[arg(long, requires = "pilot")]
+    #[arg(long)]
     pilot_minutes: Option<f64>,
     /// The first chain begins at this step (0-based), from the game's state as loaded: a
     /// stall replayed from a save near it (with --load).
     #[arg(long, requires = "pilot")]
     pilot_from: Option<usize>,
     /// Where the pilot writes its report (`fnv.pilot.report/1`).
-    #[arg(long, requires = "pilot")]
+    #[arg(long)]
     pilot_out: Option<PathBuf>,
     /// Shorten spoken responses to 50 ms under the silent quest pilot.
     #[arg(long, requires_all = ["pilot_mode", "no_voice"])]
@@ -871,6 +896,12 @@ struct Args {
     /// Run bounded 60 Hz simulation ticks at the requested pilot speed (1 to 12).
     #[arg(long, requires = "pilot_mode", value_parser = pilot_frame::parse_speed)]
     pilot_speed: Option<f64>,
+    /// With --play and --join: the quest pilot follows the co-op host's player instead of
+    /// playing a chain (pilot.rs, co-op follower): through doors, fighting what attacks it,
+    /// and records where it falls behind. It ends when the host leaves. Both games log
+    /// their quests' states (`coop-story:`) for `tools/smoke/pilot/coop_pair.py` to compare.
+    #[arg(long, requires = "join", conflicts_with = "pilot")]
+    pilot_follow: bool,
     /// Walking speed of --npc-travel NPCs, game units per second.
     #[arg(long, default_value_t = nav::WALK_SPEED)]
     npc_speed: f32,
@@ -1378,6 +1409,12 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     let stock_benchmark = benchmark.as_ref().is_some_and(benchmark::Job::builtin);
     let ttw_benchmark = benchmark.as_ref().is_some_and(benchmark::Job::ttw);
     let synthetic_benchmark = benchmark.as_ref().is_some_and(benchmark::Job::synthetic);
+    // `--benchmark-settings stored`: the renderer's settings rows and their stored values, as in
+    // the game (settings.rs `register_for_benchmark`).
+    let stored_benchmark = benchmark.as_ref().is_some_and(benchmark::Job::stored_settings);
+    // `--benchmark-quality`: the same rows with no INI, the quality preset over them
+    // (settings.rs `register_for_benchmark_quality`, benchmark `apply_quality`).
+    let quality_benchmark = benchmark.as_ref().is_some_and(|job| job.quality().is_some());
     let _ = COMMAND_LINE.set(line);
     // Taking over a load: tell the old run at once that this run takes part (#1903).
     let handoff_marked = args.handoff.as_deref().map(handoff::mark_started);
@@ -1863,7 +1900,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         },
     };
     sky_state.load_plugin_inis(&game.vfs);
-    sky_state.shadows = (args.sun_shadows.is_some() || (args.play && !args.no_sun_shadows)) && args.shadow_distance > 0.0;
+    sky_state.shadows = shadow_rate::sun_shadows_start(args.sun_shadows.is_some(), args.play, args.no_sun_shadows) && args.shadow_distance > 0.0;
     let performance_shadows = args.sun_shadows == Some(shadow_rate::SunShadowMode::Performance);
     if performance_shadows {
         sky_state.shadow_layout = sky::CascadeLayout::Performance;
@@ -2148,16 +2185,27 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // `fix_smooth_terrain`), still before the first cell.
     nvf_play::smooth_terrain::set_setting(if args.no_smooth_terrain { nvf_play::smooth_terrain::Smoothing::Off } else { args.smooth_terrain.unwrap_or(nvf_play::smooth_terrain::Smoothing::DEFAULT) });
     nvf_play::smooth_terrain::fix();
+    // The switches the renderer's start-time rows weigh against the INI: a --play run's, or a
+    // benchmark's with stored settings (which then reads the INI as a --play run does); `None`:
+    // no settings rows, the INI is not read.
+    if stored_benchmark {
+        settings::read_ini_in_benchmark();
+    }
+    let start_given = if play.is_some() {
+        Some(settings::given_switches(&args, &command_line()))
+    } else {
+        stored_benchmark.then(|| settings::benchmark_given(&args, &command_line()))
+    };
     // Authored materials (#2981): the run's state, fixed before the first material is made
     // (the command line's, then the INI's saved row by its precedence), so cached models
     // never mix the two; the page's row changes the next start's.
-    let authored = settings::authored_after_ini(graphics.authored_materials, play.is_some().then(|| settings::given_switches(&args, &command_line())).as_ref());
+    let authored = settings::authored_after_ini(graphics.authored_materials, start_given.as_ref());
     nvf_assets::authored::set_enabled(authored);
     // Physical PBR lighting (graphics-enhanced.md §3.25): the run's state by the same rule,
     // fixed before the first shader hook and material; the page's row changes the next start's.
-    let physical_pbr = settings::physical_pbr_after_ini(graphics.physical_pbr, play.is_some().then(|| settings::given_switches(&args, &command_line())).as_ref());
+    let physical_pbr = settings::physical_pbr_after_ini(graphics.physical_pbr, start_given.as_ref());
     nvf_assets::authored::set_physical_pbr(physical_pbr);
-    let sss = settings::sss_after_ini(graphics.subsurface_scattering, play.is_some().then(|| settings::given_switches(&args, &command_line())).as_ref());
+    let sss = settings::sss_after_ini(graphics.subsurface_scattering, start_given.as_ref());
     nvf_assets::authored::set_sss_enabled(sss);
     // The screen-space skin pass's developer aid (`NVF_SSSS=0`, only in a build with the aids).
     nvf_assets::authored::set_screen_sss_off(nvf_assets::authored::screen_sss_env_off(dev_aids::var(nvf_assets::authored::SCREEN_SSS_ENV).as_deref()));
@@ -2173,7 +2221,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // (reflection_sky.rs `run_switch`, the predicate its `decide` asks too; #5131).
     // The mount's set index is then built here, before the log is set up, so its line is
     // logged at the start in its place.
-    let reflections = settings::reflections_after_ini(graphics.authored_reflections, play.is_some().then(|| settings::given_switches(&args, &command_line())).as_ref());
+    let reflections = settings::reflections_after_ini(graphics.authored_reflections, start_given.as_ref());
     let mut index_line = None;
     let reflection_run = reflection_sky::run_switch(reflections, authored, physical_pbr, || {
         index_line = Some(game.pbr_index().summary());
@@ -2200,9 +2248,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     });
     app.add_plugins(reflection_sky::ReflectionSkyPlugin { row: reflections, authored });
     let start_upscaler = {
-        let given = play.is_some().then(|| settings::given_switches(&args, &command_line()));
-        let ini = given.as_ref().and_then(|_| settings::settings_text_at_start()).map(|text| settings::UpscalerIni::read(&text));
-        settings::upscaler_after_ini(graphics.upscaler, ini.as_ref(), given.as_ref())
+        let ini = start_given.as_ref().and_then(|_| settings::settings_text_at_start()).map(|text| settings::UpscalerIni::read(&text));
+        settings::upscaler_after_ini(graphics.upscaler, ini.as_ref(), start_given.as_ref())
     };
     let startup = upscaler::UpscalerStartup::new(start_upscaler, std::env::var_os(upscaler::PRELOAD_ENV).as_deref(), upscaler::platform_supports_dlss(), dlss::bundle_present);
     app.insert_resource(startup);
@@ -2212,7 +2259,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         app.add_systems(Startup, move || info!("{}", wine::describe(&v)));
     }
     // The Frame generation choice this run starts with, by the row's rule (command line, then the
-    // INI): DLSS Frame Generation stays loaded from the start only for a DLSS choice (dlss/).
+    // INI): DLSS Frame Generation stays loaded from the start only for a DLSS choice (dlss/). A
+    // benchmark draws none, with stored settings too (`play` only).
     let start_frame_generation = {
         let given = play.is_some().then(|| settings::given_switches(&args, &command_line()));
         let ini = given.as_ref().and_then(|_| settings::settings_text_at_start());
@@ -2343,7 +2391,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .add_plugins(blit_warm::BlitWarmPlugin)
     // Bevy's GPU occlusion culling: the Graphics row Occlusion culling, read at the start
     // (the test aid NVF_OCCLUSION_CULLING overrides it).
-    .add_plugins(gpu_occlusion::GpuOcclusionPlugin { read_ini: play.is_some() })
+    .add_plugins(gpu_occlusion::GpuOcclusionPlugin { read_ini: play.is_some() || stored_benchmark })
     // The driver's pipeline cache kept on disk (pipeline_disk_cache.rs).
     .add_plugins(pipeline_disk_cache::PipelineDiskCachePlugin)
     // Lights clustered on the CPU, Bevy's own fallback: its GPU clustering made about six
@@ -2467,7 +2515,15 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .add_systems(Update, advance_animations)
     .add_systems(Update, particles::sync_idle_materials.after(anim_objects::hold).before(nvf_assets::material_anim::bind_rig_materials))
     // Vertex morphs (waving flags, sagging wires): docs/spec-notes/vertex-morphs.md.
-    .add_systems(Update, nvf_assets::morph::play_vertex_morphs.after(world::stream))
+    // [design, #5231] Written only while a visible entity draws the mesh: after this
+    // frame's visibility propagation, before the asset events that carry it to the GPU.
+    .add_observer(nvf_assets::morph::mark_morph_user)
+    .add_systems(
+        PostUpdate,
+        nvf_assets::morph::play_vertex_morphs
+            .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
+            .before(bevy::asset::AssetEventSystems),
+    )
     // [design, #2685] Manager morphs follow the active rig, including restored groups.
     .add_systems(Update, nvf_assets::morph::play_sequence_morphs.after(advance_animations))
     .init_resource::<activators::ActivatorStats>()
@@ -2659,6 +2715,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.add_plugins(coop::CoopPlugin(coop::Config { host: args.host, join: p2_join.or_else(|| args.join.clone()), name: coop_name }));
             // Emotes on the player's body and the other players' puppets (emote_play.rs).
             app.add_plugins(emote_play::EmotePlayPlugin);
+            // The other players' raised Pip-Boy arm on their puppets (puppet_pipboy.rs).
+            app.add_plugins(puppet_pipboy::PuppetPipboyPlugin);
             // The other players' name tags over their drawn heads, seated or not (mate_heads.rs).
             app.add_plugins(mate_heads::MateHeadsPlugin);
             app.add_plugins(split::SplitPlugin(split::SplitArgs { start: args.split, p2: args.split_p2.clone() }));
@@ -2780,10 +2838,10 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             .add_systems(Update, (furniture::seat_orders, furniture::drive_actors).chain().after(nav::drive).before(locomotion::walk_test))
             .add_systems(Last, furniture::report);
     }
-    if !args.pilot.is_empty() {
-        app.add_plugins(pilot::PilotPlugin { chains: args.pilot.clone(), expect: args.pilot_expect.clone(), out: args.pilot_out.clone(), campaign: args.pilot_campaign, set_given: args.pilot_given, god: !args.pilot_no_god, known: args.pilot_known.clone(), save_load: args.pilot_save_load, minutes: args.pilot_minutes, from: args.pilot_from });
+    if !args.pilot.is_empty() || args.pilot_follow {
+        app.add_plugins(pilot::PilotPlugin { follow: args.pilot_follow, chains: args.pilot.clone(), expect: args.pilot_expect.clone(), out: args.pilot_out.clone(), campaign: args.pilot_campaign, set_given: args.pilot_given, god: !args.pilot_no_god, known: args.pilot_known.clone(), save_load: args.pilot_save_load, minutes: args.pilot_minutes, from: args.pilot_from });
     }
-    if reuse_pilot || !args.pilot.is_empty() {
+    if reuse_pilot || !args.pilot.is_empty() || args.pilot_follow {
         if args.pilot_low_render {
             pilot_frame::install_low_render(&mut app);
         }
@@ -2929,8 +2987,15 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         };
         app.add_systems(Update, summary);
     }
-    if play.is_none() {
+    // A stored or quality benchmark says it once its rows are set (`fix_smooth_terrain`).
+    if play.is_none() && !stored_benchmark && !quality_benchmark {
         app.add_systems(Startup, || info!("{}", nvf_play::smooth_terrain::describe()));
+    }
+    if stored_benchmark {
+        settings::register_for_benchmark(&mut app);
+    }
+    if quality_benchmark {
+        settings::register_for_benchmark_quality(&mut app);
     }
     if play.is_some() {
         settings::register(&mut app);
@@ -3063,7 +3128,7 @@ fn start_days(day: Option<f32>, sky_day: Option<f32>, plugins: Option<f32>) -> (
 }
 
 /// The arguments handed to the next run (handoff.rs). Drop flags chosen by the save or
-/// the window, and one-time lobby requests. An active host carries its lobby separately.
+/// the window, and one-time lobby requests (with the co-op follower). An active host carries its lobby separately.
 fn restart_args(args: &[String]) -> Vec<String> {
     const VALUED: &[&str] = &[
         "--load", "--load-refused", "--cell", "--pos", "--heading", "--pitch", "--hour", "--weather",
@@ -3071,16 +3136,23 @@ fn restart_args(args: &[String]) -> Vec<String> {
         "--preview-weather",
         "--world", "--eye-height", "--size", "--window-at", "--handoff", "--host", "--join",
     ];
+    let follower = args.iter().any(|arg| arg == "--pilot-follow");
     let mut out = Vec::new();
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
         let name = a.split('=').next().unwrap_or(a);
-        if a == "--new-game" || a == "--menu" || a == "--window-maximized" {
+        // `--pilot-follow` follows a lobby's host, so it goes with `--join` (which it needs).
+        if a == "--new-game" || a == "--menu" || a == "--window-maximized" || a == "--pilot-follow" {
             i += 1;
             continue;
         }
-        if VALUED.contains(&name) {
+        // These options require a pilot mode, which the successor no longer has.
+        if follower && matches!(name, "--pilot-fast-voice" | "--pilot-low-render" | "--pilot-no-god" | "--pilot-save-load") {
+            i += 1;
+            continue;
+        }
+        if VALUED.contains(&name) || (follower && matches!(name, "--pilot-speed" | "--pilot-known")) {
             i += if a.contains('=') { 1 } else { 2 };
             continue;
         }
@@ -3167,6 +3239,7 @@ fn overlay(
     grass: Res<grass::GrassCache>,
     cam: Query<&GlobalTransform, With<FlyCam>>,
     mut text: Query<&mut Text, With<Overlay>>,
+    mut buf: Local<String>,
     play_state: Option<Res<State<nvf_play::PlayState>>>,
     args: Res<Args>,
 ) {
@@ -3177,19 +3250,23 @@ fn overlay(
     let g = world::bevy_to_game(cam.translation());
     let c = fnv_world::cell_of(g.x, g.y);
     let s = &streamer.stats;
-    t.0 = format!(
-        "pos {:.0}, {:.0}, {:.0}  cell {},{}
-cells {} ({} loads, {:.0} ms total)  refs drawn {} (animated {})  disabled {}  not drawn {}  speedtree {}  no model {}  shapes {}
-models {} (failed {})  textures failed {}  terrain layers {}  quadrants without base {}  water {}  {}  lights {}  {}
-{}
-{}",
-        g.x, g.y, g.z, c.0, c.1,
-        streamer.loaded.len(), s.cells_loaded, s.load_ms,
-        s.refs_drawn, s.refs_animated, s.refs_skipped_disabled, s.refs_skipped_type, s.refs_speedtree, s.refs_no_model, s.shapes,
-        models.len(), models.failures.len(), textures.failures.len(), terrain.layers, terrain.quadrants_without_base,
-        s.water_planes, lod.describe(), s.lights, grass.describe(), sky.describe(),
-        if play_state.is_some() { nvf_play::HELP } else { "WASD/QE move  Shift fast  right-drag look  wheel speed  [ ] hour  F12 screenshot  Esc quit" },
+    buf.clear();
+    let _ = std::fmt::Write::write_fmt(
+        &mut *buf,
+        format_args!(
+            "pos {:.0}, {:.0}, {:.0}  cell {},{}\ncells {} ({} loads, {:.0} ms total)  refs drawn {} (animated {})  disabled {}  not drawn {}  speedtree {}  no model {}  shapes {}\nmodels {} (failed {})  textures failed {}  terrain layers {}  quadrants without base {}  water {}  {}  lights {}  {}\n{}\n{}",
+            g.x, g.y, g.z, c.0, c.1,
+            streamer.loaded.len(), s.cells_loaded, s.load_ms,
+            s.refs_drawn, s.refs_animated, s.refs_skipped_disabled, s.refs_skipped_type, s.refs_speedtree, s.refs_no_model, s.shapes,
+            models.len(), models.failures.len(), textures.failures.len(), terrain.layers, terrain.quadrants_without_base,
+            s.water_planes, lod.describe(), s.lights, grass.describe(), sky.describe(),
+            if play_state.is_some() { nvf_play::HELP } else { "WASD/QE move  Shift fast  right-drag look  wheel speed  [ ] hour  F12 screenshot  Esc quit" },
+        ),
     );
+    if t.0 != *buf {
+        t.0.clear();
+        t.0.push_str(&buf);
+    }
 }
 
 fn keys(
@@ -3640,6 +3717,14 @@ mod tests {
     fn a_restart_for_a_load_drops_what_the_save_decides() {
         let a: Vec<String> = ["--data", "D", "--cell", "Goodsprings", "--play", "--menu", "--pos=-1,2,3", "--new-game", "--hour", "9", "--preview-weather=Rain", "--no-music", "--load", "old", "--load-refused=old: why", "--size", "1600x900", "--window-at=-8,0", "--window-maximized", "--handoff", "f"].map(String::from).to_vec();
         assert_eq!(restart_args(&a), ["--data", "D", "--play", "--no-music"]);
+    }
+
+    #[test]
+    fn a_restart_drops_the_co_op_follower_with_its_lobby() {
+        let a: Vec<String> = ["--play", "--join", "127.0.0.1:47990", "--pilot-follow", "--pilot-minutes", "22",
+            "--pilot-speed", "2", "--pilot-low-render", "--pilot-fast-voice", "--no-voice", "--pilot-known=known.json",
+            "--pilot-no-god", "--pilot-save-load"].map(String::from).to_vec();
+        assert_eq!(restart_args(&a), ["--play", "--pilot-minutes", "22", "--no-voice"]);
     }
 
     #[test]
