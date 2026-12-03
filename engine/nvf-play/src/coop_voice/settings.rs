@@ -131,7 +131,7 @@ pub fn register(app: &mut App) {
             key: "coop-voice-mode",
             group: GROUP,
             label: "Talk mode",
-            note: "Push to Talk sends while its control is held; it starts unbound, set it in Controls (Voice: Push to Talk). Open Mic sends while you speak.",
+            note: "Push to Talk sends while its control is held (B at first; rebind Voice: Push to Talk in Controls). Open Mic sends while you speak.",
             switches: "",
             get: |_| false,
             set: |_, _| {},

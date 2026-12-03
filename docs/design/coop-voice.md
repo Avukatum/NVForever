@@ -81,8 +81,8 @@ original has no voice chat, and nothing here is read from it.
   (960-sample) frames, voice tuning, 24 kbit/s, variable bit rate, in-band FEC on with 10%
   expected loss, complexity 5. A frame is about 40 to 100 bytes, always under the lane's 512. [design]
 - **Talk modes** (`talk.rs`): **Push to Talk** sends while the control "Voice: Push to Talk" is held;
-  it starts unbound, because its natural key V is the original's V.A.T.S. key and a control never
-  shares its key (the player binds it under Controls). **Open Mic** sends while the level is over
+  it starts bound to B: its natural key V is the original's V.A.T.S. key and a control never
+  shares its key, and B is free in the original's layout [design]; the player rebinds it under Controls. **Open Mic** sends while the level is over
   the threshold (default 20% of the meter) and for 10 more frames (200 ms) after. Mic Volume
   multiplies the sound before both the meter and the gate: 50% is the device as it is, 100% twice
   that. [design]

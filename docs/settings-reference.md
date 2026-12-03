@@ -448,9 +448,9 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 
 ### `coop-voice-mode`: Talk mode
 
-- On the page: Push to Talk sends while its control is held; it starts unbound, set it in Controls
-  (Voice: Push to Talk). Open Mic sends while you speak.
-- Its choices: Push to Talk (the default), Open Mic. The Push to Talk control starts unbound
+- On the page: Push to Talk sends while its control is held (B at first; rebind Voice: Push to Talk in Controls).
+  Open Mic sends while you speak.
+- Its choices: Push to Talk (the default), Open Mic. The Push to Talk control starts on B
   (V is the original's V.A.T.S. key and a control never shares its key).
 - Greyed while Voice chat is off.
 - Registered in `engine/nvf-play/src/coop_voice/settings.rs`

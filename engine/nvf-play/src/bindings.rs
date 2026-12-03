@@ -172,8 +172,8 @@ pub enum Control {
     /// binds it [design].
     Emote,
     /// Co-op voice chat: talk while held, in Push to Talk mode (`crate::coop_voice`), NVForever's
-    /// own, unbound until the player binds it: V is the original's VATS key and a binding never
-    /// shares its key [design].
+    /// own, bound to B by default: V, the natural key, is the original's VATS key and a binding
+    /// never shares its key, and B is free in the original's key layout [design].
     VoicePushToTalk,
     /// Open and close the console (the original's ` key; Stewie's Tweaks iConsoleKey), a
     /// binding like any other [design: owner 2026-11-16: "make the console hotkey and
@@ -261,7 +261,7 @@ pub const GAME_CONTROLS: [(Control, &str, u32); 68] = [
     (Control::ActivateGrab, "Activate Grab", 0xFFFFFFFF),
     (Control::Ping, "Ping", 0xFFFFFFFF),
     (Control::Emote, "Emote", 0xFFFFFFFF),
-    (Control::VoicePushToTalk, "Voice: Push to Talk", 0xFFFFFFFF),
+    (Control::VoicePushToTalk, "Voice: Push to Talk", 0x0030FFFF),
     // Bound by default, as before they were bindings (the keys as the INI codes them).
     (Control::Console, "Console", 0x0029FFFF),
     (Control::Screenshot, "Screenshot", 0x0058FFFF),

@@ -16,7 +16,7 @@
 //!   loudness the distance falloff to the host's Voice Range, times Voice Volume, nothing
 //!   when muted. A speaker in another place is not heard.
 //! - **Off by default**: Voice Chat starts off, every other row at a plain value, and
-//!   Push to Talk unbound (V is the original's VATS key, and a binding never shares a key).
+//!   Push to Talk on B (V is the original's VATS key, and a binding never shares a key).
 //!
 //! Test aid (unattended runs only; no effect unless set): `NVF_PLAY_TEST_VOICE=<file.wav>`
 //! feeds the file, looped, in place of the microphone and sends it as if Push to Talk were
