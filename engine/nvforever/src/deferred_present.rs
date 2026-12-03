@@ -1,12 +1,14 @@
-//! Test aid `NVF_TEST_DEFERRED_PRESENT=1` (Neon plan item 5's prototype): the window draws
-//! into a [`DeferredSwapchain`] stand-in, and a thread of its own takes the window's image,
-//! blits the stand-in into it and presents it. The render thread no longer waits for the
-//! image in `prepare_windows`; the wait moves to the presenter, which overlaps the next
-//! frame's recording.
+//! Test aid `NVF_TEST_DEFERRED_PRESENT=1` (Neon plan item 5): the window draws into a
+//! [`DeferredSwapchain`] stand-in, and a thread of its own takes the window's image, blits
+//! the stand-in into it and presents it. The render thread no longer waits for the image in
+//! `prepare_windows`; the wait moves to the presenter, which overlaps the next frame's
+//! recording. The image is not touched: the blit is a nearest-sampled 1:1 copy of the same
+//! size and format (`frame_gen::Blit`), so the window shows the pixels the render target
+//! holds.
 //!
-//! Measurement only: a resize makes the wait skip frames until the surface is
-//! reconfigured, screenshots capture the stand-in, and the latency hooks (Reflex's present
-//! markers) do not see these presents. Never set in a shipped run.
+//! One window, one frame in flight. Off while latency reduction (Reflex/anti-lag) is on:
+//! its markers describe the render thread's own present, which this path does not make.
+//! Screenshots still read the render target, so they capture the frame itself.
 
 use bevy::prelude::*;
 use bevy::render::render_resource::Texture;
@@ -20,15 +22,36 @@ struct Frame {
     texture: Texture,
 }
 
-/// The presenter thread of the window that started it.
+/// The presenter thread of the window it was started for.
 #[derive(Resource)]
 struct Presenter {
-    jobs: mpsc::SyncSender<Frame>,
-    _thread: std::thread::JoinHandle<()>,
+    window: Entity,
+    jobs: Option<mpsc::SyncSender<Frame>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Presenter {
+    /// Close the channel and wait for the thread: it presents what it holds, then ends.
+    fn drop(&mut self) {
+        self.jobs.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 pub fn install(app: &mut App) {
     if std::env::var("NVF_TEST_DEFERRED_PRESENT").is_err() {
+        return;
+    }
+    if app
+        .world()
+        .get_resource::<crate::anti_lag::LatencyReduction>()
+        .is_some_and(|latency| latency.active())
+    {
+        bevy::log::warn!(
+            "deferred present: left off; latency reduction marks the render thread's own presents, which this path replaces"
+        );
         return;
     }
     let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
@@ -38,7 +61,7 @@ pub fn install(app: &mut App) {
     bevy::log::info!("deferred present: test aid on (the window's image is taken off the render thread)");
 }
 
-/// Starts the presenter on the first window and gives every window the deferred swapchain.
+/// Starts the presenter on the first window and gives that window the deferred swapchain.
 fn attach(
     mut commands: Commands,
     windows: Query<(Entity, &SurfaceData), Without<DeferredSwapchain>>,
@@ -48,8 +71,10 @@ fn attach(
     mut started: Local<bool>,
 ) {
     if presenter.is_none() && !*started {
-        let Some((_, surface)) = windows.iter().next() else { return };
-        let (jobs, received) = mpsc::sync_channel(1);
+        let Some((entity, surface)) = windows.iter().next() else { return };
+        // A rendezvous: the render thread waits only until the presenter has taken the frame
+        // (before it acquires), so at most one frame is in flight beyond the one drawn.
+        let (jobs, received) = mpsc::sync_channel(0);
         let shared = surface.shared();
         let device = device.wgpu_device().clone();
         let queue = (**queue).clone();
@@ -58,7 +83,7 @@ fn attach(
             .spawn(move || run(&received, &shared, &device, &queue))
         {
             Ok(thread) => {
-                commands.insert_resource(Presenter { jobs, _thread: thread });
+                commands.insert_resource(Presenter { window: entity, jobs: Some(jobs), thread: Some(thread) });
                 *started = true;
             }
             Err(e) => {
@@ -67,21 +92,24 @@ fn attach(
             }
         }
     }
+    let Some(presenter) = presenter else { return };
     for (entity, _) in &windows {
-        commands.entity(entity).insert(DeferredSwapchain::default());
+        if entity == presenter.window {
+            commands.entity(entity).insert(DeferredSwapchain::default());
+        }
     }
 }
 
-/// After the frame is recorded and submitted: hand its stand-in to the presenter. A full
-/// queue holds the render thread here, after its submit, until the presenter has taken the
-/// frame before (never while it records).
-fn hand_over(windows: Query<&DeferredSwapchain>, presenter: Option<Res<Presenter>>) {
+/// After the frame is recorded and submitted: hand its stand-in to the presenter.
+fn hand_over(mut commands: Commands, windows: Query<(Entity, &DeferredSwapchain)>, presenter: Option<Res<Presenter>>) {
     let Some(presenter) = presenter else { return };
-    for deferred in &windows {
-        if let Some((texture, _view)) = deferred.take_stand_in() {
-            if presenter.jobs.send(Frame { texture: texture.clone() }).is_err() {
-                break;
-            }
+    let Some(jobs) = &presenter.jobs else { return };
+    for (entity, deferred) in &windows {
+        let Some((texture, _view)) = deferred.take_stand_in() else { continue };
+        if jobs.send(Frame { texture: texture.clone() }).is_err() {
+            // The presenter ended: give the window back to Bevy's path rather than leave it
+            // drawing into a stand-in nobody presents.
+            commands.entity(entity).remove::<DeferredSwapchain>();
         }
     }
 }
@@ -90,8 +118,13 @@ fn run(received: &mpsc::Receiver<Frame>, surface: &SharedSurface, device: &wgpu:
     let mut blit = crate::frame_gen::Blit::default();
     while let Ok(frame) = received.recv() {
         let guard = surface.lock();
-        let (_, view_format) = guard.formats();
+        let (format, view_format) = guard.formats();
         let Some(image) = guard.acquire() else { continue };
+        // A frame from before a resize or a format change is not shown (the window keeps its
+        // last image); the next frame, prepared for the new surface, is.
+        if frame.texture.format() != format || frame.texture.size() != image.texture.size() {
+            continue;
+        }
         let target = image.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(view_format), ..default() });
         let source = frame.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(view_format), ..default() });
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("deferred_present_blit") });
