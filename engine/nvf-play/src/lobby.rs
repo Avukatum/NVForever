@@ -1518,7 +1518,7 @@ fn kill_talk_label(on: bool) -> String {
 
 /// The extra-games switch's button [design: our own words].
 fn extra_games_label(on: bool) -> String {
-    trf("Extra Co-op Games: {state}", &[("state", &on_off(on))])
+    trf("Extra co-op games: {state}", &[("state", &on_off(on))])
 }
 
 /// The Lobby page: what each player may change is theirs (emotes, quest sync); the session's
@@ -1545,7 +1545,7 @@ fn option_pieces(v: &mut Vec<Piece>, screen: &LobbyScreen, state: &LobbyState) {
         v.push(Line(tr("Progression: your game is the shared one, so quest progress, rewards and saves follow it.").into(), Shade::Dim));
         v.push(Line(tr("Session rules: yours to set as the host; they count for every player.").into(), Shade::Dim));
         v.push(Button(Act::KillTalk, kill_talk_label(screen.kill_talk)));
-        v.push(Line(tr("Extra Co-op Games: games NVForever adds that the original does not have. Off until you choose.").into(), Shade::Dim));
+        v.push(Line(tr("Extra co-op games: games NVForever adds that the original does not have (today, Caravan against a player). Off until you choose.").into(), Shade::Dim));
         v.push(Button(Act::ExtraGames, extra_games_label(screen.extra_games)));
     }
     v.push(Button(Act::VoiceMenu, crate::coop_voice::lobby::label(crate::coop_voice::lobby::VoiceRow::Chat, &screen.voice)));
@@ -2559,7 +2559,7 @@ mod tests {
         assert!(p.contains(&Piece::Button(Act::KillTalk, "Players can kill NPCs in conversation: On".into())));
         run_take(&mut screen, &state, &[Act::KillTalk]);
         assert!(screen.kill_ask, "the host's switch is asked for");
-        assert!(p.contains(&Piece::Button(Act::ExtraGames, "Extra Co-op Games: Off".into())), "off until chosen");
+        assert!(p.contains(&Piece::Button(Act::ExtraGames, "Extra co-op games: Off".into())), "off until chosen");
         run_take(&mut screen, &state, &[Act::ExtraGames]);
         assert!(screen.extra_ask, "the host's extra games switch is asked for");
         // A guest: its own quest sync and questlines; the host's rule is not shown.
@@ -2573,7 +2573,7 @@ mod tests {
         assert!(p.contains(&Piece::Button(Act::QuestSync, "Quest Sync: On".into())));
         run_take(&mut guest, &gs, &[Act::KillTalk]);
         assert!(!guest.kill_ask, "a guest cannot change the host's rule");
-        assert!(pieces(&guest, &gs).contains(&Piece::Off("Extra Co-op Games: Off".into())), "a guest sees the host's choice greyed");
+        assert!(pieces(&guest, &gs).contains(&Piece::Off("Extra co-op games: Off".into())), "a guest sees the host's choice greyed");
         run_take(&mut guest, &gs, &[Act::ExtraGames]);
         assert!(!guest.extra_ask, "a guest cannot change the party's extra games");
         // Voice chat: Voice Chat is the first button; on, the rest follow, and the range is the
