@@ -140,6 +140,24 @@ pub struct GuestTalk {
     local: Option<Vec<Choice>>,
 }
 
+/// What a guest says of its character for the lines' conditions: the values the dialogue
+/// reads (S.P.E.C.I.A.L., skills, karma) and its perks. The host checks the ranges and the
+/// perks; it cannot see the guest's save, so the guest's word stands within them.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Traits {
+    pub stats: BTreeMap<u16, f64>,
+    pub perks: BTreeMap<FormId, u8>,
+}
+
+/// The actor values a guest tells the host: S.P.E.C.I.A.L., karma and the skills.
+pub fn trait_codes() -> Vec<u16> {
+    use crate::actor_values::{KARMA, SKILLS, SPECIALS};
+    SPECIALS.chain(std::iter::once(KARMA)).chain(SKILLS).collect()
+}
+
+/// Perks a guest tells the host at most.
+pub const PERKS_MAX: usize = 64;
+
 /// Party mode's state in one game.
 #[derive(Debug, Default)]
 pub struct PartyState {
@@ -147,6 +165,10 @@ pub struct PartyState {
     pub remote: bool,
     /// The host: a guest's items stand for the player's while this is set.
     pub acting: Option<u8>,
+    /// The host: what each guest said of its character (skills, S.P.E.C.I.A.L., karma, perks).
+    pub traits: BTreeMap<u8, Traits>,
+    /// The host: while a guest acts, its values that stand for the player's (`functions::actor`).
+    pub stats: Option<BTreeMap<u16, f64>>,
     /// The host: each guest's conversation.
     pub talks: BTreeMap<u8, HostTalk>,
     /// A guest: the conversation the host runs for this game.
@@ -232,9 +254,17 @@ impl Game<'_> {
             }
         }
         let host_inv = self.world.get(FormId::PLAYER_REF).ok().and_then(|s| s.inventory.replace(inv));
+        // The guest's character reads for the player's where the host knows it.
+        let traits = self.party.traits.get(&guest).cloned();
+        let host_perks = traits.as_ref().map(|t| std::mem::replace(&mut self.player.perks, t.perks.clone()));
+        self.party.stats = traits.map(|t| t.stats);
         self.party.acting = Some(guest);
         let r = f(self);
         self.party.acting = None;
+        self.party.stats = None;
+        if let Some(p) = host_perks {
+            self.player.perks = p;
+        }
         let after = counts(self.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()));
         if let Ok(s) = self.world.get(FormId::PLAYER_REF) {
             s.inventory = host_inv;
@@ -308,6 +338,50 @@ impl Game<'_> {
     fn party_speakers(&self, except: u8) -> Vec<FormId> {
         let own = self.dialogue.as_ref().map(|c| self.talker(c.actor).0);
         own.into_iter().chain(self.party.talks.iter().filter(|(g, _)| **g != except).map(|(_, t)| t.speaker)).collect()
+    }
+
+    /// Take what guest `guest` says of its character: values within the game's ranges
+    /// (S.P.E.C.I.A.L. 1-10, skills 0-100, karma -1000 to 1000) for the codes of
+    /// [`trait_codes`], and perks the game's data knows, at a rank it allows. Anything else is
+    /// left out.
+    pub fn party_set_traits(&mut self, guest: u8, stats: &[(u16, f32)], perks: &[(FormId, u8)]) {
+        use crate::actor_values::{KARMA, SKILLS, SPECIALS};
+        let codes = trait_codes();
+        let mut t = Traits::default();
+        for &(code, v) in stats {
+            if !codes.contains(&code) || !v.is_finite() {
+                continue;
+            }
+            let v = f64::from(v);
+            let v = if code == KARMA {
+                v.clamp(-1000.0, 1000.0)
+            } else if SPECIALS.contains(&code) {
+                v.clamp(1.0, 10.0)
+            } else if SKILLS.contains(&code) {
+                v.clamp(0.0, 100.0)
+            } else {
+                continue;
+            };
+            t.stats.insert(code, v);
+        }
+        for &(perk, rank) in perks.iter().take(PERKS_MAX) {
+            if let Some(def) = self.data.perks.get(&perk) {
+                if (1..=def.ranks.max(1)).contains(&rank) {
+                    t.perks.insert(perk, rank);
+                }
+            }
+        }
+        self.party.traits.insert(guest, t);
+    }
+
+    /// A guest: what this game's player is, for [`Game::party_set_traits`] on the host.
+    pub fn party_my_traits(&mut self) -> (Vec<(u16, f32)>, Vec<(FormId, u8)>) {
+        let stats = trait_codes()
+            .into_iter()
+            .filter_map(|c| crate::functions::actor::actor_value(self, FormId::PLAYER_REF, c).ok().map(|v| (c, v as f32)))
+            .collect();
+        let perks = self.player.perks.iter().take(PERKS_MAX).map(|(p, r)| (*p, *r)).collect();
+        (stats, perks)
     }
 
     /// Guest `guest` (its actor in this world `at`, its items `items`) asks to talk to

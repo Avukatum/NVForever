@@ -28,15 +28,19 @@ const GREETING: u32 = 0x930;
 const GOODBYE: u32 = 0x931;
 const T_DELIVER: u32 = 0x932;
 const T_CHAT: u32 = 0x933;
+const T_SPEECH: u32 = 0x934;
 const I_HELLO: u32 = 0xA01;
 const I_BYE: u32 = 0xA02;
 const I_DELIVER: u32 = 0xA03;
 const I_CHAT: u32 = 0xA04;
+const I_SPEECH: u32 = 0xA05;
 
 const ADD_ITEM: u16 = 0x1002;
 const REMOVE_ITEM: u16 = 0x1052;
 const SET_STAGE: u16 = 0x1039;
 const GET_ITEM_COUNT: u16 = 47;
+const GET_ACTOR_VALUE: u16 = 14;
+const SPEECH: u32 = 43;
 
 fn u32b(v: u32) -> Vec<u8> {
     v.to_le_bytes().to_vec()
@@ -60,6 +64,19 @@ fn carries(item: u32) -> Subrecord {
     d.extend(GET_ITEM_COUNT.to_le_bytes());
     d.extend([0, 0]);
     d.extend(item.to_le_bytes());
+    d.extend([0u8; 4]);
+    d.extend(1u32.to_le_bytes());
+    d.extend([0u8; 4]);
+    sub(b"CTDA", d)
+}
+
+/// A condition `GetActorValue Speech >= 50` run on the target (the player).
+fn speaks_well() -> Subrecord {
+    let mut d = vec![0x60u8, 0, 0, 0];
+    d.extend(50f32.to_le_bytes());
+    d.extend(GET_ACTOR_VALUE.to_le_bytes());
+    d.extend([0, 0]);
+    d.extend(SPEECH.to_le_bytes());
     d.extend([0u8; 4]);
     d.extend(1u32.to_le_bytes());
     d.extend([0u8; 4]);
@@ -101,6 +118,7 @@ fn plugin_bytes() -> Vec<u8> {
         topic(GOODBYE, "GOODBYE", topic_type::CONVERSATION, 0, info(I_BYE, info_flag::GOODBYE, "Bye", vec![], unit(0, &[], &[], &[]))),
         topic(T_DELIVER, "TestDeliver", topic_type::TOPIC, top_level, info(I_DELIVER, 0, "Here is the key", vec![carries(KEY)], deliver)),
         topic(T_CHAT, "TestChat", topic_type::TOPIC, top_level, info(I_CHAT, 0, "Nice weather", vec![], unit(0, &[], &[], &[]))),
+        topic(T_SPEECH, "TestSpeech", topic_type::TOPIC, top_level, info(I_SPEECH, 0, "Let me persuade you", vec![speaks_well()], unit(0, &[], &[], &[]))),
     ]
     .concat();
     let placed = record(b"ACHR", 0, CLERK_REF, &[sub(b"EDID", z("ClerkREF")), sub(b"NAME", u32b(CLERK)), sub(b"DATA", vec![0; 24])]);
@@ -362,4 +380,41 @@ fn with_party_mode_off_a_guest_talks_as_it_always_did() {
     // And the host alone is not changed: its own conversation opens as ever.
     let mut host = game(&f, false);
     assert!(host.start_dialogue(clerk(), None).is_ok() && host.dialogue.is_some());
+}
+
+#[test]
+fn a_skill_check_reads_the_guest_that_told_its_skill_and_not_the_host() {
+    let f = fixture();
+    let (mut host, guest) = host_with_guest(&f, 100.0);
+    // Nothing told: the line is not offered (the host's own Speech is below 50).
+    let r = open(&mut host, guest, &[]);
+    assert!(!choices(&r).contains(&FormId(I_SPEECH)));
+    // A guest whose Speech is 80 is offered it.
+    host.party_set_traits(1, &[(SPEECH as u16, 80.0)], &[]);
+    let r = open(&mut host, guest, &[]);
+    assert!(choices(&r).contains(&FormId(I_SPEECH)), "the guest's Speech counts");
+    // The host's own reading is untouched once the talk step is over.
+    assert!(host.party.stats.is_none());
+    // A guest that tells less is not offered it, and a pick of it is refused.
+    host.party_set_traits(1, &[(SPEECH as u16, 20.0)], &[]);
+    let r = open(&mut host, guest, &[]);
+    assert!(!choices(&r).contains(&FormId(I_SPEECH)));
+    let r = host.party_pick(1, Some(guest), &items(&[]), 0, FormId(I_SPEECH));
+    assert_eq!(r.then, Then::Refused(Refusal::NotAvailable));
+}
+
+#[test]
+fn what_a_guest_tells_of_itself_is_kept_within_the_games_ranges() {
+    let f = fixture();
+    let (mut host, _) = host_with_guest(&f, 100.0);
+    // Speech past 100, a number that is not one, a code that is not told, a perk the data lacks.
+    host.party_set_traits(1, &[(SPEECH as u16, 900.0), (36, f32::NAN), (16, 5000.0), (23, -9999.0), (5, 0.0)], &[(FormId(0xDEAD), 1)]);
+    let t = &host.party.traits[&1];
+    assert_eq!(t.stats.get(&(SPEECH as u16)), Some(&100.0));
+    assert_eq!(t.stats.get(&23), Some(&-1000.0), "karma is kept within its range");
+    assert_eq!(t.stats.get(&5), Some(&1.0), "S.P.E.C.I.A.L. is at least 1");
+    assert!(!t.stats.contains_key(&36) && !t.stats.contains_key(&16));
+    assert!(t.perks.is_empty());
+    let (stats, _) = host.party_my_traits();
+    assert!(stats.iter().any(|(c, _)| *c == SPEECH as u16));
 }

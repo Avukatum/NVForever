@@ -205,3 +205,5 @@ line is picked, not when it has been said.
 
 Unit tests: `crates/fnv-game/tests/coop_party.rs`, `engine/nvf-play/src/coop_party.rs`, `lobby.rs`.
 Smoke: `coop-party-mode`. Needs a two-player run to prove: see the report of the change.
+
+Skill, S.P.E.C.I.A.L., karma and perk conditions in a guest's talk read the guest, not the host: the guest tells its values (`Msg::Stats`) before each request and the host seats them for the player while it runs the guest's line (`Game::party_set_traits`, `party.stats`). The host keeps the values within the game's ranges and the perks the data knows; it cannot see the guest's save, so the guest's word stands within them. Fame and infamy are not told yet.

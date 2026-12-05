@@ -245,7 +245,7 @@ impl GameRule for Party {
                 Some(forms) if !forms.actor(actor) && actor >> 24 != 0xFF => Verdict::Drop(Reason::Rule("party: not a placed actor")),
                 _ => Verdict::Accept,
             },
-            Some(Msg::Items { .. } | Msg::Pick { .. } | Msg::Leave { .. }) => Verdict::Accept,
+            Some(Msg::Items { .. } | Msg::Stats { .. } | Msg::Pick { .. } | Msg::Leave { .. }) => Verdict::Accept,
             Some(Msg::Reply { .. }) => Verdict::Drop(Reason::HostOnly),
             None => Verdict::Drop(Reason::Rule("party: unreadable")),
         }

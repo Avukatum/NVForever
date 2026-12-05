@@ -86,6 +86,9 @@ pub enum Msg {
     /// A guest's items (item form, count), the player's place for the request `seq` that
     /// follows; `last`: the whole list has come.
     Items { seq: u32, last: bool, entries: Vec<(u32, i32)> },
+    /// A guest's character for the conditions of the lines: values (actor value, number) and
+    /// perks (form, rank), sent before each request.
+    Stats { stats: Vec<(u16, f32)>, perks: Vec<(u32, u8)> },
     Open { seq: u32, actor: u32 },
     Pick { seq: u32, index: u8, info: u32 },
     Leave { seq: u32 },
@@ -97,6 +100,10 @@ const T_ITEMS: u8 = 0;
 const T_OPEN: u8 = 1;
 const T_PICK: u8 = 2;
 const T_LEAVE: u8 = 3;
+const T_STATS: u8 = 4;
+/// Values and perks a [`Msg::Stats`] carries at most.
+const STATS_MAX: usize = 40;
+const PERKS_MAX: usize = fnv_game::coop_party::PERKS_MAX;
 const T_REPLY: u8 = 16;
 
 const THEN_CHOICES: u8 = 0;
@@ -143,6 +150,17 @@ impl Msg {
                 w.u8(T_ITEMS).u32(*seq).u8(u8::from(*last)).u8(entries.len().min(ITEMS_PER_MSG) as u8);
                 for (item, n) in entries.iter().take(ITEMS_PER_MSG) {
                     w.u32(*item).u32(*n as u32);
+                }
+            }
+            Msg::Stats { stats, perks } => {
+                let (stats, perks) = (&stats[..stats.len().min(STATS_MAX)], &perks[..perks.len().min(PERKS_MAX)]);
+                w.u8(T_STATS).u8(stats.len() as u8);
+                for (code, v) in stats {
+                    w.u16(*code).f32(*v);
+                }
+                w.u8(perks.len() as u8);
+                for (perk, rank) in perks {
+                    w.u32(*perk).u8(*rank);
                 }
             }
             Msg::Open { seq, actor } => {
@@ -198,6 +216,25 @@ impl Msg {
                     entries.push((r.u32()?, r.u32()? as i32));
                 }
                 Msg::Items { seq, last, entries }
+            }
+            T_STATS => {
+                let n = r.u8()? as usize;
+                if n > STATS_MAX {
+                    return None;
+                }
+                let mut stats = Vec::with_capacity(n);
+                for _ in 0..n {
+                    stats.push((r.u16()?, r.f32()?));
+                }
+                let n = r.u8()? as usize;
+                if n > PERKS_MAX {
+                    return None;
+                }
+                let mut perks = Vec::with_capacity(n);
+                for _ in 0..n {
+                    perks.push((r.u32()?, r.u8()?));
+                }
+                Msg::Stats { stats, perks }
             }
             T_OPEN => Msg::Open { seq: r.u32()?, actor: r.u32()? },
             T_PICK => Msg::Pick { seq: r.u32()?, index: r.u8()?, info: r.u32()? },
@@ -292,6 +329,7 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, mode: &PartyMode, hel
     // A guest that left takes its talk with it.
     g.party.talks.retain(|id, _| tables.names.contains_key(id));
     held.items.retain(|id, _| tables.names.contains_key(id));
+    g.party.traits.retain(|id, _| tables.names.contains_key(id));
     for (from, table, blob) in tables.take_actions(game::PARTY) {
         let (0, Some(msg)) = (table, Msg::decode(&blob)) else { continue };
         let at = tables.actors.get(&from).map(|r| FormId(*r));
@@ -304,6 +342,10 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, mode: &PartyMode, hel
                 }
                 e.1.extend(entries.into_iter().map(|(i, n)| (FormId(i), n)));
                 e.2 = last;
+            }
+            Msg::Stats { stats, perks } => {
+                let perks: Vec<(FormId, u8)> = perks.into_iter().map(|(p, r)| (FormId(p), r)).collect();
+                g.party_set_traits(from, &stats, &perks);
             }
             Msg::Leave { .. } => {
                 if g.party_leave(from) {
@@ -383,6 +425,8 @@ fn guest_talks(
         if !matches!(req, Request::Leave) {
             let mut items: Vec<(FormId, i32)> = g.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).map(|i| i.iter().filter(|(_, n)| *n > 0).collect()).unwrap_or_default();
             items.sort_by_key(|(i, _)| i.0);
+            let (stats, perks) = g.party_my_traits();
+            tables.send(0, game::PARTY, Msg::Stats { stats, perks: perks.into_iter().map(|(p, r)| (p.0, r)).collect() }.encode());
             for m in items_msgs(seq, &items) {
                 tables.send(0, game::PARTY, m.encode());
             }
@@ -410,6 +454,8 @@ mod tests {
         let msgs = [
             Msg::Items { seq: 7, last: false, entries: vec![(0x0F, 250), (0x1234, 1)] },
             Msg::Items { seq: 7, last: true, entries: vec![] },
+            Msg::Stats { stats: vec![(43, 61.0), (23, -250.0)], perks: vec![(0x1234, 2)] },
+            Msg::Stats { stats: vec![], perks: vec![] },
             Msg::Open { seq: 8, actor: 0x0010_4C16 },
             Msg::Pick { seq: 9, index: 3, info: 0x0012_3456 },
             Msg::Leave { seq: 10 },
