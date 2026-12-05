@@ -85,10 +85,10 @@ pub const MAGIC: [u8; 4] = *b"NVCO";
 /// 142: a player's state carries its flashlight's look ([`PlayerState::light`], while
 /// [`flag::LIGHT`] is set). 150 adds the explosion item (`repl::Blast`, item kind 0x13, both
 /// ways), on main. 159 adds the host's extra-games choice to the reliable effects
-/// ([`crate::repl::Effect::Games`], tag 9), which an older guest cannot unpack. 160 adds the
+/// ([`crate::repl::Effect::Games`], tag 9), which an older guest cannot unpack. 178 adds the
 /// voice lane ([`Msg::Voice`], kind 32). A game joins only a host of exactly its own version,
 /// so a build with the item and one without it never meet.
-pub const VERSION: u8 = 160;
+pub const VERSION: u8 = 178;
 pub const MAX_GUESTS: usize = 5;
 pub const SEND_HZ: u32 = 20;
 /// A peer that sends nothing for this long is lost (shown frozen, still in its slot).
