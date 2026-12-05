@@ -384,7 +384,7 @@ Co-op switch (the main menu's Co-op entry) is off, its value kept ("Needs Co-op.
 table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too).
 
 The host's choices for a lobby (friendly fire, extra co-op games, players killing NPCs in conversation, asking before
-players join, sharing quest progress) are not rows of this page or of the launcher: they have a page of their own, the
+players join, the difficulty lock, sharing quest progress) are not rows of this page or of the launcher: they have a page of their own, the
 pause menu's Lobby settings, and are kept in `coop-lobby.ini` beside `NVForever.ini` (module notes of
 `engine/nvf-play/src/lobby_settings.rs`).
 

@@ -148,7 +148,10 @@ that are not the connection's or the screen's:
   `NVForever.ini` so they stay as they are after a lobby closes (`nvf_play::lobby_settings`; a guest's
   page shows the host's values, sent in `Effect::Lobby`, read-only). They are: friendly fire (off by
   default), players can kill NPCs in conversation (`kill-in-conversation`, the host's rule), extra
-  co-op games, asking before players join, and the guest's own answer to the quest sharing question.
+  co-op games, asking before players join, the difficulty lock, and the guest's own answer to the quest sharing question.
+  The difficulty lock (`difficulty-lock`: Off, the five levels, or Custom; Off by default) applies the host's level to every
+  player while a session is open: the guest's own Difficulty rows are greyed and the host's level is handed to its game
+  each frame, and the player's own choice returns when the lock is Off or the session ends (single player is never locked).
   The three that used to be Settings rows start from their old `[Settings]` line, once.
 - **Extra co-op games** (`extra-coop-games`, off by default): the host's switch for every game NVForever
   adds that the original does not have (today, player against player
