@@ -985,8 +985,17 @@ impl Session {
     /// the loopback guests stay. False when none was open.
     pub fn close_network(&mut self) -> bool {
         let ids: Vec<u8> = self.peers.iter().filter(|p| p.addr.is_some_and(|a| self.transport.via_network(a))).map(|p| p.id).collect();
+        let addrs: Vec<SocketAddr> = self.peers.iter().filter(|p| ids.contains(&p.id)).filter_map(|p| p.addr).collect();
         for id in ids {
             self.kick(id, false);
+        }
+        // The kick went out in a burst; the rest of its copies follow, [`BYE_GAP`] apart as a
+        // goodbye's are, so one burst of loss does not leave a guest in a lobby that is gone.
+        for _ in 1..BYE_COPIES {
+            std::thread::sleep(BYE_GAP);
+            for a in &addrs {
+                self.sock_send(&Msg::Kicked { banned: false }, *a);
+            }
         }
         let had = self.transport.detach_network();
         self.admission.detach_network();

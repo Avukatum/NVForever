@@ -113,6 +113,20 @@ fn options_from(env: impl Fn(&str) -> Option<String>) -> HostOptions {
     HostOptions { public: env(PUBLIC_ENV).is_some_and(|v| v.trim() == "1"), title: env(TITLE_ENV).unwrap_or_default(), password: env(PASSWORD_ENV).unwrap_or_default() }
 }
 
+/// The scripted runs' own port for split screen's lobby opened to online players (the
+/// game's own is [`DEFAULT_PORT`]; [`HOST_ENV`] is not read here, it makes a run host an
+/// ordinary lobby).
+pub const ONLINE_PORT_ENV: &str = "NVF_COOP_ONLINE_PORT";
+
+/// The port split screen's lobby opens to online players on.
+pub(super) fn online_port() -> u16 {
+    online_port_from(|k| std::env::var(k).ok())
+}
+
+fn online_port_from(env: impl Fn(&str) -> Option<String>) -> u16 {
+    env(ONLINE_PORT_ENV).and_then(|v| v.trim().parse().ok()).filter(|p| *p != 0).unwrap_or(DEFAULT_PORT)
+}
+
 /// The lobby a run before handed over, if it did: its port, and its online code with the
 /// secret that takes it back.
 pub(super) fn handed_over() -> Option<(u16, Option<(String, String)>)> {
@@ -336,12 +350,17 @@ pub(super) fn online_event(coop: &mut Coop, e: OnlineEvent, notes: &mut Vec<Stri
             coop.online_pending = false;
             coop.note = None;
         }
-        // Split screen's lobby opened to online players: the reason is shown, and the lobby
-        // stays local (no address code: the router is not asked for split screen).
+        // Split screen's lobby opened to online players, no code given yet: the reason is
+        // shown, and the lobby stays local (no address code: the router is not asked for split
+        // screen). A failure after the code was given (the service lost) is logged only, as
+        // the ordinary host lobby does: the online guests stay.
         OnlineEvent::Failed(why) if coop.local_only() => {
             warn!("co-op: online code: {why}");
-            notes.push(trf("No online code: {why}", &[("why", &why)]).to_string());
-            coop.close_online(Some(trf("No online code: {why}", &[("why", &why)]).to_string()));
+            if coop.online_pending {
+                let shown = trf("No online code: {why}", &[("why", &why)]).to_string();
+                notes.push(shown.clone());
+                coop.close_online(Some(shown));
+            }
         }
         OnlineEvent::Failed(why) if coop.is_host() => {
             warn!("co-op: online code: {why}");
@@ -452,6 +471,37 @@ mod tests {
         assert!(!env.contains_key(CODE_ENV) && !env.contains_key(SECRET_ENV));
         assert_eq!(handed_over_from(|k| env.get(k).cloned()), Some((27999, None)));
         assert_eq!(handed_over_from(|_| None), None);
+    }
+
+    /// The port split screen's lobby opens to online players on: the default, or a run's own.
+    #[test]
+    fn the_online_port_is_the_default_unless_a_run_names_one() {
+        assert_eq!(online_port_from(|_| None), DEFAULT_PORT);
+        assert_eq!(online_port_from(|_| Some(" 27973 ".into())), 27973);
+        assert_eq!(online_port_from(|_| Some("junk".into())), DEFAULT_PORT);
+        assert_eq!(online_port_from(|_| Some("0".into())), DEFAULT_PORT);
+    }
+
+    /// A failure of the service for split screen's lobby opened to online players: before
+    /// the code was given the lobby closes online again and says why (the page's note); after
+    /// it, the online side stays (its guests are not kicked) and only the log says so.
+    #[test]
+    fn the_service_failing_closes_the_online_side_only_before_its_code() {
+        let mut coop = Coop::new("Courier".into());
+        coop.host_local(None).expect("a loopback lobby");
+        let (_, _, control) = network_side("http://127.0.0.1:9", 0, "Courier", &HostOptions::default(), "", false).expect("a network side");
+        let mut notes = Vec::new();
+        coop.control = Some(control);
+        coop.online_pending = false;
+        coop.code = Some("K7Q-M2X".into());
+        online_event(&mut coop, OnlineEvent::Failed("service lost".into()), &mut notes);
+        assert!(coop.control.is_some() && coop.code.is_some() && notes.is_empty(), "after the code: the guests stay");
+        coop.online_pending = true;
+        coop.code = None;
+        online_event(&mut coop, OnlineEvent::Failed("no service".into()), &mut notes);
+        assert!(coop.control.is_none() && coop.local_only(), "before the code: closed online, player 2's lobby stays");
+        assert_eq!(notes.len(), 1);
+        assert_eq!(coop.note.as_deref(), notes.first().map(String::as_str));
     }
 
     /// The same load order hashes the same on every PC (case does not matter); another

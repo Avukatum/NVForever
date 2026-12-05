@@ -938,7 +938,7 @@ impl Coop {
             return;
         };
         self.host_options = o;
-        match connect::network_side(&service, DEFAULT_PORT, &self.name, &self.host_options, &self.place, self.friendly_fire) {
+        match connect::network_side(&service, connect::online_port(), &self.name, &self.host_options, &self.place, self.friendly_fire) {
             Ok((transport, admission, control)) => {
                 if self.link.as_ref().is_some_and(|l| l.open_network(transport, admission)) {
                     self.control = Some(control);
