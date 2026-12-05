@@ -210,10 +210,13 @@ pub(super) fn host_link(port: u16, name: &str, o: &HostOptions, place: &str, fri
     Ok((link, control))
 }
 
+/// A network side for a lobby: its transport, admission and control.
+pub(super) type NetworkSide = (Box<dyn nvf_coop::seam::Transport>, Box<dyn nvf_coop::seam::Admission>, Control);
+
 /// The network's side of split screen's lobby: a stack on `port` that asks `service` for an
 /// online code, its admission, and its control. [`nvf_coop::net::Session::open_network`]
 /// puts it beside player 2's loopback side.
-pub(super) fn network_side(service: &str, port: u16, name: &str, o: &HostOptions, place: &str, friendly_fire: bool) -> Result<(Box<dyn nvf_coop::seam::Transport>, Box<dyn nvf_coop::seam::Admission>, Control), String> {
+pub(super) fn network_side(service: &str, port: u16, name: &str, o: &HostOptions, place: &str, friendly_fire: bool) -> Result<NetworkSide, String> {
     let socks = Sockets::host(port, Scope::All).map_err(|e| trf("Cannot open UDP port {port} on this PC ({e}): is another game using it?", &[("port", &port), ("e", &e)]).to_string())?;
     let (mut stack, control) = Stack::host(socks, identity(), None);
     stack.go_online(service, host_info(name, o, place, friendly_fire));
