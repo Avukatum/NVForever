@@ -155,6 +155,9 @@ pub fn trait_codes() -> Vec<u16> {
     SPECIALS.chain(std::iter::once(KARMA)).chain(SKILLS).collect()
 }
 
+/// A guest's values (actor value, number) and perks (form, rank) as it tells them.
+pub type MyTraits = (Vec<(u16, f32)>, Vec<(FormId, u8)>);
+
 /// Perks a guest tells the host at most.
 pub const PERKS_MAX: usize = 64;
 
@@ -375,7 +378,7 @@ impl Game<'_> {
     }
 
     /// A guest: what this game's player is, for [`Game::party_set_traits`] on the host.
-    pub fn party_my_traits(&mut self) -> (Vec<(u16, f32)>, Vec<(FormId, u8)>) {
+    pub fn party_my_traits(&mut self) -> MyTraits {
         let stats = trait_codes()
             .into_iter()
             .filter_map(|c| crate::functions::actor::actor_value(self, FormId::PLAYER_REF, c).ok().map(|v| (c, v as f32)))
