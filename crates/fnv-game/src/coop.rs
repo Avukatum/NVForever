@@ -851,7 +851,7 @@ impl Game<'_> {
     }
 
     /// Where `r` is: its cell's space (worldspace or interior) and position.
-    pub(crate) fn space_pos(&self, r: FormId) -> Option<(FormId, [f32; 3])> {
+    pub fn space_pos(&self, r: FormId) -> Option<(FormId, [f32; 3])> {
         let s = self.world.peek(r)?;
         let c = s.cell?;
         Some((self.world.placed.world_of(c).unwrap_or(c), s.pos))
