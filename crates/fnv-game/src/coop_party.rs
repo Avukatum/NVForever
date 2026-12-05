@@ -62,7 +62,7 @@ pub const WAIT: f64 = 8.0;
 pub enum Refusal {
     /// The lobby's Party mode is off.
     Off = 1,
-    /// The NPC is not within reach of the guest, or the guest has no actor in the world.
+    /// The NPC is not within reach of the guest.
     OutOfReach = 2,
     /// Another player (the host included) is in a conversation with the NPC.
     Busy = 3,
@@ -72,6 +72,8 @@ pub enum Refusal {
     NotAvailable = 5,
     /// The guest has no conversation open.
     NoTalk = 6,
+    /// The host knows no place for the guest yet (no pose heard, no actor in the world).
+    NoPlace = 7,
 }
 
 impl Refusal {
@@ -80,7 +82,7 @@ impl Refusal {
     }
 
     pub fn from_code(c: u8) -> Option<Refusal> {
-        [Refusal::Off, Refusal::OutOfReach, Refusal::Busy, Refusal::NothingToSay, Refusal::NotAvailable, Refusal::NoTalk].into_iter().find(|r| r.code() == c)
+        [Refusal::Off, Refusal::OutOfReach, Refusal::Busy, Refusal::NothingToSay, Refusal::NotAvailable, Refusal::NoTalk, Refusal::NoPlace].into_iter().find(|r| r.code() == c)
     }
 }
 
@@ -183,6 +185,10 @@ pub struct PartyState {
     pub acting: Option<u8>,
     /// The host: what each guest said of its character (skills, S.P.E.C.I.A.L., karma, perks).
     pub traits: BTreeMap<u8, Traits>,
+    /// The host: where each guest is by its own word (space, feet), from the pose the host heard
+    /// of it (set by the engine); the reach checks use it before the guest's actor, whose place
+    /// the AI may have moved.
+    pub spots: BTreeMap<u8, (FormId, [f32; 3])>,
     /// The host: while a guest acts, its values that stand for the player's (`functions::actor`).
     pub stats: Option<BTreeMap<u16, f64>>,
     /// The host: each guest's conversation.
@@ -419,15 +425,37 @@ impl Game<'_> {
         Told { stats, perks, reps }
     }
 
+    /// Where guest `guest` is: the pose the host heard of it (`party.spots`), else where its actor
+    /// in this world `at` stands.
+    fn party_spot(&self, guest: u8, at: Option<FormId>) -> Option<(FormId, [f32; 3])> {
+        self.party.spots.get(&guest).copied().or_else(|| at.and_then(|a| self.space_pos(a)))
+    }
+
+    /// Whether `place` is within `reach` of guest `guest`: no place known for the guest is
+    /// [`Refusal::NoPlace`], not "out of reach". An out-of-reach refusal is logged with both
+    /// places and where the guest's came from.
+    fn party_reach(&self, guest: u8, at: Option<FormId>, place: FormId, reach: f32) -> Result<(), Refusal> {
+        let Some(from) = self.party_spot(guest, at) else {
+            tracing::info!("party mode: no place is known for guest {guest} (no pose heard, actor {at:?} not placed)");
+            return Err(Refusal::NoPlace);
+        };
+        let to = self.space_pos(place);
+        if within(Some(from), to, reach) {
+            return Ok(());
+        }
+        let told = if self.party.spots.contains_key(&guest) { "its pose" } else { "its actor" };
+        tracing::info!("party mode: guest {guest} is at {from:?} ({told}), {place} is at {to:?}: out of reach ({reach})");
+        Err(Refusal::OutOfReach)
+    }
+
     /// Guest `guest` (its actor in this world `at`, its items `items`) asks to talk to
     /// `actor`: the host checks the request and, if it stands, runs the greeting. The check
     /// is the module notes' one; a conversation of this guest's that was open is closed first.
     pub fn party_open(&mut self, guest: u8, at: Option<FormId>, items: &BTreeMap<FormId, i32>, actor: FormId) -> Reply {
-        let Some(at) = at else { return Reply::refused(Refusal::OutOfReach) };
         let (speaker, through) = self.talker(actor);
         let place = through.unwrap_or(speaker);
-        if !within(self.space_pos(at), self.space_pos(place), TALK_REACH) {
-            return Reply::refused(Refusal::OutOfReach);
+        if let Err(why) = self.party_reach(guest, at, place, TALK_REACH) {
+            return Reply::refused(why);
         }
         if self.loading || self.menu.is_some() {
             return Reply::refused(Refusal::Busy);
@@ -463,11 +491,10 @@ impl Game<'_> {
     /// the line cannot be said now with the guest's items.
     pub fn party_pick(&mut self, guest: u8, at: Option<FormId>, items: &BTreeMap<FormId, i32>, index: usize, info: FormId) -> Reply {
         let Some(talk) = self.party.talks.get(&guest).cloned() else { return Reply::refused(Refusal::NoTalk) };
-        let Some(at) = at else { return Reply::refused(Refusal::OutOfReach) };
         let place = self.talker(talk.conv.actor).1.unwrap_or(talk.speaker);
-        if !within(self.space_pos(at), self.space_pos(place), PICK_REACH) {
+        if let Err(why) = self.party_reach(guest, at, place, PICK_REACH) {
             self.party.talks.remove(&guest);
-            return Reply::refused(Refusal::OutOfReach);
+            return Reply::refused(why);
         }
         if self.loading || self.menu.is_some() {
             return Reply::refused(Refusal::Busy);
@@ -538,7 +565,7 @@ impl Game<'_> {
             if let Some(c) = self.dialogue.as_mut() {
                 c.ending = false;
             }
-            if why == Refusal::NoTalk || why == Refusal::OutOfReach || why == Refusal::Off {
+            if matches!(why, Refusal::NoTalk | Refusal::OutOfReach | Refusal::Off | Refusal::NoPlace) {
                 self.party.closing = true;
                 self.end_dialogue_as(ended::LEFT);
                 self.party.closing = false;

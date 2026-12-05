@@ -290,6 +290,10 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     if tables.actors != actors {
         tables.actors = actors;
     }
+    let spots: std::collections::HashMap<u8, (u32, [f32; 3])> = if host { coop.peers.iter().filter_map(|(&id, p)| p.newest().map(|s| (id, (super::space_of(s.place), s.feet)))).collect() } else { Default::default() };
+    if tables.spots != spots {
+        tables.spots = spots;
+    }
     if !on {
         tables.actions_out.clear();
         return;

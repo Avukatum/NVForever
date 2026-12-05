@@ -280,7 +280,7 @@ fn the_host_refuses_a_talk_out_of_reach_and_a_guest_without_an_actor() {
     let f = fixture();
     let (mut host, guest) = host_with_guest(&f, 5000.0);
     assert_eq!(open(&mut host, guest, &[]).then, Then::Refused(Refusal::OutOfReach), "5000 units away");
-    assert_eq!(host.party_open(1, None, &items(&[]), clerk()).then, Then::Refused(Refusal::OutOfReach), "no actor in this world");
+    assert_eq!(host.party_open(1, None, &items(&[]), clerk()).then, Then::Refused(Refusal::NoPlace), "no actor in this world and no pose heard: not 'out of reach'");
     assert!(host.party.talks.is_empty());
     // A talk that stretched too far on its way: ended on the next pick.
     let (mut host, guest) = host_with_guest(&f, 100.0);
@@ -417,4 +417,43 @@ fn what_a_guest_tells_of_itself_is_kept_within_the_games_ranges() {
     assert!(t.perks.is_empty() && t.reps.is_empty(), "a perk or reputation the data lacks is left out");
     let told = host.party_my_traits();
     assert!(told.stats.iter().any(|(c, _)| *c == SPEECH as u16));
+}
+
+#[test]
+fn the_guests_heard_pose_counts_before_where_its_actor_was_left() {
+    let f = fixture();
+    // The actor was left far away (the AI moved it); the guest says it is beside the clerk.
+    let (mut host, guest) = host_with_guest(&f, 9000.0);
+    let (space, at) = host.space_pos(clerk()).unwrap();
+    assert_eq!(open(&mut host, guest, &[]).then, Then::Refused(Refusal::OutOfReach), "by its actor alone it is too far");
+    host.party.spots.insert(1, (space, [at[0] + 100.0, at[1], at[2]]));
+    let r = open(&mut host, guest, &[]);
+    assert!(matches!(r.then, Then::Choices { .. }), "the heard pose, 100 units away, is within reach: {:?}", r.then);
+    // A pose far away refuses even though the actor stands beside the clerk.
+    let (mut host, guest) = host_with_guest(&f, 50.0);
+    let (space, at) = host.space_pos(clerk()).unwrap();
+    host.party.spots.insert(1, (space, [at[0] + 9000.0, at[1], at[2]]));
+    assert_eq!(open(&mut host, guest, &[]).then, Then::Refused(Refusal::OutOfReach));
+    // Without an actor, a heard pose is enough; in another space it is out of reach.
+    let (mut host, _) = host_with_guest(&f, 50.0);
+    let (space, at) = host.space_pos(clerk()).unwrap();
+    host.party.spots.insert(1, (space, at));
+    assert!(matches!(host.party_open(1, None, &items(&[]), clerk()).then, Then::Choices { .. }), "no actor needed when the pose is heard");
+    host.party.spots.insert(1, (FormId(0x1234_5678), at));
+    host.party.talks.clear();
+    assert_eq!(host.party_open(1, None, &items(&[]), clerk()).then, Then::Refused(Refusal::OutOfReach), "another space");
+}
+
+#[test]
+fn a_guest_with_no_place_known_is_told_so_and_not_that_it_is_out_of_reach() {
+    let f = fixture();
+    let (mut host, _) = host_with_guest(&f, 50.0);
+    // No actor given and no pose heard: NoPlace.
+    let r = host.party_open(1, None, &items(&[]), clerk());
+    assert_eq!(r.then, Then::Refused(Refusal::NoPlace));
+    assert_ne!(Refusal::NoPlace, Refusal::OutOfReach);
+    assert_eq!(Refusal::from_code(Refusal::NoPlace.code()), Some(Refusal::NoPlace));
+    // An actor that is in the world but not placed in a cell has no place either.
+    let ghost = host.world.place(FormId::PLAYER_BASE, None, [0.0; 3], [0.0; 3], 1).unwrap();
+    assert_eq!(host.party_open(1, Some(ghost), &items(&[]), clerk()).then, Then::Refused(Refusal::NoPlace));
 }

@@ -302,6 +302,7 @@ fn talks(
 }
 
 fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &mut Held) {
+    g.party.spots = tables.spots.iter().map(|(&id, &(space, feet))| (id, (FormId(space), feet))).collect();
     // A guest that left takes its talk with it.
     g.party.talks.retain(|id, _| tables.names.contains_key(id));
     held.items.retain(|id, _| tables.names.contains_key(id));
@@ -388,6 +389,7 @@ fn guest_talks(
             Refusal::Busy => tr("Someone else is talking to them."),
             Refusal::OutOfReach => tr("Too far away to talk."),
             Refusal::Off => tr("Party mode is off."),
+            Refusal::NoPlace => tr("The host cannot find you yet."),
             Refusal::NothingToSay | Refusal::NotAvailable | Refusal::NoTalk => tr("Nothing to say."),
         };
         info!("party mode: the host did not open the conversation: {why:?}");
@@ -439,6 +441,7 @@ mod tests {
             Msg::Reply { seq: 8, reply: Reply { lines: vec![(FormId(1), FormId(2)), (FormId(3), FormId(4))], then: Then::Choices { choices: vec![choice(5, 6), challenge], topic_list: true }, items: vec![(FormId(0x0F), -30), (FormId(0x22), 1)] } },
             Msg::Reply { seq: 9, reply: Reply { lines: vec![], then: Then::Ended, items: vec![] } },
             Msg::Reply { seq: 9, reply: Reply::refused(Refusal::Busy) },
+            Msg::Reply { seq: 9, reply: Reply::refused(Refusal::NoPlace) },
         ];
         for m in msgs {
             assert_eq!(Msg::decode(&m.encode()), Some(m.clone()), "{m:?}");

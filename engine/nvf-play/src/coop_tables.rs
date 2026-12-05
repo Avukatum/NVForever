@@ -43,6 +43,8 @@ pub struct Tables {
     pub names: HashMap<u8, String>,
     /// The host: each guest's actor in this world (the reference), when it has one.
     pub actors: HashMap<u8, u32>,
+    /// The host: each guest's place by the pose the host heard (space, feet).
+    pub spots: HashMap<u8, (u32, [f32; 3])>,
     /// Actions to send: table, game, blob.
     pub actions_out: Vec<(u32, u8, Vec<u8>)>,
     /// Actions from the others: from, table, game, blob.
