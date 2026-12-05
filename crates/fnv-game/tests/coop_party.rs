@@ -8,7 +8,7 @@ use crate::common;
 use common::*;
 use fnv_esm::raw::Subrecord;
 use fnv_esm::{LoadOrder, Plugin, Schema};
-use fnv_game::coop_party::{Refusal, Reply, Request, Then};
+use fnv_game::coop_party::{Refusal, Reply, Request, Then, Told};
 use fnv_game::data::{info_flag, topic_type};
 use fnv_game::game::{Game, GameConfig};
 use fnv_game::trace::EventKind;
@@ -390,13 +390,13 @@ fn a_skill_check_reads_the_guest_that_told_its_skill_and_not_the_host() {
     let r = open(&mut host, guest, &[]);
     assert!(!choices(&r).contains(&FormId(I_SPEECH)));
     // A guest whose Speech is 80 is offered it.
-    host.party_set_traits(1, &[(SPEECH as u16, 80.0)], &[]);
+    host.party_set_traits(1, &Told { stats: vec![(SPEECH as u16, 80.0)], ..Default::default() });
     let r = open(&mut host, guest, &[]);
     assert!(choices(&r).contains(&FormId(I_SPEECH)), "the guest's Speech counts");
     // The host's own reading is untouched once the talk step is over.
     assert!(host.party.stats.is_none());
     // A guest that tells less is not offered it, and a pick of it is refused.
-    host.party_set_traits(1, &[(SPEECH as u16, 20.0)], &[]);
+    host.party_set_traits(1, &Told { stats: vec![(SPEECH as u16, 20.0)], ..Default::default() });
     let r = open(&mut host, guest, &[]);
     assert!(!choices(&r).contains(&FormId(I_SPEECH)));
     let r = host.party_pick(1, Some(guest), &items(&[]), 0, FormId(I_SPEECH));
@@ -408,13 +408,13 @@ fn what_a_guest_tells_of_itself_is_kept_within_the_games_ranges() {
     let f = fixture();
     let (mut host, _) = host_with_guest(&f, 100.0);
     // Speech past 100, a number that is not one, a code that is not told, a perk the data lacks.
-    host.party_set_traits(1, &[(SPEECH as u16, 900.0), (36, f32::NAN), (16, 5000.0), (23, -9999.0), (5, 0.0)], &[(FormId(0xDEAD), 1)]);
+    host.party_set_traits(1, &Told { stats: vec![(SPEECH as u16, 900.0), (36, f32::NAN), (16, 5000.0), (23, -9999.0), (5, 0.0)], perks: vec![(FormId(0xDEAD), 1)], reps: vec![(FormId(0xDEAD), [5.0, 5.0])] });
     let t = &host.party.traits[&1];
     assert_eq!(t.stats.get(&(SPEECH as u16)), Some(&100.0));
     assert_eq!(t.stats.get(&23), Some(&-1000.0), "karma is kept within its range");
     assert_eq!(t.stats.get(&5), Some(&1.0), "S.P.E.C.I.A.L. is at least 1");
     assert!(!t.stats.contains_key(&36) && !t.stats.contains_key(&16));
-    assert!(t.perks.is_empty());
-    let (stats, _) = host.party_my_traits();
-    assert!(stats.iter().any(|(c, _)| *c == SPEECH as u16));
+    assert!(t.perks.is_empty() && t.reps.is_empty(), "a perk or reputation the data lacks is left out");
+    let told = host.party_my_traits();
+    assert!(told.stats.iter().any(|(c, _)| *c == SPEECH as u16));
 }

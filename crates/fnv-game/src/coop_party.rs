@@ -147,16 +147,29 @@ pub struct GuestTalk {
 pub struct Traits {
     pub stats: BTreeMap<u16, f64>,
     pub perks: BTreeMap<FormId, u8>,
+    /// Infamy (0) and fame (1) per reputation.
+    pub reps: BTreeMap<FormId, [f64; 2]>,
 }
+
+/// What a guest tells of its character, as it goes over the wire.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Told {
+    pub stats: Vec<(u16, f32)>,
+    pub perks: Vec<(FormId, u8)>,
+    /// Reputation, infamy, fame.
+    pub reps: Vec<(FormId, [f32; 2])>,
+}
+
+/// Reputations a guest tells the host at most.
+pub const REPS_MAX: usize = 24;
+/// The most fame or infamy the host takes for a reputation (the game sets no limit).
+const REP_LIMIT: f64 = 100_000.0;
 
 /// The actor values a guest tells the host: S.P.E.C.I.A.L., karma and the skills.
 pub fn trait_codes() -> Vec<u16> {
     use crate::actor_values::{KARMA, SKILLS, SPECIALS};
     SPECIALS.chain(std::iter::once(KARMA)).chain(SKILLS).collect()
 }
-
-/// A guest's values (actor value, number) and perks (form, rank) as it tells them.
-pub type MyTraits = (Vec<(u16, f32)>, Vec<(FormId, u8)>);
 
 /// Perks a guest tells the host at most.
 pub const PERKS_MAX: usize = 64;
@@ -260,6 +273,7 @@ impl Game<'_> {
         // The guest's character reads for the player's where the host knows it.
         let traits = self.party.traits.get(&guest).cloned();
         let host_perks = traits.as_ref().map(|t| std::mem::replace(&mut self.player.perks, t.perks.clone()));
+        let host_reps = traits.as_ref().map(|t| (std::mem::replace(&mut self.player.reputation, t.reps.clone()), std::mem::take(&mut self.player.reputation_hidden)));
         self.party.stats = traits.map(|t| t.stats);
         self.party.acting = Some(guest);
         let r = f(self);
@@ -267,6 +281,10 @@ impl Game<'_> {
         self.party.stats = None;
         if let Some(p) = host_perks {
             self.player.perks = p;
+        }
+        if let Some((r, hidden)) = host_reps {
+            self.player.reputation = r;
+            self.player.reputation_hidden = hidden;
         }
         let after = counts(self.world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()));
         if let Ok(s) = self.world.get(FormId::PLAYER_REF) {
@@ -347,7 +365,8 @@ impl Game<'_> {
     /// (S.P.E.C.I.A.L. 1-10, skills 0-100, karma -1000 to 1000) for the codes of
     /// [`trait_codes`], and perks the game's data knows, at a rank it allows. Anything else is
     /// left out.
-    pub fn party_set_traits(&mut self, guest: u8, stats: &[(u16, f32)], perks: &[(FormId, u8)]) {
+    pub fn party_set_traits(&mut self, guest: u8, told: &Told) {
+        let (stats, perks) = (&told.stats, &told.perks);
         use crate::actor_values::{KARMA, SKILLS, SPECIALS};
         let codes = trait_codes();
         let mut t = Traits::default();
@@ -374,17 +393,30 @@ impl Game<'_> {
                 }
             }
         }
+        for &(r, [infamy, fame]) in told.reps.iter().take(REPS_MAX) {
+            if self.data.reputations.contains_key(&r) && infamy.is_finite() && fame.is_finite() {
+                t.reps.insert(r, [f64::from(infamy).clamp(0.0, REP_LIMIT), f64::from(fame).clamp(0.0, REP_LIMIT)]);
+            }
+        }
         self.party.traits.insert(guest, t);
     }
 
     /// A guest: what this game's player is, for [`Game::party_set_traits`] on the host.
-    pub fn party_my_traits(&mut self) -> MyTraits {
+    pub fn party_my_traits(&mut self) -> Told {
         let stats = trait_codes()
             .into_iter()
             .filter_map(|c| crate::functions::actor::actor_value(self, FormId::PLAYER_REF, c).ok().map(|v| (c, v as f32)))
             .collect();
         let perks = self.player.perks.iter().take(PERKS_MAX).map(|(p, r)| (*p, *r)).collect();
-        (stats, perks)
+        let held: Vec<FormId> = self.player.reputation.keys().chain(self.player.reputation_hidden.keys()).copied().collect::<std::collections::BTreeSet<_>>().into_iter().take(REPS_MAX).collect();
+        let reps = held
+            .into_iter()
+            .map(|r| {
+                let [i, f] = crate::functions::reputation_real(self, r);
+                (r, [i as f32, f as f32])
+            })
+            .collect();
+        Told { stats, perks, reps }
     }
 
     /// Guest `guest` (its actor in this world `at`, its items `items`) asks to talk to
