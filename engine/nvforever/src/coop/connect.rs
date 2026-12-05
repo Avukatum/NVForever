@@ -210,6 +210,18 @@ pub(super) fn host_link(port: u16, name: &str, o: &HostOptions, place: &str, fri
     Ok((link, control))
 }
 
+/// The network's side of split screen's lobby: a stack on `port` that asks `service` for an
+/// online code, its admission, and its control. [`nvf_coop::net::Session::open_network`]
+/// puts it beside player 2's loopback side.
+pub(super) fn network_side(service: &str, port: u16, name: &str, o: &HostOptions, place: &str, friendly_fire: bool) -> Result<(Box<dyn nvf_coop::seam::Transport>, Box<dyn nvf_coop::seam::Admission>, Control), String> {
+    let socks = Sockets::host(port, Scope::All).map_err(|e| trf("Cannot open UDP port {port} on this PC ({e}): is another game using it?", &[("port", &port), ("e", &e)]).to_string())?;
+    let (mut stack, control) = Stack::host(socks, identity(), None);
+    stack.go_online(service, host_info(name, o, place, friendly_fire));
+    info!("co-op: asking {service} for an online code (split screen's lobby, UDP port {port}, encrypted; this game's key {})", stack.identity().fingerprint());
+    let admission = stack.admission();
+    Ok((Box::new(stack), Box::new(admission), control))
+}
+
 /// A guest's link to the host `at` names (an online code, an address code, or an address),
 /// with the lobby's password (empty: none; the service checks it for an online code).
 pub(super) fn guest_link(at: &str, name: &str, password: &str) -> Result<(Link, Control), String> {
@@ -273,6 +285,13 @@ pub(super) fn close_router(port: u16) {
 /// (the host's Co-op screen says so).
 const CODE_FILE: &str = "lobby-code.txt";
 
+/// [`CODE_FILE`] removed: the lobby it named is closed.
+pub(super) fn forget_code() {
+    if let Some(f) = fnv_install::EngineHome::default_root().map(|h| h.join(CODE_FILE)) {
+        let _ = std::fs::remove_file(f);
+    }
+}
+
 /// The lobby's code, kept in [`CODE_FILE`].
 fn keep_code(code: &str) {
     if let Some(f) = fnv_install::EngineHome::default_root().map(|h| h.join(CODE_FILE)) {
@@ -313,6 +332,13 @@ pub(super) fn online_event(coop: &mut Coop, e: OnlineEvent, notes: &mut Vec<Stri
             coop.code = Some(code);
             coop.online_pending = false;
             coop.note = None;
+        }
+        // Split screen's lobby opened to online players: the reason is shown, and the lobby
+        // stays local (no address code: the router is not asked for split screen).
+        OnlineEvent::Failed(why) if coop.local_only() => {
+            warn!("co-op: online code: {why}");
+            notes.push(trf("No online code: {why}", &[("why", &why)]).to_string());
+            coop.close_online(Some(trf("No online code: {why}", &[("why", &why)]).to_string()));
         }
         OnlineEvent::Failed(why) if coop.is_host() => {
             warn!("co-op: online code: {why}");
@@ -370,6 +396,9 @@ pub(super) fn poll(mut coop: ResMut<Coop>, mut corner: Option<ResMut<nvf_play::c
     let mut notes = Vec::new();
     for e in events {
         online_event(coop, e, &mut notes);
+        if coop.local_only() && coop.control.is_none() {
+            break; // the lobby closed online: the rest of this batch is stale
+        }
     }
     if let Some(c) = corner.as_mut() {
         for n in notes {
