@@ -35,8 +35,8 @@ pub const ITEMS_PER_MSG: usize = 100;
 /// Item kinds a guest's snapshot holds at most ([`ITEMS_PER_MSG`] times 8).
 pub const ITEMS_MAX: usize = 800;
 /// What a [`Msg::Reply`] carries at most: lines, choices and item changes.
-pub const LINES_MAX: usize = 24;
-pub const CHOICES_MAX: usize = 24;
+pub const LINES_MAX: usize = 16;
+pub const CHOICES_MAX: usize = 16;
 pub const CHANGES_MAX: usize = 32;
 
 /// Where the choice stands in this game.
