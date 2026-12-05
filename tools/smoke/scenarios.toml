@@ -39443,6 +39443,23 @@ expect = [
 ]
 
 [[scenario]]
+name = "coop-party-mode"
+source = "the host's Party mode row on the pause menu's Lobby page [design, 2026-12-04]: every player talks to anyone and moves the shared quests on (engine/nvf-play/src/coop_party.rs, lobby.rs; docs/design/coop-quest-sync.md section 7)"
+areas = ["coop", "menus"]
+paths = ["engine/nvf-play/src/coop_party.rs", "engine/nvf-play/src/lobby.rs", "crates/fnv-game/src/coop_party.rs", "engine/nvforever/src/coop/party.rs", "tools/smoke/fixtures/coop-lobby-home/"]
+note = "A hosted co-op session (UDP port 27981, the matchmaking service in the game, no guest): the Lobby page opened as the pause menu's entry opens it (aid: options), and the host's \"Party mode\" turned on (off until chosen), the page shot, and the row taken again (off). It needs two players to run a conversation (the guest's requests, the host's answers), which this run does not have: that part is the unit tests' (fnv-game tests/coop_party.rs, nvf-play coop_party) and the two-player check. The run shares the Lobby page scenario's home (tools/smoke/fixtures/coop-lobby-home, empty and not kept: party mode is kept for the session only)."
+env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/coop-lobby-home", NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27981", NVF_COOP_SIGNAL = "local", NVF_PLAY_TEST_LOBBY = "12:options,15:party-mode,17:shot=party_on.png,19:party-mode" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 24
+expect = [
+  { re = 'co-op: hosting on UDP port 27981 \(encrypted', label = "the lobby opens: a co-op session" },
+  { text = "lobby: Options screen", label = "the Lobby page opens" },
+  { text = "lobby: PartyMode", label = "the host's Party mode row is taken" },
+  { text = "party mode: on", label = "off by default, turned on by the host" },
+  { text = "party mode: off", label = "taken again: off" },
+]
+
+[[scenario]]
 name = "script-toggle-pipboy"
 source = "#5713 (player report R-9ZZLN647: a mod's script opened menu 1002 with no Pip-Boy shown and every conversation after it held its first line): JohnnyGuitar's TogglePipBoy raises and lowers the real Pip-Boy (engine/nvf-play/src/pipboy/script_toggle.rs); called during a conversation, where no Pip-Boy comes up, its code is closed after 0.5 s and the conversation goes on"
 areas = ["pipboy", "dialogue", "scripts"]

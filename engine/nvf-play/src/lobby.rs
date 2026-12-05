@@ -395,6 +395,15 @@ fn toggle_extra_games(world: &mut World) {
     }
 }
 
+/// The Lobby page's party-mode switch (the host's): the session's own choice flipped.
+fn toggle_party(world: &mut World) {
+    if let Some(mut p) = world.get_resource_mut::<crate::coop_party::PartyMode>() {
+        let on = !p.own();
+        p.set_own(on);
+        info!("party mode: {}", if on { "on" } else { "off" });
+    }
+}
+
 /// The screen: which is up, what is typed.
 #[derive(Resource, Default)]
 pub struct LobbyScreen {
@@ -430,6 +439,9 @@ pub struct LobbyScreen {
     kill_ask: bool,
     extra_games: bool,
     extra_ask: bool,
+    /// Party mode as of this frame (the host's choice), and the switch asked for.
+    party: bool,
+    party_ask: bool,
     /// A change of the wheel's loadout asked for (slot, the emote put in it or None to
     /// empty it), made by [`input`] next frame.
     edit: Option<(usize, Option<usize>)>,
@@ -549,6 +561,8 @@ enum Act {
     /// The Lobby page's "Players can kill NPCs in conversation" switch (the host's).
     KillTalk,
     ExtraGames,
+    /// The Lobby page's Party mode switch (the host's).
+    PartyMode,
 }
 
 pub struct LobbyPlugin;
@@ -593,6 +607,7 @@ fn option_acts(screen: &LobbyScreen, state: &LobbyState) -> Vec<Act> {
     }
     if !state.guest {
         v.extend([Act::KillTalk, Act::ExtraGames]);
+        v.push(Act::PartyMode);
     }
     v.push(Act::Back);
     v
@@ -799,7 +814,7 @@ fn input(
     mut switch: ResMut<CoopSwitch>,
     sync: Option<Res<QuestSyncView>>,
     mut split: Option<ResMut<crate::split_screen::SplitScreen>>,
-    (mut loadout, book, talk, extra): (Option<ResMut<crate::emotes::EmoteSlots>>, Option<Res<crate::emotes::EmoteBook>>, Option<Res<crate::coop_talk::TalkGuard>>, Option<Res<crate::extra_games::ExtraGames>>),
+    (mut loadout, book, talk, extra, party): (Option<ResMut<crate::emotes::EmoteSlots>>, Option<Res<crate::emotes::EmoteBook>>, Option<Res<crate::coop_talk::TalkGuard>>, Option<Res<crate::extra_games::ExtraGames>>, Option<Res<crate::coop_party::PartyMode>>),
     (mut wheel, mut moved, hold, mut wheel_px): (MessageReader<bevy::input::mouse::MouseWheel>, MessageReader<bevy::window::CursorMoved>, Option<Res<crate::menu::WheelHold>>, Local<f32>),
 ) {
     let wheel_steps = wheel_steps(&mut wheel_px, wheel.read().map(|w| if w.unit == bevy::input::mouse::MouseScrollUnit::Line { w.y } else { w.y / 40.0 }).sum());
@@ -827,6 +842,10 @@ fn input(
     if screen.extra_games != extra_on {
         screen.extra_games = extra_on;
     }
+    let party_on = crate::coop_party::enabled(party.as_deref());
+    if screen.party != party_on {
+        screen.party = party_on;
+    }
     if let Some((slot, e)) = screen.edit.take() {
         if let Some(l) = loadout.as_deref_mut() {
             match e {
@@ -848,6 +867,9 @@ fn input(
     }
     if std::mem::take(&mut screen.extra_ask) {
         commands.queue(toggle_extra_games);
+    }
+    if std::mem::take(&mut screen.party_ask) {
+        commands.queue(toggle_party);
     }
     let sync = sync.as_deref().cloned().unwrap_or_default();
     if screen.sync != sync {
@@ -1003,6 +1025,7 @@ fn input(
                 "empty-slot" => Some(Act::EmptySlot),
                 "kill-talk" => Some(Act::KillTalk),
                 "extra-games" => Some(Act::ExtraGames),
+                "party-mode" => Some(Act::PartyMode),
                 // Split screen's button (Add Player 2, or End Split Screen while it is on).
                 "split" => Some(Act::Split),
                 "leave" => Some(Act::Leave),
@@ -1139,6 +1162,13 @@ fn take(screen: &mut LobbyScreen, state: &LobbyState, act: Act, asks: &mut Messa
                 info!("lobby: the host sets the extra co-op games");
             } else {
                 screen.extra_ask = true;
+            }
+        }
+        Act::PartyMode => {
+            if state.guest {
+                info!("lobby: the host sets party mode");
+            } else {
+                screen.party_ask = true;
             }
         }
         // Back from the Emotes menu: slot list, then the page.
@@ -1484,6 +1514,11 @@ fn extra_games_label(on: bool) -> String {
     trf("Extra co-op games: {state}", &[("state", &on_off(on))])
 }
 
+/// The party-mode switch's button [design: our own words].
+fn party_label(on: bool) -> String {
+    trf("Party mode: {state}", &[("state", &on_off(on))])
+}
+
 /// The Lobby page: what each player may change is theirs (emotes, quest sync); the session's
 /// rules are the host's [design: the host's game decides every hit, `crate::coop_talk`].
 fn option_pieces(v: &mut Vec<Piece>, screen: &LobbyScreen, state: &LobbyState) {
@@ -1504,12 +1539,15 @@ fn option_pieces(v: &mut Vec<Piece>, screen: &LobbyScreen, state: &LobbyState) {
         v.push(Line(tr("Session rules: set by the host.").into(), Shade::Dim));
         // The host's kill-in-conversation rule is not replicated to a guest, so no value is shown for it here.
         v.push(Off(extra_games_label(screen.extra_games)));
+        v.push(Off(party_label(screen.party)));
     } else {
         v.push(Line(tr("Progression: your game is the shared one, so quest progress, rewards and saves follow it.").into(), Shade::Dim));
         v.push(Line(tr("Session rules: yours to set as the host; they count for every player.").into(), Shade::Dim));
         v.push(Button(Act::KillTalk, kill_talk_label(screen.kill_talk)));
         v.push(Line(tr("Extra co-op games: games NVForever adds that the original does not have (today, Caravan against a player). Off until you choose.").into(), Shade::Dim));
         v.push(Button(Act::ExtraGames, extra_games_label(screen.extra_games)));
+        v.push(Line(tr("Everyone plays as equals: any player can talk to anyone and move the shared quests on.").into(), Shade::Dim));
+        v.push(Button(Act::PartyMode, party_label(screen.party)));
     }
 }
 
@@ -2494,7 +2532,7 @@ mod tests {
         let mut screen = opened(Mode::Options);
         screen.kill_talk = true;
         let state = LobbyState::default();
-        assert_eq!(acts(&screen, &state), vec![Act::Emotes, Act::KillTalk, Act::ExtraGames, Act::Back]);
+        assert_eq!(acts(&screen, &state), vec![Act::Emotes, Act::KillTalk, Act::ExtraGames, Act::PartyMode, Act::Back]);
         let p = pieces(&screen, &state);
         assert!(p.contains(&Piece::Title("Lobby".into())));
         assert!(p.contains(&Piece::Button(Act::KillTalk, "Players can kill NPCs in conversation: On".into())));
@@ -2524,6 +2562,30 @@ mod tests {
         assert!(!guest.lines && guest.mode == Some(Mode::Options));
         assert!(fits(&pieces(&guest, &gs)));
         assert!(fits(&pieces(&screen, &state)));
+    }
+
+    /// Party mode's row: the host's switch (off until chosen, no other condition), read-only on a
+    /// guest's page.
+    #[test]
+    fn the_party_mode_row_is_the_hosts_and_needs_nothing_else() {
+        let mut screen = opened(Mode::Options);
+        let state = LobbyState::default();
+        let p = pieces(&screen, &state);
+        assert!(p.contains(&Piece::Button(Act::PartyMode, "Party mode: Off".into())), "off until chosen");
+        assert!(p.contains(&Piece::Line("Everyone plays as equals: any player can talk to anyone and move the shared quests on.".into(), Shade::Dim)));
+        run_take(&mut screen, &state, &[Act::PartyMode]);
+        assert!(screen.party_ask, "the host's switch is asked for");
+        screen.party = true;
+        assert!(pieces(&screen, &state).contains(&Piece::Button(Act::PartyMode, "Party mode: On".into())));
+        // A guest sees the host's choice read-only, whatever its own Quest sync is.
+        let mut guest = opened(Mode::Options);
+        guest.sync = QuestSyncView { guest: true, on: Some(false), ..default() };
+        guest.party = true;
+        let gs = guest_state();
+        assert!(pieces(&guest, &gs).contains(&Piece::Off("Party mode: On".into())));
+        run_take(&mut guest, &gs, &[Act::PartyMode]);
+        assert!(!guest.party_ask, "a guest cannot change the host's rule");
+        assert!(fits(&pieces(&screen, &state)) && fits(&pieces(&guest, &gs)));
     }
 
     fn fits(p: &[Piece]) -> bool {

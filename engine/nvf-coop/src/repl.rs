@@ -558,6 +558,11 @@ pub enum Effect {
     /// the games NVForever adds (today, player against player Caravan)
     /// are on. Sent when it changes and when a guest's stream starts.
     Games { extra: bool },
+    /// The host's "Party mode" choice for the whole party (the Lobby page): whether every
+    /// player talks to anyone and moves the shared quests on (`nvf_play::coop_party`). Sent
+    /// when it changes and when a guest's stream starts. A guest also needs its own Quest
+    /// sync on for it to apply to it.
+    Party { on: bool },
 }
 
 pub fn pack_effects(effects: &[Effect], max: usize) -> Vec<Vec<u8>> {
@@ -628,6 +633,10 @@ pub fn pack_effects(effects: &[Effect], max: usize) -> Vec<Vec<u8>> {
                 rec.push(9);
                 rec.push(u8::from(*extra));
             }
+            Effect::Party { on } => {
+                rec.push(10);
+                rec.push(u8::from(*on));
+            }
         }
         if cur.len() + rec.len() > max && cur.len() > 1 {
             out.push(std::mem::replace(&mut cur, vec![kind::EFFECTS]));
@@ -662,6 +671,7 @@ pub fn unpack_effects(item: &[u8]) -> Option<Vec<Effect>> {
             7 => Effect::Dismember { actor: r.u32()?, data: r.u32()?, part: r.u16()?, location: r.i32()?, exploded: r.u8()? != 0, point: r.finite3()?, dir: r.finite3()? },
             8 => Effect::Sync { serial: r.u32()?, done: r.u8()? != 0 },
             9 => Effect::Games { extra: r.u8()? != 0 },
+            10 => Effect::Party { on: r.u8()? != 0 },
             _ => return None,
         });
     }
@@ -1044,6 +1054,8 @@ mod tests {
             Effect::Sync { serial: 7, done: true },
             Effect::Games { extra: true },
             Effect::Games { extra: false },
+            Effect::Party { on: true },
+            Effect::Party { on: false },
         ];
         let items = pack_effects(&e, 1100);
         assert_eq!(unpack_effects(&items[0]).unwrap(), e);

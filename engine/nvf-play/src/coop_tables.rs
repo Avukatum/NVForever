@@ -24,6 +24,9 @@ pub mod game {
     /// The actor a player is in a conversation with, 0 for none (`crate::coop_talk`;
     /// table 0).
     pub const TALK: u8 = 40;
+    /// A guest's conversation run by the host, in party mode (`crate::coop_party`): the
+    /// guest's requests (table 0) and the host's answers (table the guest's id).
+    pub const PARTY: u8 = 41;
     /// The table of an action for every player.
     pub const EVERYONE: u32 = u32::MAX;
 }
@@ -38,6 +41,8 @@ pub struct Tables {
     /// This game hosts the session.
     pub host: bool,
     pub names: HashMap<u8, String>,
+    /// The host: each guest's actor in this world (the reference), when it has one.
+    pub actors: HashMap<u8, u32>,
     /// Actions to send: table, game, blob.
     pub actions_out: Vec<(u32, u8, Vec<u8>)>,
     /// Actions from the others: from, table, game, blob.
