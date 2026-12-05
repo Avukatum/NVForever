@@ -558,11 +558,10 @@ pub enum Effect {
     /// the games NVForever adds (today, player against player Caravan)
     /// are on. Sent when it changes and when a guest's stream starts.
     Games { extra: bool },
-    /// The host's "Party mode" choice for the whole party (the Lobby page): whether every
-    /// player talks to anyone and moves the shared quests on (`nvf_play::coop_party`). Sent
-    /// when it changes and when a guest's stream starts. A guest also needs its own Quest
-    /// sync on for it to apply to it.
-    Party { on: bool },
+    /// The host's lobby settings (`nvf_play::lobby_settings`), every row by key with its
+    /// kept text (a switch's 1 or 0, a choice's name): sent when one changes and when a
+    /// guest's stream starts, shown to a guest read-only. A new row needs no new message.
+    Lobby { rows: Vec<(String, String)> },
 }
 
 pub fn pack_effects(effects: &[Effect], max: usize) -> Vec<Vec<u8>> {
@@ -633,9 +632,17 @@ pub fn pack_effects(effects: &[Effect], max: usize) -> Vec<Vec<u8>> {
                 rec.push(9);
                 rec.push(u8::from(*extra));
             }
-            Effect::Party { on } => {
+            Effect::Lobby { rows } => {
                 rec.push(10);
-                rec.push(u8::from(*on));
+                // At most 255 rows of at most 255 bytes a key and a value.
+                let rows: Vec<&(String, String)> = rows.iter().filter(|(k, v)| k.len() <= 255 && v.len() <= 255).take(255).collect();
+                rec.push(rows.len() as u8);
+                for (k, v) in rows {
+                    rec.push(k.len() as u8);
+                    rec.extend_from_slice(k.as_bytes());
+                    rec.push(v.len() as u8);
+                    rec.extend_from_slice(v.as_bytes());
+                }
             }
         }
         if cur.len() + rec.len() > max && cur.len() > 1 {
@@ -650,8 +657,7 @@ pub fn pack_effects(effects: &[Effect], max: usize) -> Vec<Vec<u8>> {
 }
 
 /// The effects of a [`kind::EFFECTS`] item (None: it does not parse, or a float is not
-/// finite). Codes 9 and 10 are kept for the grass fire's effects, which this build does
-/// not read.
+/// finite). Code 9 is the extra games, 10 the lobby settings.
 pub fn unpack_effects(item: &[u8]) -> Option<Vec<Effect>> {
     let (&k, rest) = item.split_first()?;
     if k != kind::EFFECTS {
@@ -671,7 +677,16 @@ pub fn unpack_effects(item: &[u8]) -> Option<Vec<Effect>> {
             7 => Effect::Dismember { actor: r.u32()?, data: r.u32()?, part: r.u16()?, location: r.i32()?, exploded: r.u8()? != 0, point: r.finite3()?, dir: r.finite3()? },
             8 => Effect::Sync { serial: r.u32()?, done: r.u8()? != 0 },
             9 => Effect::Games { extra: r.u8()? != 0 },
-            10 => Effect::Party { on: r.u8()? != 0 },
+            10 => {
+                let n = r.u8()?;
+                let mut rows = Vec::with_capacity(n as usize);
+                for _ in 0..n {
+                    let k = r.string()?;
+                    let v = r.string()?;
+                    rows.push((k, v));
+                }
+                Effect::Lobby { rows }
+            }
             _ => return None,
         });
     }
@@ -834,6 +849,12 @@ impl<'a> Reader<'a> {
 
     pub fn u8(&mut self) -> Option<u8> {
         self.take(1).map(|b| b[0])
+    }
+
+    /// A string of at most 255 bytes: its length, then its UTF-8 (None unless valid).
+    pub fn string(&mut self) -> Option<String> {
+        let n = self.u8()? as usize;
+        String::from_utf8(self.take(n)?.to_vec()).ok()
     }
 
     pub fn u16(&mut self) -> Option<u16> {
@@ -1044,6 +1065,8 @@ mod tests {
             Effect::Summon { interior: 0x1234, world: 0, pos: [0.0; 3], yaw: 0.0 },
             Effect::Rules { friendly_fire: true },
             Effect::Rules { friendly_fire: false },
+            Effect::Lobby { rows: vec![("friendly-fire".into(), "1".into()), ("level".into(), "Normal".into())] },
+            Effect::Lobby { rows: Vec::new() },
             Effect::Anim { on: 0x00AB_C002, group: 0x10, flag: 1, settled: false },
             Effect::Anim { on: 0xFF00_0001, group: 0x2A, flag: 0, settled: true },
             Effect::AnimReset { on: 0x0010_4C16 },
@@ -1054,8 +1077,6 @@ mod tests {
             Effect::Sync { serial: 7, done: true },
             Effect::Games { extra: true },
             Effect::Games { extra: false },
-            Effect::Party { on: true },
-            Effect::Party { on: false },
         ];
         let items = pack_effects(&e, 1100);
         assert_eq!(unpack_effects(&items[0]).unwrap(), e);

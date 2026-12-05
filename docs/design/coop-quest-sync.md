@@ -152,7 +152,7 @@ change what the guest sees there:
 
 ## 7. Party mode: everyone is a party, not guests of the host
 
-[design] The host's lobby choice "Party mode" (the Lobby page; off by default; "Everyone plays as
+[design] The host's lobby choice "Party mode" (a row of the lobby settings page, `lobby_settings.rs`; off by default; "Everyone plays as
 equals: any player can talk to anyone and move the shared quests on.").
 Off, everything above and the guest's limits are as they were.
 
@@ -204,6 +204,6 @@ the host's character. A story NPC's talk is not held for the other players to co
 line is picked, not when it has been said.
 
 Unit tests: `crates/fnv-game/tests/coop_party.rs`, `engine/nvf-play/src/coop_party.rs`, `lobby.rs`.
-Smoke: `coop-party-mode`. Needs a two-player run to prove: see the report of the change.
+Needs a two-player run to prove: see the pull request.
 
 Skill, S.P.E.C.I.A.L., karma and perk conditions in a guest's talk read the guest, not the host: the guest tells its values (`Msg::Stats`) before each request and the host seats them for the player while it runs the guest's line (`Game::party_set_traits`, `party.stats`). The host keeps the values within the game's ranges and the perks the data knows; it cannot see the guest's save, so the guest's word stands within them. Fame and infamy are not told yet.

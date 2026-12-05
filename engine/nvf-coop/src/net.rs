@@ -84,9 +84,8 @@ pub const MAGIC: [u8; 4] = *b"NVCO";
 /// 142: a player's state carries its flashlight's look ([`PlayerState::light`], while
 /// [`flag::LIGHT`] is set). 150 adds the explosion item (`repl::Blast`, item kind 0x13, both
 /// ways), on main. 159 adds the host's extra-games choice to the reliable effects
-/// ([`crate::repl::Effect::Games`], tag 9), which an older guest cannot unpack. 169 adds the host's Party mode choice
-/// ([`crate::repl::Effect::Party`], tag 10) and the party talk's actions (`nvf_play::coop_tables::game::PARTY`),
-/// which a 159 guest cannot unpack. A game
+/// ([`crate::repl::Effect::Games`], tag 9), which an older guest cannot unpack. 168 adds the host's lobby settings, every row by
+/// key ([`crate::repl::Effect::Lobby`], tag 10), likewise. A game
 /// joins only a host of exactly its own version, so a build with the item and one without it
 /// never meet.
 pub const VERSION: u8 = 169;

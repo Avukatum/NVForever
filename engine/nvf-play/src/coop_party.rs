@@ -2,10 +2,9 @@
 //! the host's lobby choice and the messages a guest's game and
 //! the host's send each other for a conversation the host runs.
 //!
-//! - **The choice** ([`PartyMode`]): the host's own switch (the Lobby page), off by default.
-//!   Kept for the session; it is one field and one Lobby row, so the persistent lobby settings
-//!   page can take it over as it is. A guest follows what the host told it
-//!   (`nvf_coop::repl::Effect::Party`).
+//! - **The choice** (the lobby settings row [`KEY`], `crate::lobby_settings`): off by default, the
+//!   host's own row counts for the whole party; a guest reads what the host told it, with the
+//!   other rows.
 //! - **Independent of Quest sync**: the host's world advances whoever moves a quest; what a
 //!   guest's own save keeps of it follows that guest's Quest sync choice, as it always did.
 //! - **The messages** ([`Msg`], actions of game [`game::PARTY`](crate::coop_tables::game::PARTY)):
@@ -18,6 +17,7 @@
 //! Log: `party mode: ...`.
 
 use crate::coop_tables::{game, Tables, R, W};
+use crate::lobby_settings::LobbySettings;
 use crate::script::ScriptState;
 use crate::PlaySet;
 use bevy::prelude::*;
@@ -39,43 +39,9 @@ pub const LINES_MAX: usize = 16;
 pub const CHOICES_MAX: usize = 16;
 pub const CHANGES_MAX: usize = 32;
 
-/// Where the choice stands in this game.
-#[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
-pub struct PartyMode {
-    /// This game's own switch: what it chooses when it hosts or plays alone.
-    own: bool,
-    /// What the host told this game, while it is a guest in a session.
-    host: Option<bool>,
-}
-
-impl PartyMode {
-    /// Party mode is on in this game now: the host's word for a guest, its own switch
-    /// otherwise.
-    pub fn on(&self) -> bool {
-        self.host.unwrap_or(self.own)
-    }
-
-    pub fn own(&self) -> bool {
-        self.own
-    }
-
-    pub fn set_own(&mut self, on: bool) {
-        self.own = on;
-    }
-
-    pub fn set_host(&mut self, host: Option<bool>) {
-        self.host = host;
-    }
-
-    pub fn host(&self) -> Option<bool> {
-        self.host
-    }
-
-}
-
-/// The accessor for a system: no resource is off.
-pub fn enabled(mode: Option<&PartyMode>) -> bool {
-    mode.is_some_and(PartyMode::on)
+/// Whether party mode is on for this game: the lobby row (the host's word for a guest).
+fn party_on(lobby: Option<&LobbySettings>) -> bool {
+    lobby.is_some_and(|l| l.on(KEY))
 }
 
 // ---- the messages --------------------------------------------------------------------
@@ -296,7 +262,7 @@ pub struct CoopPartyPlugin;
 
 impl Plugin for CoopPartyPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<PartyMode>().add_systems(Update, talks.after(crate::coop_talk::share).in_set(PlaySet::Ui));
+        app.add_systems(Update, talks.after(crate::coop_talk::share).in_set(PlaySet::Ui));
     }
 }
 
@@ -304,7 +270,7 @@ impl Plugin for CoopPartyPlugin {
 fn talks(
     mut script: Option<ResMut<ScriptState>>,
     mut tables: Option<ResMut<Tables>>,
-    mut mode: ResMut<PartyMode>,
+    lobby: Option<Res<LobbySettings>>,
     mut corner: Option<ResMut<crate::corner_messages::CornerMessages>>,
     mut held: Local<Held>,
 ) {
@@ -313,19 +279,16 @@ fn talks(
     let Some(tables) = tables.as_deref_mut().filter(|t| t.on) else {
         g.party = Default::default();
         held.items.clear();
-        if mode.host().is_some() {
-            mode.set_host(None);
-        }
         return;
     };
     if tables.host {
-        host_talks(g, tables, &mode, &mut held);
+        host_talks(g, tables, party_on(lobby.as_deref()), &mut held);
     } else {
-        guest_talks(g, tables, &mode, &mut held, &mut corner);
+        guest_talks(g, tables, party_on(lobby.as_deref()), &mut held, &mut corner);
     }
 }
 
-fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, mode: &PartyMode, held: &mut Held) {
+fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &mut Held) {
     // A guest that left takes its talk with it.
     g.party.talks.retain(|id, _| tables.names.contains_key(id));
     held.items.retain(|id, _| tables.names.contains_key(id));
@@ -352,7 +315,7 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, mode: &PartyMode, hel
                     info!("party mode: {} left its conversation", tables.name(from));
                 }
             }
-            Msg::Open { seq, .. } | Msg::Pick { seq, .. } if !mode.on() => {
+            Msg::Open { seq, .. } | Msg::Pick { seq, .. } if !party => {
                 tables.send(u32::from(from), game::PARTY, reply(seq, Reply::refused(Refusal::Off)));
             }
             Msg::Open { seq, .. } | Msg::Pick { seq, .. } if held.items.get(&from).is_none_or(|(s, _, whole)| *s != seq || !*whole) => {
@@ -389,11 +352,10 @@ fn outcome(r: &Reply) -> String {
 fn guest_talks(
     g: &mut fnv_game::Game,
     tables: &mut Tables,
-    mode: &PartyMode,
+    on: bool,
     held: &mut Held,
     corner: &mut Option<ResMut<crate::corner_messages::CornerMessages>>,
 ) {
-    let on = mode.on();
     if g.party.remote != on {
         info!("party mode: {} for this game", if on { "on" } else { "off" });
         g.party.remote = on;
@@ -511,24 +473,17 @@ mod tests {
     }
 
     #[test]
-    fn party_mode_is_off_until_chosen_and_needs_no_quest_sync() {
-        let mut m = PartyMode::default();
-        assert!(!m.on(), "off by default");
-        m.set_own(true);
-        assert!(m.on(), "no other condition holds it");
-    }
-
-    #[test]
-    fn a_guest_follows_the_hosts_word_and_a_game_alone_its_own_switch() {
-        let mut m = PartyMode::default();
-        m.set_own(true);
-        m.set_host(Some(false));
-        assert!(!m.on(), "the host's word wins for a guest");
-        m.set_own(false);
-        m.set_host(Some(true));
-        assert!(m.on());
-        m.set_host(None);
-        assert!(!m.on(), "the session ended: its own switch");
-        assert!(!enabled(None));
+    fn party_mode_is_off_until_chosen_needs_no_quest_sync_and_a_guest_follows_the_host() {
+        use crate::lobby_settings::LobbySettings;
+        let mut l = LobbySettings::default();
+        assert!(!party_on(Some(&l)) && !party_on(None), "off by default");
+        assert!(l.set_own(KEY, "1"));
+        assert!(party_on(Some(&l)), "no other condition holds it (not Quest sync)");
+        l.set_host(Some(vec![(KEY.to_string(), "0".to_string())]));
+        assert!(!party_on(Some(&l)), "a guest follows the host's word");
+        l.set_host(Some(vec![(KEY.to_string(), "1".to_string())]));
+        assert!(party_on(Some(&l)));
+        l.set_host(None);
+        assert!(party_on(Some(&l)), "the session ended: its own row");
     }
 }
