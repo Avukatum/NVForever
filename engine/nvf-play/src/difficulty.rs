@@ -206,10 +206,14 @@ fn hand_over(game: &mut fnv_game::Game, lock: Option<(Difficulty, CustomDifficul
 
 /// Hand the chosen level to the game when they differ, and log the change; a script's
 /// level is kept as the chosen one (module notes).
-fn sync(mut script: Option<ResMut<ScriptState>>, lobby: Option<Res<crate::lobby_settings::LobbySettings>>) {
+fn sync(mut script: Option<ResMut<ScriptState>>, lobby: Option<Res<crate::lobby_settings::LobbySettings>>, mut told: Local<bool>) {
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     let lock = lobby.as_deref().and_then(|l| l.difficulty_lock());
     let (asked, line) = hand_over(&mut rt.game, lock);
+    // The level the game starts playing at, once (a change is logged below).
+    if !std::mem::replace(&mut *told, true) {
+        info!("difficulty: playing at {} ({})", rt.game.difficulty.name(), rt.game.difficulty.code());
+    }
     if let Some(d) = asked {
         info!("difficulty: a script chose {} ({}); kept as the chosen level", d.name(), d.code());
     }
