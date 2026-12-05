@@ -39452,8 +39452,8 @@ env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/coop-lobby-home", NVF_PLAY
 args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
 run_seconds = 24
 expect = [
-  { re = 'co-op: hosting on UDP port 27981 \(encrypted', label = "the lobby opens: a co-op session" },
-  { text = "lobby: Options screen", label = "the Lobby page opens" },
+  { re = 'co-op: hosting on UDP port 27981 \(encrypted', label = "party mode: the hosted session starts" },
+  { text = "lobby: Options screen", label = "party mode: the Lobby page opens" },
   { text = "lobby: PartyMode", label = "the host's Party mode row is taken" },
   { text = "party mode: on", label = "off by default, turned on by the host" },
   { text = "party mode: off", label = "taken again: off" },

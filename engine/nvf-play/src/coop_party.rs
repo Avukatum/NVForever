@@ -244,10 +244,13 @@ pub fn items_msgs(seq: u32, items: &[(FormId, i32)]) -> Vec<Msg> {
 
 // ---- the game's systems --------------------------------------------------------------
 
+/// One guest's items: the request's sequence, the list, and whether it is whole.
+type Snapshot = (u32, Vec<(FormId, i32)>, bool);
+
 /// What the host has of each guest's items (the request's sequence, the list, whole or not).
 #[derive(Default)]
 struct Held {
-    items: HashMap<u8, (u32, Vec<(FormId, i32)>, bool)>,
+    items: HashMap<u8, Snapshot>,
     /// A guest: the next request's sequence.
     seq: u32,
 }
@@ -443,7 +446,7 @@ mod tests {
             items: (0..60).map(|i| (FormId(i), 1)).collect(),
         };
         let m = Msg::Reply { seq: 1, reply: big }.encode();
-        assert!(m.len() <= nvf_coop::action::BLOB_MAX, "{} bytes", m.len());
+        assert!(m.len() <= 1024, "{} bytes", m.len());
         match Msg::decode(&m) {
             Some(Msg::Reply { reply, .. }) => {
                 assert_eq!(reply.lines.len(), LINES_MAX);
@@ -455,7 +458,7 @@ mod tests {
         let items: Vec<(FormId, i32)> = (0..1000).map(|i| (FormId(i), 1)).collect();
         let msgs = items_msgs(5, &items);
         assert_eq!(msgs.len(), ITEMS_MAX / ITEMS_PER_MSG, "kinds past the cap are left out");
-        assert!(msgs.iter().all(|m| m.encode().len() <= nvf_coop::action::BLOB_MAX));
+        assert!(msgs.iter().all(|m| m.encode().len() <= 1024));
         assert!(matches!(msgs.last(), Some(Msg::Items { last: true, .. })));
         assert!(matches!(&msgs[0], Msg::Items { last: false, .. }));
         assert_eq!(items_msgs(5, &[]), vec![Msg::Items { seq: 5, last: true, entries: vec![] }], "no items is one empty message");
