@@ -6944,7 +6944,7 @@ impl<'a> Game<'a> {
 
     /// The line `self.speech[k]` is over, said to the end: its end result script runs on
     /// its speaker, then what follows the kind of line ([`Game::update_speech`]).
-    fn end_line(&mut self, k: usize) {
+    pub(crate) fn end_line(&mut self, k: usize) {
         let dv = self.dialogue_view();
         let s = self.speech.remove(k);
         let (speaker, info) = (s.speaker, s.info);

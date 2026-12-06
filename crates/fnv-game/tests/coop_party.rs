@@ -31,6 +31,8 @@ const T_CHAT: u32 = 0x933;
 const T_SPEECH: u32 = 0x934;
 const T_REPAIR: u32 = 0x935;
 const T_TRADE: u32 = 0x936;
+const T_ASK: u32 = 0x937;
+const T_YES: u32 = 0x938;
 const I_HELLO: u32 = 0xA01;
 const I_BYE: u32 = 0xA02;
 const I_DELIVER: u32 = 0xA03;
@@ -38,6 +40,8 @@ const I_CHAT: u32 = 0xA04;
 const I_SPEECH: u32 = 0xA05;
 const I_REPAIR: u32 = 0xA06;
 const I_TRADE: u32 = 0xA07;
+const I_ASK: u32 = 0xA08;
+const I_YES: u32 = 0xA09;
 
 const ADD_ITEM: u16 = 0x1002;
 const REMOVE_ITEM: u16 = 0x1052;
@@ -106,7 +110,20 @@ fn topic(id: u32, edid: &str, ty: u8, flags: u8, lines: Vec<u8>) -> Vec<u8> {
     [record(b"DIAL", 0, id, &s), group(id.to_le_bytes(), 7, &lines)].concat()
 }
 
-fn plugin_bytes(hello_flags: u16, trade: bool) -> Vec<u8> {
+/// What the fixture's clerk has.
+#[derive(Clone, Copy, Default)]
+struct Opts {
+    hello_flags: u16,
+    /// A trade topic (its result opens the barter menu).
+    trade: bool,
+    /// A question with a yes of its own (a line's own choices).
+    submenu: bool,
+    /// The greeting is for whoever carries the key: no one else is greeted at all.
+    hello_needs_key: bool,
+}
+
+fn plugin_bytes(o: Opts) -> Vec<u8> {
+    let Opts { hello_flags, trade, submenu, hello_needs_key } = o;
     let misc = |id: u32, edid: &str| record(b"MISC", 0, id, &[sub(b"EDID", z(edid)), sub(b"DATA", [1i32.to_le_bytes(), 0f32.to_le_bytes()].concat())]);
     let qust = record(
         b"QUST",
@@ -123,15 +140,25 @@ fn plugin_bytes(hello_flags: u16, trade: bool) -> Vec<u8> {
     // A vendor's trade: its result opens the barter menu, which a guest runs on its own game.
     let barter = unit(0, &[le16(0x1C), le16(1), st(SHOW_BARTER_MENU, &le16(0))].concat(), &[], &[FormId::PLAYER_REF.0]);
     let trade_topic = if trade { topic(T_TRADE, "TestTrade", topic_type::TOPIC, 2, info(I_TRADE, 0, "Let's trade", vec![], barter)) } else { Vec::new() };
+    let ask = if submenu {
+        [
+            topic(T_ASK, "TestAsk", topic_type::TOPIC, 2, info(I_ASK, 0, "Will you help?", vec![sub(b"TCLT", u32b(T_YES))], unit(0, &[], &[], &[]))),
+            topic(T_YES, "TestYes", topic_type::TOPIC, 0, info(I_YES, 0, "Yes", vec![], unit(0, &[], &[], &[]))),
+        ]
+        .concat()
+    } else {
+        Vec::new()
+    };
     let top_level = 2u8;
     let dial = [
-        topic(GREETING, "GREETING", topic_type::TOPIC, 0, info(I_HELLO, hello_flags, "Welcome", vec![], unit(0, &[], &[], &[]))),
+        topic(GREETING, "GREETING", topic_type::TOPIC, 0, info(I_HELLO, hello_flags, "Welcome", if hello_needs_key { vec![carries(KEY)] } else { vec![] }, unit(0, &[], &[], &[]))),
         topic(GOODBYE, "GOODBYE", topic_type::CONVERSATION, 0, info(I_BYE, info_flag::GOODBYE, "Bye", vec![], unit(0, &[], &[], &[]))),
         topic(T_DELIVER, "TestDeliver", topic_type::TOPIC, top_level, info(I_DELIVER, 0, "Here is the key", vec![carries(KEY)], deliver)),
         topic(T_CHAT, "TestChat", topic_type::TOPIC, top_level, info(I_CHAT, 0, "Nice weather", vec![], unit(0, &[], &[], &[]))),
         topic(T_SPEECH, "TestSpeech", topic_type::TOPIC, top_level, info(I_SPEECH, 0, "Let me persuade you", vec![speaks_well()], unit(0, &[], &[], &[]))),
         topic(T_REPAIR, "TestRepair", topic_type::TOPIC, top_level, info(I_REPAIR, 0, "I can repair that", vec![], repair)),
         trade_topic,
+        ask,
     ]
     .concat();
     let placed = record(b"ACHR", 0, CLERK_REF, &[sub(b"EDID", z("ClerkREF")), sub(b"NAME", u32b(CLERK)), sub(b"DATA", vec![0; 24])]);
@@ -155,11 +182,15 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    fixture_with(0, false)
+    fixture_opts(Opts::default())
 }
 
 fn fixture_with(hello_flags: u16, trade: bool) -> Fixture {
-    let plugins = vec![Plugin::parse(&plugin_bytes(hello_flags, trade), "Party.esm".into()).unwrap()];
+    fixture_opts(Opts { hello_flags, trade, ..Opts::default() })
+}
+
+fn fixture_opts(o: Opts) -> Fixture {
+    let plugins = vec![Plugin::parse(&plugin_bytes(o), "Party.esm".into()).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
@@ -587,4 +618,46 @@ fn a_party_guest_gets_quest_topics_and_the_trade_together_and_a_default_guest_on
     let default_offered: Vec<FormId> = default_guest.dialogue.as_ref().unwrap().choices.iter().map(|c| c.info).collect();
     assert!(default_offered.contains(&FormId(I_TRADE)), "{default_offered:?}");
     assert!(!default_offered.contains(&FormId(I_CHAT)) && !default_offered.contains(&FormId(I_DELIVER)), "{default_offered:?}");
+}
+
+#[test]
+fn the_hosts_goodbye_greeting_leaves_no_speech_on_the_host() {
+    // The guest hears the greeting through the reply; the host's own game says nothing.
+    let f = fixture_with(info_flag::GOODBYE, true);
+    let (mut host, guest) = host_with_guest(&f, 100.0);
+    let r = open(&mut host, guest, &[]);
+    assert_eq!(r.lines, vec![(FormId(GREETING), FormId(I_HELLO))]);
+    assert!(host.speech.is_empty(), "no line left on the host: {:?}", host.speech.iter().map(|s| s.info).collect::<Vec<_>>());
+}
+
+#[test]
+fn the_trade_is_not_added_inside_a_lines_own_choices_and_goodbye_stays_last() {
+    let f = fixture_opts(Opts { trade: true, submenu: true, ..Opts::default() });
+    let (mut host, guest) = host_with_guest(&f, 100.0);
+    let offered = choices(&open(&mut host, guest, &[]));
+    assert!(offered.contains(&FormId(I_TRADE)) && offered.contains(&FormId(I_ASK)));
+    assert_eq!(offered.last(), Some(&FormId(I_BYE)), "the way out is last: {offered:?}");
+    let at = offered.iter().position(|i| *i == FormId(I_ASK)).unwrap();
+    let r = host.party_pick(1, Some(guest), &items(&[]), at, FormId(I_ASK));
+    let inner = choices(&r);
+    assert!(inner.contains(&FormId(I_YES)), "{inner:?}");
+    assert!(!inner.contains(&FormId(I_TRADE)), "no trade inside the question: {inner:?}");
+}
+
+#[test]
+fn an_npc_with_no_line_for_the_guest_still_trades_with_it() {
+    // The greeting is for whoever carries the key; the guest does not, so the host's own
+    // game has no greeting for it. Without Party mode the guest is offered the trade.
+    let f = fixture_opts(Opts { trade: true, hello_needs_key: true, ..Opts::default() });
+    let mut default_guest = game(&f, true);
+    assert!(default_guest.start_dialogue(clerk(), None).is_ok());
+    let (mut host, guest) = host_with_guest(&f, 100.0);
+    let r = open(&mut host, guest, &[]);
+    let offered = choices(&r);
+    assert!(offered.contains(&FormId(I_TRADE)) && offered.contains(&FormId(I_BYE)), "{offered:?}");
+    assert!(!offered.contains(&FormId(I_CHAT)), "no quest topics without a greeting: {offered:?}");
+    // A NPC with nothing to trade still has nothing to say.
+    let f = fixture_opts(Opts { hello_needs_key: true, ..Opts::default() });
+    let (mut host, guest) = host_with_guest(&f, 100.0);
+    assert_eq!(open(&mut host, guest, &[]).then, Then::Refused(Refusal::NothingToSay));
 }

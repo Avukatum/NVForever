@@ -96,6 +96,18 @@ const K_NEEDED: u8 = 1;
 const K_HAVE: u8 = 2;
 const K_SKILL: u8 = 4;
 
+/// The choices a message holds: at most [`CHOICES_MAX`], and when the list is longer the
+/// way out at its end is kept, with the middle cut.
+fn cut_choices(choices: &[Choice]) -> Vec<Choice> {
+    if choices.len() <= CHOICES_MAX {
+        return choices.to_vec();
+    }
+    let tail = choices.iter().rev().take_while(|c| c.goodbye).count().min(CHOICES_MAX / 2);
+    let mut out = choices[..CHOICES_MAX - tail].to_vec();
+    out.extend_from_slice(&choices[choices.len() - tail..]);
+    out
+}
+
 fn put_choice(w: &mut W, c: &Choice) {
     w.u32(c.topic.0).u32(c.info.0).u16(c.chars.min(u16::MAX as usize) as u16);
     let flags = [(c.prompt, C_PROMPT), (c.goodbye, C_GOODBYE), (c.darkened, C_DARKENED), (c.dumb, C_DUMB), (c.challenge.is_some(), C_CHALLENGE)];
@@ -165,13 +177,12 @@ impl Msg {
                 for (t, i) in lines {
                     w.u32(t.0).u32(i.0);
                 }
-                let none: &[Choice] = &[];
                 let choices = match &reply.then {
-                    Then::Choices { choices, .. } => &choices[..choices.len().min(CHOICES_MAX)],
-                    _ => none,
+                    Then::Choices { choices, .. } => cut_choices(choices),
+                    _ => Vec::new(),
                 };
                 w.u8(choices.len() as u8);
-                for c in choices {
+                for c in &choices {
                     put_choice(&mut w, c);
                 }
                 let items = &reply.items[..reply.items.len().min(CHANGES_MAX)];
@@ -469,6 +480,17 @@ mod tests {
         for m in msgs {
             assert_eq!(Msg::decode(&m.encode()), Some(m.clone()), "{m:?}");
         }
+    }
+
+    #[test]
+    fn a_list_cut_to_the_messages_size_keeps_the_way_out() {
+        let mut list: Vec<Choice> = (0..20).map(|i| choice(i, 100 + i)).collect();
+        list.last_mut().unwrap().goodbye = true;
+        let cut = cut_choices(&list);
+        assert_eq!(cut.len(), CHOICES_MAX);
+        assert!(cut.last().unwrap().goodbye && cut.last().unwrap().info == FormId(119));
+        assert_eq!(cut[0].info, FormId(100));
+        assert_eq!(cut_choices(&list[..5]).len(), 5);
     }
 
     #[test]

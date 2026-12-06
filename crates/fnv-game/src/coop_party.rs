@@ -329,17 +329,27 @@ impl Game<'_> {
     /// is offered without it stay offered in the host's conversation, however the host's
     /// own lines go (a doctor's greeting for the host's story may list none of them). Added
     /// before the way out when the open conversation does not offer them.
-    fn party_add_services(&mut self, actor: FormId) {
-        if self.dialogue.as_ref().is_none_or(|c| c.actor != actor) {
+    fn party_add_services(&mut self, actor: FormId, only_lists: bool) {
+        // Inside a line's own choices (a quest's Yes and No) nothing is added.
+        if self.dialogue.as_ref().is_none_or(|c| c.actor != actor || (only_lists && !c.topic_list)) {
             return;
         }
         let lines = self.guest_lines().clone();
+        let goodbye = self.data.goodbye;
         let extra: Vec<Choice> = self.party_default_choices(actor).into_iter().filter(|c| lines.contains(&c.info)).collect();
         let Some(c) = self.dialogue.as_mut() else { return };
-        let have: BTreeSet<FormId> = c.choices.iter().map(|ch| ch.info).collect();
-        let at = c.choices.iter().position(|ch| ch.goodbye).unwrap_or(c.choices.len());
-        let extra: Vec<Choice> = extra.into_iter().filter(|e| !have.contains(&e.info)).collect();
+        // The same line, or the same topic (a cashier's exchange the host's list has too).
+        let have: BTreeSet<FormId> = c.choices.iter().flat_map(|ch| [ch.info, ch.topic]).collect();
+        let at = c.choices.iter().rposition(|ch| ch.goodbye || Some(ch.topic) == goodbye).unwrap_or(c.choices.len());
+        let extra: Vec<Choice> = extra.into_iter().filter(|e| !have.contains(&e.info) && !have.contains(&e.topic)).collect();
         c.choices.splice(at..at, extra);
+    }
+
+    /// Whether `actor` could be talked to but has no line for the player: not away, dead or
+    /// out cold (those are refused as before).
+    fn party_could_talk(&self, actor: FormId) -> bool {
+        let (speaker, through) = self.talker(actor);
+        self.present(through.unwrap_or(speaker)) && !self.extra.get(&speaker).is_some_and(|e| e.dead) && (through.is_some() || !self.is_out_cold(speaker))
     }
 
     /// The host's greeting opened no conversation: a guest that can trade, play or change
@@ -573,7 +583,7 @@ impl Game<'_> {
             let r = g.start_script_dialogue(actor, None);
             if r.is_ok() && g.dialogue.is_some() {
                 g.party_run(&mut lines, 0);
-                g.party_add_services(actor);
+                g.party_add_services(actor, false);
             } else if let (Ok(info), Some(greeting)) = (&r, g.data.greeting) {
                 // A greeting with the Goodbye flag is just said, no conversation opens
                 // ([`Game::open_dialogue`]): the guest hears that line, and is offered
@@ -581,12 +591,23 @@ impl Game<'_> {
                 // [design: Party mode lifts the default's limit, it does not narrow it].
                 // With none of that, the talk is over, as it is for a player of one game.
                 lines.push((greeting, *info));
+                // The line is the guest's to hear through the reply: the speech the host's
+                // own game started for it is finished here (its end script, unless Run
+                // Immediately ran it) and taken away, so the host and the guest's game do not
+                // hear it a second time.
+                if let Some(k) = g.speech.iter().position(|s| s.speaker == actor && s.info == *info && !s.remote) {
+                    g.end_line(k);
+                }
+                g.party_services_talk(actor);
+            } else if r.is_err() && g.party_could_talk(actor) {
+                // No line to say to this player: the guest still has the trade it would
+                // have without Party mode (`Game::guest_opening`).
                 g.party_services_talk(actor);
             }
             r
         });
         match started {
-            Ok(_) if conv.is_some() || !lines.is_empty() => {
+            r if conv.is_some() || (r.is_ok() && !lines.is_empty()) => {
                 let then = self.party_then(guest, conv, speaker);
                 Reply { lines, then, items: items_after }
             }
@@ -608,9 +629,15 @@ impl Game<'_> {
         if self.loading || self.menu.is_some() {
             return Reply::refused(Refusal::Busy);
         }
-        if talk.conv.choices.get(index).map(|c| c.info) != Some(info) {
-            return Reply::refused(Refusal::NotAvailable);
-        }
+        // A list longer than the message holds is cut in the middle (the way out is kept), so
+        // the guest's index may be short of the host's: the line is found by what was offered.
+        let index = match talk.conv.choices.get(index) {
+            Some(c) if c.info == info => index,
+            _ => match talk.conv.choices.iter().position(|c| c.info == info) {
+                Some(at) => at,
+                None => return Reply::refused(Refusal::NotAvailable),
+            },
+        };
         let actor = talk.conv.actor;
         let before = talk.conv.lines;
         let mut lines = Vec::new();
@@ -622,7 +649,7 @@ impl Game<'_> {
             match g.choose(index) {
                 Ok(_) => {
                     g.party_run(&mut lines, before);
-                    g.party_add_services(actor);
+                    g.party_add_services(actor, true);
                     Ok(())
                 }
                 Err(_) => Err(Refusal::NotAvailable),
