@@ -256,11 +256,12 @@ pub const PHYSICAL_LAMP_TEXT: &str = "    // NVForever ambient occlusion (nvfore
 /// engine/vendor/bevy_pbr/src/render/pbr_functions.wesl, the directional loop].
 pub const PHYSICAL_CONTACT_ANCHOR: &str = "            shadow *= in.directional_shadow_factor;\n";
 
-/// The sun's screen-space contact shadow on the first directional light (the sun or the
-/// moon outdoors, an interior's key light) in a world view.
+/// The sun's screen-space contact shadow on the primary key directional light (the outdoor
+/// sun or moon, or an interior's key light — marked by `NvfPrimaryKeyLight` / bit 5, #6217,
+/// never assuming index 0) in a world view.
 pub const PHYSICAL_CONTACT_SHADOW_TEXT: &str = "            // NVForever sun contact shadow (nvforever ssao_lighting.rs, Physical lighting).
             @if(NVF_AMBIENT_OCCLUSION)
-            if (i == 0u && nvf_display) { shadow *= nvf_sun_contact; }
+            if (((*light).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_NVF_PRIMARY_KEY_BIT) != 0u && nvf_display) { shadow *= nvf_sun_contact; }
 ";
 
 /// The image-based light's occlusion lines of lights/display_shader.rs `PHYSICAL_EDITS`.

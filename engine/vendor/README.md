@@ -663,7 +663,11 @@ marked `NVForever sun visibility`, for nvforever's `sun_visibility.rs`:
   the new `DirectionalLightFlags::NVF_OUTDOOR_SUN` (bit 4; `mesh_view_types.wesl`
   `DIRECTIONAL_LIGHT_FLAGS_NVF_OUTDOOR_SUN_BIT`) in the GPU flags of the directional light
   whose render entity has it, so a shader can tell the outdoor sun from other directional
-  lights without assuming an index.
+  lights without assuming an index. The companion component `NvfPrimaryKeyLight` (#6217)
+  sets `DirectionalLightFlags::NVF_PRIMARY_KEY` (bit 5; `mesh_view_types.wesl`
+  `DIRECTIONAL_LIGHT_FLAGS_NVF_PRIMARY_KEY_BIT`) for the scene's primary key directional
+  light (outdoor sun/moon or interior key light, never `ArmsShade` or auxiliary lights), so
+  screen-space contact shadows do not assume directional light index 0.
 - `src/render/mesh_view_bindings.rs`: the render-world view component
   `NvfSunVisibilityBindings` (a uniform buffer, a filterable float 2D texture for the
   clouds, an unfilterable float 2D texture for the terrain shadow-height map and a
