@@ -457,3 +457,15 @@ fn a_guest_with_no_place_known_is_told_so_and_not_that_it_is_out_of_reach() {
     let ghost = host.world.place(FormId::PLAYER_BASE, None, [0.0; 3], [0.0; 3], 1).unwrap();
     assert_eq!(host.party_open(1, Some(ghost), &items(&[]), clerk()).then, Then::Refused(Refusal::NoPlace));
 }
+
+#[test]
+fn an_npc_nothing_has_moved_is_where_the_plugin_placed_it() {
+    let f = fixture();
+    // Not materialised: no state of its own (a seated NPC on its furniture is like this).
+    let world = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut g = Game::new(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    g.new_game();
+    assert!(g.world.peek(clerk()).is_none(), "nothing has touched the clerk");
+    let (space, _) = g.space_pos(clerk()).expect("the plugin's placement is its place");
+    assert_eq!(space, FormId(CELL));
+}
