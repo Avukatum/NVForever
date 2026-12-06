@@ -224,7 +224,7 @@ pub enum Mode {
     Host,
     Join,
     /// The Lobby menu, opened by the pause menu's Lobby entry: the session's options on
-    /// three tabs ([`LobbyTab`]) [design: the owner, 2026-12-05].
+    /// three tabs ([`LobbyTab`]) [design].
     Options,
 }
 
@@ -2636,7 +2636,7 @@ mod tests {
         run_take(&mut host, &state, &[tabs[2]]);
         let list = acts(&host, &state);
         assert!(list.contains(&Act::Emotes));
-        assert_eq!(list.into_iter().map(key).filter(|k| !k.is_empty()).collect::<Vec<_>>(), ["extra-coop-games", "party-mode", "listen", "listen-skills"]);
+        assert_eq!(list.into_iter().map(key).filter(|k| !k.is_empty()).collect::<Vec<_>>(), ["extra-coop-games", "party-mode"]);
         // A press asks for the row turned over; the store keeps it next frame.
         let games = ROWS.iter().position(|r| r.key == "extra-coop-games").unwrap();
         run_take(&mut host, &state, &[Act::Setting(games)]);

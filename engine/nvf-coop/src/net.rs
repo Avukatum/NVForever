@@ -90,13 +90,19 @@ pub const MAGIC: [u8; 4] = *b"NVCO";
 /// 162: [`more_flag::MELTDOWN`], a state bit that says the player holds Meltdown.
 /// 164: the story page gains a death count ([`crate::progress::StoryEntry::Dead`], tag 3),
 /// which a 162 guest cannot read and would drop the whole page for, quest states included.
-/// 168 adds the host's extra-games choice ([`crate::repl::Effect::Games`], tag 12) and lobby
-/// settings, every row by key ([`crate::repl::Effect::Lobby`], tag 11), which an older guest
-/// cannot unpack.
-/// 169: the party talk's actions (`nvf_play::coop_tables::game::PARTY`, a game rule), which a
-/// 168 guest cannot unpack. The host's Party mode choice itself is the `party-mode` row of the
+/// 171: the companions' action game (`nvf_play::coop_companions`, game 61 on the action
+/// item): a guest's requests to the host and the host's party, offers and answers; a 164
+/// host refuses it as an action of no known game.
+/// 188 adds the host's extra-games choice to the reliable effects
+/// ([`crate::repl::Effect::Games`], tag 12), which an older guest cannot unpack.
+/// 189 adds the shared blackjack table (action game 1: its asks, tags 1-5, and its tells,
+/// tags 16-17), which an older host does not answer.
+/// 198 adds the host's lobby settings, every row by key ([`crate::repl::Effect::Lobby`],
+/// tag 11), which an older guest cannot unpack.
+/// 200: the party talk's actions (`nvf_play::coop_tables::game::PARTY`, a game rule), which a
+/// 198 guest cannot unpack. The host's Party mode choice itself is the `party-mode` row of the
 /// lobby settings, carried by [`crate::repl::Effect::Lobby`] (tag 11), not an effect of its own.
-pub const VERSION: u8 = 169;
+pub const VERSION: u8 = 200;
 pub const MAX_GUESTS: usize = 5;
 pub const SEND_HZ: u32 = 20;
 /// A peer that sends nothing for this long is lost (shown frozen, still in its slot).

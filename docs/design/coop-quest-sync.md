@@ -19,6 +19,13 @@ filter, the choices sent to the host), `engine/nvf-play/src/lobby.rs` (the menus
   has answered either way, the question is not asked again and the toggle changes it at
   any time, also mid-session. Until the screen that asks the question lands, the toggle
   (or `NVF_COOP_JOINT`) is how a guest answers.
+- **Per host [design].** A guest that joined by online code has the host's proven key
+  (the one the matchmaking service gave and the host answered with). The choice made with
+  that host is kept under that key (`QuestSync::by_host`, hex, at most 64 hosts), and
+  joining the same host again restores it without the question; the toggle changes it.
+  A host not seen before is asked as above. A join by address has no proven key, so nothing
+  is remembered. On joining, a corner line says whether sync is on with this host, and
+  whether that was kept from the last visit. No wire change.
 - **Questlines**, a sub-menu of the same screen: every line in §2, each "Synced" or
   "Sitting out". The sub-menu stays usable while sync is off (the choices wait for it).
 - Both are saved **with the character** (`PlayerState::quest_sync`, carried by
@@ -213,6 +220,11 @@ Running them on the guest's game is a follow-up.
 (AddPerk, ModReputation and the like) is made on the stand-in character and is put back with the swap, so it is
 lost: it reaches neither the host's character nor the guest's. Items, stages and XP are carried as above. Carrying
 the change back to the guest (a diff of reputations and perks after the script, in the reply) is a follow-up.
+
+**Known gap** [design, a first step]: the host checks a key item against the item list the guest sends
+(`Msg::Items`), which it cannot verify, so a guest that lies about its items can be offered a line it should not
+be. This fits the trust model of the rest of co-op (a guest's save and its own state are its own); a check against
+what the host last saw the guest carry is a follow-up.
 
 Unit tests: `crates/fnv-game/tests/coop_party.rs`, `engine/nvf-play/src/coop_party.rs`, `lobby.rs`.
 Needs a two-player run to prove: see the pull request.

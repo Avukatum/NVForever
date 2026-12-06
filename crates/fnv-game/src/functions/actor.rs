@@ -71,13 +71,14 @@ pub fn av_code(g: &Game, name: &str) -> Result<u16, String> {
     AV_NAMES.iter().position(|n| squash(n) == want).map(|i| i as u16).ok_or_else(|| format!("no actor value named {name:?}"))
 }
 
-/// In a co-op guest's talk run by the host (Party mode), the guest's own value stands for the
-/// player's where the guest told it (`crate::coop_party`).
+/// While the host runs a guest's talk (Party mode) or a guest's companion line or command,
+/// the guest's own value stands for the player's where the guest told it
+/// (`crate::coop_party`, `crate::coop_companions::Traits`).
 fn acting_value(g: &Game, actor: FormId, code: u16) -> Option<f64> {
     if actor != FormId::PLAYER_REF {
         return None;
     }
-    g.party.stats.as_ref()?.get(&code).copied()
+    g.party.stats.as_ref().or_else(|| g.coop_party.acting_stats())?.get(&code).copied()
 }
 
 /// The permanent modifier of an actor value (ModActorValue, ForceActorValue).
@@ -140,15 +141,28 @@ pub fn damage(g: &Game, actor: FormId, code: u16) -> f64 {
 /// SetOnActorValueChangeEventHandler, "limited to Player's actor value changes"; the
 /// derived skills, which do not dispatch it, are worked out on reading here and never
 /// stored]. A change a handler itself makes is not told again [our choice: no loop].
+/// ITR frenzy detection shares this write boundary so base values, permanent
+/// modifiers, temporary effects and damage all use the same effective value.
 fn told<R>(g: &mut Game, actor: FormId, code: u16, change: impl FnOnce(&mut Game) -> R) -> R {
-    if actor != FormId::PLAYER_REF || g.gaps.av_handlers.is_empty() || g.gaps.av_telling {
+    let tell_jg = actor == FormId::PLAYER_REF && !g.gaps.av_handlers.is_empty() && !g.gaps.av_telling;
+    let tell_frenzy = code == crate::actor_values::BRAIN_CONDITION
+        && g.handled("itr:onfrenzy")
+        && !g.frenzy_handlers_running.contains(&actor)
+        && (actor == FormId::PLAYER_REF || super::base_of(g, actor).is_some_and(|base| crate::ai::is_actor_base(g.world.forms, base)));
+    if !tell_jg && !tell_frenzy {
         return change(g);
     }
     let before = actor_value(g, actor, code).ok();
     let out = change(g);
     if let (Some(old), Ok(new)) = (before, actor_value(g, actor, code)) {
-        if new != old {
+        // Report this change before a frenzy callback can write another value.
+        if tell_jg && new != old {
             g.av_event(actor, code, old, new);
+        }
+        if tell_frenzy && old > 0.0 && new <= 0.0 {
+            g.frenzy_handlers_running.insert(actor);
+            g.dispatch_event("ITR:OnFrenzy", vec![fnv_script::vm::XVal::Ref(actor.0)], None);
+            g.frenzy_handlers_running.remove(&actor);
         }
     }
     out
@@ -223,9 +237,22 @@ pub fn temporary(g: &Game, actor: FormId, code: u16) -> f64 {
     g.extra.get(&actor).and_then(|e| e.av_temporary.get(&code)).copied().unwrap_or(0.0)
 }
 
-/// Add `d` to the temporary modifier.
-pub(crate) fn add_temporary(g: &mut Game, actor: FormId, code: u16, d: f64) {
-    told(g, actor, code, |g| add_temporary_untold(g, actor, code, d));
+/// Change an effect's modifier and commit its bookkeeping before notifying scripts.
+pub(crate) fn change_effect_modifier(
+    g: &mut Game,
+    actor: FormId,
+    change: crate::aid::ValueChange,
+    delta: f64,
+    commit: impl FnOnce(&mut Game),
+) {
+    told(g, actor, change.code, |g| {
+        if change.permanent_pool {
+            let _ = add_modifier_untold(g, actor, change.code, delta);
+        } else {
+            add_temporary_untold(g, actor, change.code, delta);
+        }
+        commit(g);
+    });
 }
 
 fn add_temporary_untold(g: &mut Game, actor: FormId, code: u16, d: f64) {
@@ -805,6 +832,25 @@ pub fn get_is_race(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     // The character creator's choice and AgeRace stand for the record's.
     yes(g.actor_race(r) == Some(a.form(0)?))
 }
+
+/// Playable flag on the calling NPC's effective race [documented: schemas/script/functions.json;
+/// <https://geckwiki.com/index.php?title=GetIsPlayableRace>].
+pub fn get_is_playable_race(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
+    let Some(npc) = ctx.subject().ok().filter(|&r| {
+        r == FormId::PLAYER_REF || (r.0 != 0 && g.def_following(r, |_| false).is_some_and(|d| &d.sig == b"NPC_"))
+    }) else {
+        return yes(false);
+    };
+    let flags = g.actor_race(npc)
+        .filter(|&race| g.data.sig(g.unclone(race)) == Some(*b"RACE"))
+        .and_then(|race| crate::nvse::record_value(g, race, "DATA", "flags"))
+        .and_then(|flags| flags.num().ok())
+        .unwrap_or(0.0) as u32;
+    yes(flags & 1 != 0)
+}
+
+#[cfg(test)]
+mod playable_race_tests;
 
 pub fn get_is_class(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let r = ctx.subject()?;
