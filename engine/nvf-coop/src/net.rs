@@ -91,7 +91,7 @@ pub const MAGIC: [u8; 4] = *b"NVCO";
 /// 164: the story page gains a death count ([`crate::progress::StoryEntry::Dead`], tag 3),
 /// which a 162 guest cannot read and would drop the whole page for, quest states included.
 /// 188 adds the host's extra-games choice to the reliable effects
-/// ([`crate::repl::Effect::Games`], tag 9), which an older guest cannot unpack.
+/// ([`crate::repl::Effect::Games`], tag 12), which an older guest cannot unpack.
 /// 192: the voice lane, an unreliable kind 32 packet ([`crate::voice`]) beside the reliable
 /// stream, on top of 188's effect (this version carries both).
 /// A game joins only a host of exactly its own version, so a build with the item and one
