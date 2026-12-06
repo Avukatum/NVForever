@@ -312,7 +312,7 @@ pub fn run_budget(args: &[String], elapsed: f32, menu: bool) -> Budget {
 }
 
 /// The new run's command line with its `--run-seconds` set to what is left.
-pub fn with_run_seconds(args: &mut Vec<String>, left: f32) {
+pub fn with_run_seconds(args: &mut [String], left: f32) {
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--run-seconds" && i + 1 < args.len() {
