@@ -8,19 +8,19 @@ Why a guest could not enter Vault 3, and what NVForever does about it.
   object script V03ControlPodScript (SCPT 0x000F2DF5). The placed pad is linked (XLKR) to
   the vault door REFR 0x000F26FD, which has the teleport data (XTEL). [observed:
   FalloutNV.esm records, read with the repository's own ESM reader, 2026-12-05]
-- The script's OnActivate block, for the player, sets its variable `mode` to 2 and plays
-  the handle's animation. Its GameMode block, once `IsAnimPlaying` is 0, sets `mode` to 3
-  and calls `Activate` on the linked reference with the player as the activator, which
-  takes the player through the door. [observed: SCPT 0x000F2DF5 source text in
-  FalloutNV.esm]
+- The pad answers the player's press with its OnActivate block, which starts the handle's
+  animation. The door itself is opened later, by the pad's GameMode block: once the
+  animation has ended it activates the linked reference with the player as the activator,
+  which takes the player through the door. [observed: the script's compiled blocks in
+  FalloutNV.esm, read with the repository's own script reader, 2026-12-05]
 - The GECK wiki says `<ref>.Activate <actionRef>` activates the calling reference with the
   named reference as the activator. [documented: https://geckwiki.com/index.php?title=Activate]
 
 ## Why a guest got stuck
 
 A replication guest's game runs no world reference's script (a design of co-op: the host
-runs the world). The guest's press ran OnActivate, so `mode` became 2, and the GameMode
-block that opens the door never ran. [design]
+runs the world). The guest's press ran the OnActivate block, but the GameMode block that
+opens the door never ran. [design]
 
 ## What NVForever does
 

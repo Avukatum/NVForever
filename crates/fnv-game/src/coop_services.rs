@@ -52,7 +52,7 @@ pub const DOCTOR_RUN: f32 = 30.0;
 
 /// How long a control panel's script runs in a guest's game after the guest's own
 /// activation: the animation of its handle ends, then the panel activates its door
-/// [design; observed: SCPT 0x000F2DF5 waits for `IsAnimPlaying` to end].
+/// [design: room for a panel's handle animation, a few seconds in the original game].
 pub const PANEL_RUN: f32 = 10.0;
 
 /// The masters' (and any mod's) doctors, found once from the data.

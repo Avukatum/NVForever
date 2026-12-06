@@ -1,7 +1,7 @@
-//! A co-op guest uses a control panel that opens a door (`fnv_game::coop_services`, Vault 3's
-//! panel), on a synthetic plugin built in memory (no game data): a panel whose OnActivate
-//! starts its handle and whose GameMode block then activates the reference it is linked to
-//! with the player, and a teleport door linked from it. A replication guest's game runs no
+//! A co-op guest uses a control panel that opens a door (`fnv_game::coop_services`), on a
+//! synthetic plugin built in memory (no game data): a panel whose OnActivate arms it and whose
+//! GameMode block then activates the reference it is linked to with the player, and a
+//! teleport door linked from it. A replication guest's game runs no
 //! world reference's script, so the panel's GameMode never ran and the guest never travelled.
 //! The scripts are compiled from source by NVForever's compiler.
 
@@ -28,9 +28,22 @@ const PLAIN_REF: u32 = 0x301;
 const DOOR_REF: u32 = 0x302;
 const DEST_DOOR_REF: u32 = 0x303;
 
-/// As Vault 3's panel is written: the handle's animation first, the link's activation by the
-/// player once it has ended [observed: FalloutNV.esm SCPT 0x000F2DF5, shortened].
-const PANEL_SRC: &str = "scn TPanelScript\nshort mode\nref myLink\nbegin onActivate\n  if IsActionRef player == 1\n    set myLink to getLinkedRef\n    if mode != 2\n      set mode to 2\n    endif\n  endif\nend\nbegin gameMode\n  if mode == 2\n    if isAnimPlaying == 0\n      set myLink to getLinkedRef\n      set mode to 3\n      myLink.activate player\n    endif\n  endif\nend\n";
+/// A panel written for this test, not any master's: the press arms it, and a later GameMode
+/// frame reads its linked reference and activates it with the player [design].
+const PANEL_SRC: &str = "scn TPanelScript
+short armed
+ref linked
+begin OnActivate
+  set armed to 1
+end
+begin GameMode
+  if armed == 1
+    set linked to GetLinkedRef
+    set armed to 2
+    linked.Activate player
+  endif
+end
+";
 /// A panel whose GameMode only counts: nothing for a guest to run.
 const PLAIN_SRC: &str = "scn TPlainScript\nshort mode\nshort ticks\nbegin onActivate\n  set mode to 2\nend\nbegin gameMode\n  set ticks to ticks + 1\nend\n";
 
@@ -192,7 +205,7 @@ fn travelled(g: &mut Game) -> bool {
     went
 }
 
-fn mode(g: &Game, script_ref: u32) -> f64 {
+fn armed(g: &Game, script_ref: u32) -> f64 {
     match g.var(fnv_game::game::InstKey::Ref { reference: FormId(script_ref) }, 1) {
         fnv_script::vm::Value::Num(n) => n,
         _ => -1.0,
@@ -208,7 +221,7 @@ fn a_guest_using_a_panel_that_opens_its_door_travels_through_it() {
     assert!(!f.data.script(FormId(PLAIN_SCRIPT)).unwrap().game_mode_activates_link_with_player(), "a counting GameMode does not");
 
     g.activate(FormId::PLAYER_REF, panel, ActMode::Hand).unwrap();
-    assert_eq!(mode(&g, PANEL_REF), 2.0, "the panel's own activation ran");
+    assert_eq!(armed(&g, PANEL_REF), 1.0, "the panel's own activation ran");
     assert!(g.guest_own_refs.contains_key(&panel), "the panel's script runs in the guest's game");
     assert!(!travelled(&mut g), "no travel at the press");
     let mut frames = 0;
@@ -217,7 +230,7 @@ fn a_guest_using_a_panel_that_opens_its_door_travels_through_it() {
         frames += 1;
     }
     assert!(frames < 60 * 3, "the guest went through the door");
-    assert_eq!(mode(&g, PANEL_REF), 3.0);
+    assert_eq!(armed(&g, PANEL_REF), 2.0);
     // The grant runs out; the panel's script is a world reference's again.
     for _ in 0..(PANEL_RUN as usize + 1) * 60 {
         g.tick();
@@ -244,7 +257,7 @@ fn a_host_or_single_player_game_is_unchanged() {
     g.activate(FormId::PLAYER_REF, FormId(PANEL_REF), ActMode::Hand).unwrap();
     assert!(g.guest_own_refs.is_empty(), "no grant outside a co-op guest's game");
     // Its press ran the panel's own OnActivate block as before, and nothing more.
-    assert_eq!(mode(&g, PANEL_REF), 2.0, "the panel's own activation ran");
+    assert_eq!(armed(&g, PANEL_REF), 1.0, "the panel's own activation ran");
     for _ in 0..60 {
         g.tick();
     }

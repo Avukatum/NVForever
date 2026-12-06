@@ -1,8 +1,8 @@
 //! A co-op guest uses Vault 3's control panel and goes through the vault door
 //! (`fnv_game::coop_services`), over FalloutNV.esm's own records:
 //! - the panel (ACTI 0x000F2DF8, reference 0x00176AAE) has V03ControlPodScript
-//!   (SCPT 0x000F2DF5), whose OnActivate sets `mode` to 2 and whose GameMode block, once the
-//!   handle's animation ends, sets `mode` to 3 and activates its linked reference (the vault
+//!   (SCPT 0x000F2DF5), whose OnActivate block answers the player's press and whose GameMode
+//!   block, once the handle's animation has ended, activates its linked reference (the vault
 //!   door, reference 0x000F26FD) with the player;
 //! - in a replication guest's game, which runs no world reference's script, the guest's own
 //!   activation of the panel gets the script run for a while and the guest takes the door.
