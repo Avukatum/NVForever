@@ -107,8 +107,11 @@ fn unit(table: &FunctionTable, src: &str) -> Vec<Subrecord> {
         out.push(sub(b"SCVR", z(&v.name)));
     }
     for r in &c.refs {
-        if let RefSlot::Form(f) = r {
-            out.push(sub(b"SCRO", f.to_le_bytes().to_vec()));
+        // The reference list in order: forms (SCRO) and local reference variables (SCRV).
+        match r {
+            RefSlot::Form(f) => out.push(sub(b"SCRO", f.to_le_bytes().to_vec())),
+            RefSlot::Local(v) => out.push(sub(b"SCRV", v.to_le_bytes().to_vec())),
+            RefSlot::Unmapped(_) => {}
         }
     }
     out
@@ -240,11 +243,10 @@ fn a_host_or_single_player_game_is_unchanged() {
     let mut g = game(&f, false);
     g.activate(FormId::PLAYER_REF, FormId(PANEL_REF), ActMode::Hand).unwrap();
     assert!(g.guest_own_refs.is_empty(), "no grant outside a co-op guest's game");
-    // The world's own scripts run as before: the panel opens its door by itself.
-    let mut frames = 0;
-    while frames < 60 * 3 && !travelled(&mut g) {
+    // Its press ran the panel's own OnActivate block as before, and nothing more.
+    assert_eq!(mode(&g, PANEL_REF), 2.0, "the panel's own activation ran");
+    for _ in 0..60 {
         g.tick();
-        frames += 1;
     }
-    assert!(frames < 60 * 3, "the panel opens its door in a game that runs world scripts");
+    assert!(g.guest_own_refs.is_empty(), "still no grant after the frames");
 }

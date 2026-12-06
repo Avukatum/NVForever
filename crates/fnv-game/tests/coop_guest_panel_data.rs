@@ -69,16 +69,6 @@ fn guest(l: &Loaded) -> Game<'_> {
 }
 
 
-fn guest(l: &Loaded) -> Game<'_> {
-    let world = World::new(&l.forms, &l.refs, SimConfig::default());
-    let mut g = Game::new(&l.data, world, GameConfig::default());
-    g.new_game();
-    g.coop_guest = true;
-    g.world_logic_off = true;
-    g.story_plugins = vec![0];
-    g
-}
-
 /// Whether the player went through the vault door by an activation since the last call.
 fn through_the_door(g: &mut Game) -> bool {
     let went = g.events.iter().any(|e| {
@@ -117,5 +107,5 @@ fn only_panels_that_activate_their_link_with_the_player_are_granted() {
     let l = load(&dir);
     let n = l.data.scripts.keys().filter(|s| l.data.script(**s).is_some_and(|u| u.game_mode_activates_link_with_player())).count();
     eprintln!("{n} scripts of the masters activate their link with the player from GameMode");
-    assert!(n >= 1 && n < 100, "found by the data, a handful: {n}");
+    assert!((1..100).contains(&n), "found by the data, a handful: {n}");
 }
