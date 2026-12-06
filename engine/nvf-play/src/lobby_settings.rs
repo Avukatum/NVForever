@@ -820,7 +820,7 @@ mod tests {
         let heads: Vec<&str> = SECTIONS.iter().map(|(h, _)| *h).collect();
         assert_eq!(heads, ["Gameplay", "Progression", "Social"]);
         let keys = |h: &str| SECTIONS.iter().find(|(s, _)| *s == h).map(|(_, k)| k.to_vec()).unwrap();
-        assert_eq!(keys("Gameplay"), ["friendly-fire", "kill-in-conversation", "coop-ask"]);
+        assert_eq!(keys("Gameplay"), ["friendly-fire", "kill-in-conversation", "difficulty-lock", "coop-ask"]);
         assert_eq!(keys("Progression"), ["quest-sync"]);
         assert_eq!(keys("Social"), ["extra-coop-games", "listen", "listen-skills"]);
         for r in ROWS {
@@ -875,8 +875,11 @@ mod tests {
         let mut app = app_with_file(Some(ini.clone()));
         for r in ROWS {
             // The opposite of each default, and again from a fresh start.
-            let flipped = switch_text(r.default_text() != "1");
-            assert!(set_text(app.world_mut(), r.key, flipped));
+            let flipped = match r.kind {
+                Kind::Choice { names, default } => names.iter().find(|n| **n != default).unwrap().to_string(),
+                _ => switch_text(r.default_text() != "1").to_string(),
+            };
+            assert!(set_text(app.world_mut(), r.key, &flipped));
         }
         let want = views(app.world().resource::<LobbySettings>(), false);
         let app = app_with_file(Some(ini));
