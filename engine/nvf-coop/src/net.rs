@@ -82,6 +82,17 @@ pub const MAGIC: [u8; 4] = *b"NVCO";
 /// the players' actions for each other on the reliable stream (item kind
 /// [`crate::action::ACTION`], the social layer's duels and trades), which a 140 host refuses.
 /// 142: a player's state carries its flashlight's look ([`PlayerState::light`], while
+/// [`flag::LIGHT`] is set). 156: a player's state carries whether it is in a menu
+/// ([`more_flag::IN_MENU`]); an older host drops it as an unknown bit, so 155 and 156 refuse
+/// each other.
+/// 162: [`more_flag::MELTDOWN`], a state bit that says the player holds Meltdown.
+/// 150: the explosion item (`repl::Blast`, item kind 0x13, both ways).
+/// A game joins only a host of exactly its own version, so a build with the item and one
+/// without it never meet.
+/// 164: the story page gains a death count ([`crate::progress::StoryEntry::Dead`], tag 3),
+/// which a 162 guest cannot read and would drop the whole page for, quest states included.
+/// 169: the host's Party mode choice ([`crate::repl::Effect::Party`], tag 10) and the party
+/// talk's actions (`nvf_play::coop_tables::game::PARTY`), which a 159 guest cannot unpack.
 pub const VERSION: u8 = 169;
 pub const MAX_GUESTS: usize = 5;
 pub const SEND_HZ: u32 = 20;
@@ -542,6 +553,9 @@ pub mod more_flag {
     /// In a menu, the pause menu or a conversation: the shared world stops only while every
     /// player has this set.
     pub const IN_MENU: u8 = 8;
+    /// The player has the Meltdown perk: the host gives off the Meltdown explosion for this
+    /// player's Energy Weapons kills (its stand-in actor holds no perks of its own).
+    pub const MELTDOWN: u8 = 0x10;
 }
 
 impl PlayerState {
