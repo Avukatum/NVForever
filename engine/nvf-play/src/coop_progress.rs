@@ -15,7 +15,9 @@
 //! - **A save by anyone saves everyone** (anti-exploit: nobody keeps a save the others
 //!   lack). A save this game makes is announced ([`Shared::Save`] out), and a save
 //!   another player made is followed: this game saves the same kind as soon as saving is
-//!   allowed (`save::not_now`). A followed save is not announced again, and an autosave
+//!   allowed (`save::not_now`), at most once in [`FOLLOW_WINDOW`] seconds: the saves
+//!   heard inside the window are merged (the latest of each kind) and written when it
+//!   ends, so the last shared save is always followed. A followed save is not announced again, and an autosave
 //!   (or system save) within [`AUTO_QUIET`] seconds of the last shared save is not
 //!   announced either, so a trip that autosaves in every game does not set off rounds of
 //!   saves. A guest's save is still its own game where it left it, with the character as
@@ -49,6 +51,13 @@ use std::path::{Path, PathBuf};
 /// An autosave or system save this soon (seconds) after the last shared save is not
 /// announced.
 pub const AUTO_QUIET: f64 = 20.0;
+/// A save another player made is followed at most once in this many seconds (the
+/// latest one heard, kept until the window ends, never dropped) [design]: a host that
+/// quicksaves every few seconds made a guest write a whole save, and hitch, each time.
+/// 10 s is above the median 7 s gap between quicksaves of a busy session (issue #6211),
+/// so a burst costs one save a window, and the shared save the others fall back to
+/// (everyone down) is at most this far behind.
+pub const FOLLOW_WINDOW: f64 = 10.0;
 /// Everyone must stay down this long before the host reloads (a revive in flight).
 pub const DOWN_HOLD: f64 = 3.0;
 /// The host loads this long after telling the guests to.
@@ -355,6 +364,8 @@ pub struct SharedSaves {
     pub waiting: Vec<SaveKind>,
     /// Saves asked for because another player saved: not announced when written.
     following: Vec<PathBuf>,
+    /// When this game last asked for followed saves ([`FOLLOW_WINDOW`]).
+    followed_at: Option<f64>,
     /// The last shared save, and when it was written (seconds).
     pub last: Option<PathBuf>,
     last_at: Option<f64>,
@@ -372,9 +383,19 @@ impl SharedSaves {
     /// Another player saved `kind`: this game saves it too (once, however often heard
     /// before it could).
     pub fn heard_save(&mut self, kind: SaveKind) {
-        if !self.waiting.contains(&kind) {
-            self.waiting.push(kind);
+        // Heard again: it is the latest, and the one kept.
+        self.waiting.retain(|k| *k != kind);
+        self.waiting.push(kind);
+    }
+
+    /// The saves to ask of the save system now, at `now` (seconds): none inside the
+    /// [`FOLLOW_WINDOW`] after the last ones (they wait, merged, for its end).
+    pub fn due(&mut self, now: f64) -> Vec<SaveKind> {
+        if self.waiting.is_empty() || self.followed_at.is_some_and(|t| now - t < FOLLOW_WINDOW) {
+            return Vec::new();
         }
+        self.followed_at = Some(now);
+        std::mem::take(&mut self.waiting)
     }
 
     /// A followed save was asked for, to be written at `path`.
@@ -1143,7 +1164,8 @@ fn follow_saves(world: &mut World) {
         return;
     }
     let cfg = world.resource::<SaveConfig>().clone();
-    let kinds = std::mem::take(&mut world.resource_mut::<CoopProgress>().saves.waiting);
+    let now = world.get_resource::<Time>().map_or(f64::MAX, |t| t.elapsed_secs_f64());
+    let kinds = world.resource_mut::<CoopProgress>().saves.due(now);
     for kind in kinds {
         let r = follow_request(kind, &cfg);
         match cfg.path_of(&r.name) {
@@ -1328,6 +1350,31 @@ mod tests {
         assert_eq!(s.last, Some(path("quick.nvs")));
         // The same slot written again by this player's own hand: told.
         assert_eq!(s.saved(&path("quick.nvs"), false, 101.0), Announce::Tell);
+    }
+
+    #[test]
+    fn a_burst_of_host_saves_is_followed_once_a_window_and_the_last_is_kept() {
+        let mut s = SharedSaves::default();
+        // The first one is followed at once.
+        s.heard_save(SaveKind::Quick);
+        assert_eq!(s.due(0.0), [SaveKind::Quick]);
+        // A host quicksaving every second: nothing inside the window.
+        for t in 1..10 {
+            s.heard_save(SaveKind::Quick);
+            assert!(s.due(t as f64).is_empty(), "t={t}");
+        }
+        assert_eq!(s.waiting, [SaveKind::Quick], "merged into one");
+        // The window ends: one save for the whole burst.
+        assert_eq!(s.due(FOLLOW_WINDOW).len(), 1);
+        assert!(s.due(FOLLOW_WINDOW + 0.5).is_empty());
+        // The final save of a burst is always followed, even a manual one that came
+        // last, after the window.
+        s.heard_save(SaveKind::Quick);
+        s.heard_save(SaveKind::Manual);
+        s.heard_save(SaveKind::Quick);
+        assert!(s.due(FOLLOW_WINDOW + 1.0).is_empty());
+        assert_eq!(s.due(2.0 * FOLLOW_WINDOW), [SaveKind::Manual, SaveKind::Quick], "latest last");
+        assert!(s.waiting.is_empty());
     }
 
     #[test]
