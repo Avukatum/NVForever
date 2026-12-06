@@ -30,11 +30,15 @@ use std::collections::HashMap;
 /// The Lobby row's and the test aid's name.
 pub const KEY: &str = "party-mode";
 
-/// Items one [`Msg::Items`] carries at most (a blob is at most `nvf_coop::action::BLOB_MAX`).
+/// Items one [`Msg::Items`] carries at most (a blob is at most `nvf_coop::action::BLOB_MAX`)
+/// [design: eight bytes an item, so a message stays well under the blob's size].
 pub const ITEMS_PER_MSG: usize = 100;
-/// Item kinds a guest's snapshot holds at most ([`ITEMS_PER_MSG`] times 8).
+/// Item kinds a guest's snapshot holds at most ([`ITEMS_PER_MSG`] times 8) [design: more than
+/// a character carries kinds of].
 pub const ITEMS_MAX: usize = 800;
-/// What a [`Msg::Reply`] carries at most: lines, choices and item changes.
+/// What a [`Msg::Reply`] carries at most: lines, choices and item changes [design: each is the
+/// most one request's answer holds, a chain of lines being cut at
+/// `fnv_game::coop_party::MAX_STEPS`, so a longer one is a malformed message].
 pub const LINES_MAX: usize = 16;
 pub const CHOICES_MAX: usize = 16;
 pub const CHANGES_MAX: usize = 32;
@@ -67,8 +71,10 @@ const T_OPEN: u8 = 1;
 const T_PICK: u8 = 2;
 const T_LEAVE: u8 = 3;
 const T_STATS: u8 = 4;
-/// Values and perks a [`Msg::Stats`] carries at most.
+/// Values a [`Msg::Stats`] carries at most [design: S.P.E.C.I.A.L., karma and the skills are
+/// 21, so this leaves room for more].
 const STATS_MAX: usize = 40;
+/// Perks and reputations a [`Msg::Stats`] carries at most: the game side's limits (tagged there).
 const PERKS_MAX: usize = fnv_game::coop_party::PERKS_MAX;
 const REPS_MAX: usize = fnv_game::coop_party::REPS_MAX;
 const T_REPLY: u8 = 16;

@@ -20,11 +20,19 @@
 //!   items, not the host's, and the change goes back to the guest as the reply's `items`. So
 //!   a key item is delivered by the player that holds it, a player without it is not offered
 //!   the line, and a reward (items, caps) is the guest's alone. XP and a quest's completion
-//!   go to every player as they always do. The host's own items, and everything else of the
-//!   host's character (skills, perks, karma), are not swapped: conditions on them read the host's.
+//!   go to every player as they always do. What the guest says of its character (S.P.E.C.I.A.L.,
+//!   skills, karma, perks, reputations: [`Traits`], [`Game::party_set_traits`]) stands for the
+//!   player's the same way, within the game's ranges: a skill check reads the guest's, not the
+//!   host's. Everything else of the host's character (level, equipment, health) is the host's
+//!   and is not swapped: a condition on it reads the host's.
 //! - **Trade, Caravan and chips stay on the guest's own game** ([`Game::guest_lines`]): the
 //!   barter menu is the player's own screen. Choosing such a line runs it there as it always
 //!   has and the same choices come back.
+//! - **Service lines are not run for a guest yet** ([`Game::party_host_only`]): a doctor's heal
+//!   and cure, the repair, recipe, casino, barber and surgeon menus act on, or open on, the
+//!   screen of the game that runs the line, which here is the host's. They are left out of the
+//!   choices a guest is offered, so they never act on the host's player or screen [design].
+//!   Running them guest-side, as [`Game::guest_lines`] are, is a follow-up.
 //! - **The host checks every request** ([`Game::party_open`], [`Game::party_pick`]): the
 //!   NPC is within [`TALK_REACH`] of that guest's actor (a pick: within [`PICK_REACH`], the
 //!   distance a talk may stretch to), nobody else is in a conversation with it, the choice
@@ -40,11 +48,11 @@ use crate::dialogue::{ended, Choice, Conversation};
 use crate::game::Game;
 use crate::trace::EventKind;
 use fnv_sim::FormId;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// How near a guest's actor must be to the NPC to open a conversation, game units
-/// [engineering choice: the player's own reach is 150, `nvf_play::activate::pick::REACH`;
-/// a guest's request is a moment old and the NPC may have moved a step].
+/// [design: the player's own reach is 150, `nvf_play::activate::pick::REACH`; a guest's
+/// request is a moment old and the NPC may have moved a step].
 pub const TALK_REACH: f32 = 400.0;
 /// How far a running talk may stretch (a pick); the guest's game ends its own talk when
 /// the two walk [`WALKED_AWAY`] apart (`nvf_play::coop_talk`), so the host's bound is that
@@ -52,9 +60,11 @@ pub const TALK_REACH: f32 = 400.0;
 pub const PICK_REACH: f32 = TALK_REACH + WALKED_AWAY;
 /// `nvf_play::coop_talk::WALKED_AWAY`, repeated: this crate does not know that one.
 pub const WALKED_AWAY: f32 = 600.0;
-/// Lines the host runs through for one request at most (a runaway chain ends the talk).
+/// Lines the host runs through for one request at most (a runaway chain ends the talk)
+/// [design: more than any greeting and its answer chain say].
 pub const MAX_STEPS: usize = 32;
-/// Seconds a guest waits for the host's answer before it gives the talk up.
+/// Seconds a guest waits for the host's answer before it gives the talk up [design: past a
+/// slow link's round trip several times over].
 pub const WAIT: f64 = 8.0;
 
 /// Why the host does not run a request.
@@ -140,6 +150,9 @@ pub struct GuestTalk {
     /// The line being said is one this game runs itself (trade, Caravan, chips), and the
     /// choices that come back after it.
     local: Option<Vec<Choice>>,
+    /// The choices a pick took off the screen while the host answers: put back when the host
+    /// refuses the pick.
+    held: Option<Vec<Choice>>,
 }
 
 /// What a guest says of its character for the lines' conditions: the values the dialogue
@@ -162,9 +175,11 @@ pub struct Told {
     pub reps: Vec<(FormId, [f32; 2])>,
 }
 
-/// Reputations a guest tells the host at most.
+/// Reputations a guest tells the host at most [design: the game has fewer factions than
+/// this].
 pub const REPS_MAX: usize = 24;
-/// The most fame or infamy the host takes for a reputation (the game sets no limit).
+/// The most fame or infamy the host takes for a reputation (the game sets no limit) [design:
+/// far above what play reaches, so only a nonsense value is cut].
 const REP_LIMIT: f64 = 100_000.0;
 
 /// The actor values a guest tells the host: S.P.E.C.I.A.L., karma and the skills.
@@ -173,7 +188,8 @@ pub fn trait_codes() -> Vec<u16> {
     SPECIALS.chain(std::iter::once(KARMA)).chain(SKILLS).collect()
 }
 
-/// Perks a guest tells the host at most.
+/// Perks a guest tells the host at most [design: more than the game's perk list holds a
+/// character at once].
 pub const PERKS_MAX: usize = 64;
 
 /// Party mode's state in one game.
@@ -203,6 +219,9 @@ pub struct PartyState {
     pub refused: Option<Refusal>,
     /// A guest: the conversation is being closed by the host's answer: no Leave goes back.
     closing: bool,
+    /// The lines the host leaves out of a guest's choices ([`Game::party_host_only`]), found
+    /// once.
+    host_only: std::sync::OnceLock<BTreeSet<FormId>>,
 }
 
 impl GuestTalk {
@@ -257,8 +276,36 @@ pub fn within(a: Option<(FormId, [f32; 3])>, b: Option<(FormId, [f32; 3])>, reac
     }
 }
 
+/// The menus that open on, and the services that act on, the screen and the player of the
+/// game that runs the line: ShowRepairMenu, ShowRecipeMenu, ShowBlackJackMenuParams,
+/// ShowRouletteMenuParams, ShowSlotMachineMenuParams, ShowBarberMenu, ShowPlasticSurgeonMenu,
+/// ShowLoveTesterMenuParams, ShowRaceMenu, ShowTraitMenu and ShowSPECIALBookMenuParams
+/// (`crate::functions`). ShowBarterMenu and ShowCaravanMenu are not here: a guest runs those
+/// itself ([`Game::guest_lines`]).
+const SCREEN_MENUS: [u16; 11] = [0x117A, 0x1250, 0x1254, 0x1256, 0x1252, 0x11F1, 0x11F2, 0x1245, 0x10DA, 0x1268, 0x11EE];
+
+/// [`Game::party_host_only`]: the lines whose scripts call one of [`SCREEN_MENUS`], and the
+/// doctors' service lines.
+fn host_only_lines(game: &Game) -> BTreeSet<FormId> {
+    let data = game.data;
+    let opens_menu = |u: crate::data::UnitId| {
+        let mut n = BTreeMap::new();
+        crate::intro::calls(&data.unit(u).program, &mut n);
+        SCREEN_MENUS.iter().any(|o| n.contains_key(o))
+    };
+    let mut out: BTreeSet<FormId> = data.infos.iter().filter(|(_, d)| d.begin.into_iter().chain(d.end).any(opens_menu)).map(|(i, _)| *i).collect();
+    out.extend(game.coop_services().lines.iter().copied());
+    out
+}
+
 impl Game<'_> {
     // ---- the host ------------------------------------------------------------------
+
+    /// The lines Party mode does not offer a guest: a service that would act on the host's
+    /// player (a doctor's heal) or open a menu on the host's screen (module notes). Found once.
+    pub fn party_host_only(&self) -> &BTreeSet<FormId> {
+        self.party.host_only.get_or_init(|| host_only_lines(self))
+    }
 
     /// Run `f` as guest `guest`'s conversation (`conv`, or none to start one) with that
     /// guest's `items` in the player's place (module notes). The host's own conversation,
@@ -347,6 +394,11 @@ impl Game<'_> {
 
     /// The reply for a conversation after its lines: the choices, or the end.
     fn party_then(&mut self, guest: u8, conv: Option<Conversation>, speaker: FormId) -> Then {
+        let conv = conv.map(|mut c| {
+            let hidden = self.party_host_only();
+            c.choices.retain(|ch| !hidden.contains(&ch.info));
+            c
+        });
         match conv {
             Some(c) if !c.choices.is_empty() => {
                 let then = Then::Choices { choices: c.choices.clone(), topic_list: c.topic_list };
@@ -558,12 +610,17 @@ impl Game<'_> {
                 self.party.refused = Some(why);
                 return;
             }
-            // A pick the host would not run: the choices stay as they were.
-            if let Some(talk) = self.party.guest.as_mut() {
+            // A pick the host would not run: the choices stay as they were, so the ones the
+            // pick took off the screen are put back.
+            let held = self.party.guest.as_mut().and_then(|talk| {
                 talk.waiting = None;
-            }
+                talk.held.take()
+            });
             if let Some(c) = self.dialogue.as_mut() {
                 c.ending = false;
+                if let Some(held) = held.filter(|_| c.choices.is_empty()) {
+                    c.choices = held;
+                }
             }
             if matches!(why, Refusal::NoTalk | Refusal::OutOfReach | Refusal::Off | Refusal::NoPlace) {
                 self.party.closing = true;
@@ -586,6 +643,7 @@ impl Game<'_> {
         }
         let Some(talk) = self.party.guest.as_mut() else { return };
         talk.waiting = None;
+        talk.held = None;
         talk.local = None;
         talk.queue = reply.lines.into_iter().collect();
         talk.then = Some(reply.then);
@@ -676,7 +734,10 @@ impl Game<'_> {
             t.waiting = Some(now);
         }
         if let Some(c) = self.dialogue.as_mut() {
-            c.choices.clear();
+            let held = std::mem::take(&mut c.choices);
+            if let Some(t) = self.party.guest.as_mut() {
+                t.held = Some(held);
+            }
             c.ending = true;
         }
         self.party.out.push(Request::Pick { index, info: choice.info });

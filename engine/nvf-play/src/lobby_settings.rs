@@ -9,8 +9,8 @@
 //! player's own home). Extra co-op games, the games options, are the host's and sit on the
 //! Social tab, where future settings go (Listen to Conversation's switch and its skills option
 //! are rows there too, the host's). Each setting is only a row of the table below, in the
-//! tab (section) it belongs to; party mode, when it lands, is a host row of Progression of its
-//! own, and requires nothing.
+//! tab (section) it belongs to; party mode is a host row of Social of its own, and
+//! requires nothing.
 //!
 //! **Kept past a lobby.** The options a host chooses for a session (friendly fire, extra
 //! co-op games, who may kill NPCs in conversation, asking before players join) and a player's
@@ -177,18 +177,18 @@ lobby_rows! {
             note: "On: joining a lobby shares the host's quest progress with your character without asking. Off: it does not. Asked until you answer once.",
             default: false,
             requires: []
-        },
-        switch "party-mode" {
-            label: "Party mode",
-            note: "Everyone plays as equals: any player can talk to anyone and move the shared quests on.",
-            default: false,
-            requires: []
         }
     }
     "Social" {
         switch "extra-coop-games" {
             label: "Extra co-op games",
             note: "On: games NVForever adds that the original lacks (Caravan against a player) appear. Off: none do. The host's choice counts for all.",
+            default: false,
+            requires: []
+        },
+        switch "party-mode" {
+            label: "Party mode",
+            note: "Everyone plays as equals: any player can talk to anyone and move the shared quests on.",
             default: false,
             requires: []
         },
@@ -768,7 +768,7 @@ mod tests {
         let keys = |h: &str| SECTIONS.iter().find(|(s, _)| *s == h).map(|(_, k)| k.to_vec()).unwrap();
         assert_eq!(keys("Gameplay"), ["friendly-fire", "kill-in-conversation", "coop-ask"]);
         assert_eq!(keys("Progression"), ["quest-sync"]);
-        assert_eq!(keys("Social"), ["extra-coop-games", "listen", "listen-skills"]);
+        assert_eq!(keys("Social"), ["extra-coop-games", "party-mode", "listen", "listen-skills"]);
         for r in ROWS {
             assert!(SECTIONS.iter().any(|(h, k)| *h == r.section && k.contains(&r.key)), "{} is under its own section", r.key);
         }

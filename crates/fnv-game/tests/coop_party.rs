@@ -29,15 +29,18 @@ const GOODBYE: u32 = 0x931;
 const T_DELIVER: u32 = 0x932;
 const T_CHAT: u32 = 0x933;
 const T_SPEECH: u32 = 0x934;
+const T_REPAIR: u32 = 0x935;
 const I_HELLO: u32 = 0xA01;
 const I_BYE: u32 = 0xA02;
 const I_DELIVER: u32 = 0xA03;
 const I_CHAT: u32 = 0xA04;
 const I_SPEECH: u32 = 0xA05;
+const I_REPAIR: u32 = 0xA06;
 
 const ADD_ITEM: u16 = 0x1002;
 const REMOVE_ITEM: u16 = 0x1052;
 const SET_STAGE: u16 = 0x1039;
+const SHOW_REPAIR_MENU: u16 = 0x117A;
 const GET_ITEM_COUNT: u16 = 47;
 const GET_ACTOR_VALUE: u16 = 14;
 const SPEECH: u32 = 43;
@@ -112,6 +115,8 @@ fn plugin_bytes() -> Vec<u8> {
     // Delivering the key: it is taken from the player, caps are paid, the quest moves on.
     let body = [item_call(REMOVE_ITEM, 2, 1), item_call(ADD_ITEM, 3, 50), set_stage(4, 10)].concat();
     let deliver = unit(0, &body, &[], &[FormId::PLAYER_REF.0, KEY, CASH, QC]);
+    // A repair service: its result opens a menu, on the screen of the game that runs it.
+    let repair = unit(0, &[le16(0x1C), le16(1), st(SHOW_REPAIR_MENU, &le16(0))].concat(), &[], &[FormId::PLAYER_REF.0]);
     let top_level = 2u8;
     let dial = [
         topic(GREETING, "GREETING", topic_type::TOPIC, 0, info(I_HELLO, 0, "Welcome", vec![], unit(0, &[], &[], &[]))),
@@ -119,6 +124,7 @@ fn plugin_bytes() -> Vec<u8> {
         topic(T_DELIVER, "TestDeliver", topic_type::TOPIC, top_level, info(I_DELIVER, 0, "Here is the key", vec![carries(KEY)], deliver)),
         topic(T_CHAT, "TestChat", topic_type::TOPIC, top_level, info(I_CHAT, 0, "Nice weather", vec![], unit(0, &[], &[], &[]))),
         topic(T_SPEECH, "TestSpeech", topic_type::TOPIC, top_level, info(I_SPEECH, 0, "Let me persuade you", vec![speaks_well()], unit(0, &[], &[], &[]))),
+        topic(T_REPAIR, "TestRepair", topic_type::TOPIC, top_level, info(I_REPAIR, 0, "I can repair that", vec![], repair)),
     ]
     .concat();
     let placed = record(b"ACHR", 0, CLERK_REF, &[sub(b"EDID", z("ClerkREF")), sub(b"NAME", u32b(CLERK)), sub(b"DATA", vec![0; 24])]);
@@ -353,6 +359,51 @@ fn the_guests_game_says_the_hosts_lines_asks_for_its_picks_and_takes_the_items()
     guest.party.out.clear();
     guest.end_dialogue();
     assert_eq!(guest.party.out, vec![Request::Leave]);
+}
+
+#[test]
+fn a_pick_the_host_refuses_leaves_the_guests_choices_as_they_were() {
+    let f = fixture();
+    let (mut host, stand_in) = host_with_guest(&f, 100.0);
+    let mut guest = game(&f, true);
+    guest.party.remote = true;
+    guest.start_dialogue(clerk(), None).unwrap();
+    guest.party_reply(open(&mut host, stand_in, &[]));
+    for _ in 0..8 {
+        if guest.dialogue.as_ref().is_some_and(|c| c.line.is_some()) {
+            guest.skip_response();
+        }
+    }
+    let shown = |g: &Game| -> Vec<FormId> { g.dialogue.as_ref().unwrap().choices.iter().map(|c| c.info).collect() };
+    let before = shown(&guest);
+    let at = before.iter().position(|i| *i == FormId(I_CHAT)).unwrap();
+    for why in [Refusal::Busy, Refusal::NotAvailable] {
+        guest.choose(at).unwrap();
+        assert!(shown(&guest).is_empty(), "the list is held while the host answers");
+        guest.party_reply(Reply::refused(why));
+        assert_eq!(shown(&guest), before, "{why:?}: the guest is not left in a talk with no lines");
+        assert!(guest.party.guest.is_some(), "the talk is still open");
+    }
+    // A pick the host does take is answered as always.
+    guest.choose(at).unwrap();
+    let r = host.party_pick(1, Some(stand_in), &items(&[]), at, FormId(I_CHAT));
+    guest.party_reply(r);
+    assert!(guest.dialogue.is_some());
+}
+
+#[test]
+fn a_service_that_would_act_on_the_host_is_not_offered_to_a_guest() {
+    let f = fixture();
+    let (mut host, guest) = host_with_guest(&f, 100.0);
+    assert!(host.party_host_only().contains(&FormId(I_REPAIR)), "its result opens the repair menu");
+    assert!(!host.party_host_only().contains(&FormId(I_CHAT)));
+    let r = open(&mut host, guest, &[]);
+    let offered = choices(&r);
+    assert!(offered.contains(&FormId(I_CHAT)) && !offered.contains(&FormId(I_REPAIR)), "{offered:?}");
+    // Asked for anyway, it is refused and nothing opens on the host's screen.
+    let r = host.party_pick(1, Some(guest), &items(&[]), offered.len(), FormId(I_REPAIR));
+    assert_eq!(r.then, Then::Refused(Refusal::NotAvailable));
+    assert!(host.repair_requests.is_empty());
 }
 
 #[test]

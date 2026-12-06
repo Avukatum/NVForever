@@ -197,11 +197,17 @@ Off, everything above and the guest's limits are as they were.
    own save keeps of it follows that guest's Quest sync choice, as today (a guest with it off talks
    to anyone and moves the host's quests, and its own save takes none of the stages).
 
-**What stays the host's** [design, a first step]: what is not an item or a stage. Conditions on the
-player's skills, perks, karma, factions and reputation, and result scripts on them, read and change
-the host's character. A story NPC's talk is not held for the other players to come near
+**What stays the host's** [design, a first step]: what is not an item, a stage or the character values
+a guest tells (below). Conditions on the player's level, equipment, health and factions, and result
+scripts on them, read and change the host's character. A story NPC's talk is not held for the other players to come near
 (`story_gate`), and the NPC does not turn to the guest. The result script of a line runs when the
 line is picked, not when it has been said.
+
+**Service lines are left out for a guest** [design, a first step]: a doctor's heal and cure and the
+repair, recipe, casino, barber and surgeon menus act on, or open on, the screen of the game that runs
+the line, and the host runs a guest's lines. So they are not offered to a guest in Party mode
+(`Game::party_host_only`), and a pick of one is refused; Trade, Caravan and chips stay the guest's own.
+Running them on the guest's game is a follow-up.
 
 Unit tests: `crates/fnv-game/tests/coop_party.rs`, `engine/nvf-play/src/coop_party.rs`, `lobby.rs`.
 Needs a two-player run to prove: see the pull request.
