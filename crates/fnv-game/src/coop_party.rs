@@ -24,7 +24,10 @@
 //!   skills, karma, perks, reputations: [`Traits`], [`Game::party_set_traits`]) stands for the
 //!   player's the same way, within the game's ranges: a skill check reads the guest's, not the
 //!   host's. Everything else of the host's character (level, equipment, health) is the host's
-//!   and is not swapped: a condition on it reads the host's.
+//!   and is not swapped: a condition on it reads the host's. **Known gap**: a result
+//!   script's change to the guest's karma, reputations or perks is made on the stand-in and
+//!   put back with the swap, so it is lost (it reaches neither character); carrying it back in
+//!   the reply is a follow-up.
 //! - **Trade, Caravan and chips stay on the guest's own game** ([`Game::guest_lines`]): the
 //!   barter menu is the player's own screen. Choosing such a line runs it there as it always
 //!   has and the same choices come back.

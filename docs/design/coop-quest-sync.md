@@ -152,7 +152,7 @@ change what the guest sees there:
 
 ## 7. Party mode: everyone is a party, not guests of the host
 
-[design] The host's lobby choice "Party mode" (a row of the lobby settings page, `lobby_settings.rs`; off by default; "Everyone plays as
+[design] The host's lobby choice "Party mode" (a row on the Social tab of the Lobby menu, `lobby_settings.rs`; off by default; "Everyone plays as
 equals: any player can talk to anyone and move the shared quests on.").
 Off, everything above and the guest's limits are as they were.
 
@@ -208,6 +208,11 @@ repair, recipe, casino, barber and surgeon menus act on, or open on, the screen 
 the line, and the host runs a guest's lines. So they are not offered to a guest in Party mode
 (`Game::party_host_only`), and a pick of one is refused; Trade, Caravan and chips stay the guest's own.
 Running them on the guest's game is a follow-up.
+
+**Known gap** [design, a first step]: a result script's change to the guest's karma, reputations or perks
+(AddPerk, ModReputation and the like) is made on the stand-in character and is put back with the swap, so it is
+lost: it reaches neither the host's character nor the guest's. Items, stages and XP are carried as above. Carrying
+the change back to the guest (a diff of reputations and perks after the script, in the reply) is a follow-up.
 
 Unit tests: `crates/fnv-game/tests/coop_party.rs`, `engine/nvf-play/src/coop_party.rs`, `lobby.rs`.
 Needs a two-player run to prove: see the pull request.

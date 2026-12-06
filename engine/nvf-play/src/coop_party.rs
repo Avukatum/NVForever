@@ -37,9 +37,9 @@ pub const ITEMS_PER_MSG: usize = 100;
 /// a character carries kinds of].
 pub const ITEMS_MAX: usize = 800;
 /// The most lines a [`Msg::Reply`] carries [design: the most one request's answer holds, a chain
-/// of lines being cut at `fnv_game::coop_party::MAX_STEPS`, so a longer one is a malformed
-/// message].
-pub const LINES_MAX: usize = 16;
+/// of lines being cut at `fnv_game::coop_party::MAX_STEPS`, so this is that many; a longer one
+/// is a malformed message, and 32 lines of 8 bytes stay far under the blob's size].
+pub const LINES_MAX: usize = fnv_game::coop_party::MAX_STEPS;
 /// The most choices a [`Msg::Reply`] carries [design: the most one question offers; a longer list
 /// is cut, and a longer one on the wire is a malformed message].
 pub const CHOICES_MAX: usize = 16;
@@ -230,16 +230,28 @@ impl Msg {
             T_LEAVE => Msg::Leave { seq: r.u32()? },
             T_REPLY => {
                 let (seq, kind, why, topic_list) = (r.u32()?, r.u8()?, r.u8()?, r.u8()? != 0);
+                let n = r.u8()? as usize;
+                if n > LINES_MAX {
+                    return None;
+                }
                 let mut lines = Vec::new();
-                for _ in 0..r.u8()? {
+                for _ in 0..n {
                     lines.push((FormId(r.u32()?), FormId(r.u32()?)));
                 }
+                let n = r.u8()? as usize;
+                if n > CHOICES_MAX {
+                    return None;
+                }
                 let mut choices = Vec::new();
-                for _ in 0..r.u8()? {
+                for _ in 0..n {
                     choices.push(get_choice(&mut r)?);
                 }
+                let n = r.u8()? as usize;
+                if n > CHANGES_MAX {
+                    return None;
+                }
                 let mut items = Vec::new();
-                for _ in 0..r.u8()? {
+                for _ in 0..n {
                     items.push((FormId(r.u32()?), r.u32()? as i32));
                 }
                 let then = match kind {
@@ -327,7 +339,8 @@ fn host_talks(g: &mut fnv_game::Game, tables: &mut Tables, party: bool, held: &m
                 if e.0 != seq {
                     *e = (seq, Vec::new(), false);
                 }
-                e.1.extend(entries.into_iter().map(|(i, n)| (FormId(i), n)));
+                let room = ITEMS_MAX.saturating_sub(e.1.len());
+                e.1.extend(entries.into_iter().take(room).map(|(i, n)| (FormId(i), n)));
                 e.2 = last;
             }
             Msg::Stats { stats, perks, reps } => {
@@ -490,6 +503,14 @@ mod tests {
                 assert_eq!(reply.items.len(), CHANGES_MAX);
             }
             other => panic!("{other:?}"),
+        }
+        // A count over the caps on the wire is a malformed message.
+        let empty = Msg::Reply { seq: 1, reply: Reply { lines: vec![], then: Then::Ended, items: vec![] } }.encode();
+        assert!(Msg::decode(&empty).is_some());
+        for (at, max) in [(8, LINES_MAX), (9, CHOICES_MAX), (10, CHANGES_MAX)] {
+            let mut bad = empty.clone();
+            bad[at] = max as u8 + 1;
+            assert!(Msg::decode(&bad).is_none(), "byte {at}");
         }
         let items: Vec<(FormId, i32)> = (0..1000).map(|i| (FormId(i), 1)).collect();
         let msgs = items_msgs(5, &items);
