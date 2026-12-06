@@ -5003,6 +5003,72 @@ The display-value lighting sum (world.md §8) is replaced by linear lighting:
   Saloon frames, with the row on and off).
 - **Screenshots**: before and after, for the owner, still to be taken.
 
+**What each row does under Display lighting and under Physical lighting** (read from the
+code at upstream main a830a2a3d on 2026-12-06; nothing in this table was run or pictured).
+One line for each other graphics row, in the order of the settings page's Graphics tab
+(nvf-settings-layout `SECTIONS`), then the Display tab's picture rows. The Physical column
+says "same" where the row's own code has no branch on Physical lighting (no
+`nvf_assets::authored::physical_pbr()`, no `physical` flag handed on, no `NVF_PHYSICAL_PBR`
+def) and its effect reaches the picture by the same path; "different: how" from the code;
+"not available: why"; "unverified" where the code does not settle it. Two changes apply
+under every row and are not repeated on each line: the light loop itself (this section),
+and the tonemapper, Tony McMapface in place of the display clip (lights.rs:117-123,
+:249-252). Rows that add light before the tonemapper pass through that curve. The passes
+after it see display values under both lightings: sun shafts (shafts.rs:100), heat haze
+(heat_haze.rs:347), the own Bloom and Sharpening (post.rs:336), temporal anti-aliasing
+(taa.rs:108) and the grade (imagespace.rs:158). Not a row: the bounce light volume's hook is
+not installed under Physical lighting (lights.rs:341-346). Left out, not checked: Quality,
+the distance rows, Smooth terrain, the decal limit, occlusion culling, and the World and
+Animation rows.
+
+| Row key | Under Display lighting | Under Physical lighting | Source |
+|---|---|---|---|
+| `sun-shadows` | Bevy's sun cascades, in the display sum's directional term | same: the same cascades in the physical loop (the contact shadow belongs to `ambient-occlusion`) | lights/display_shader.rs:431-434 |
+| `shadow-filter` | the sun's shadow filter, Gaussian unless chosen | same | graphics.rs:1266-1270 |
+| `shadow-resolution` | the sun's and flashlight's map size | same | settings.rs:1432-1450 |
+| `shadow-distance` | the cascades' reach | same | settings.rs:1216; no `physical_pbr()` in its code |
+| `fine-shadows` | cascades reach 1.5 times as far (§3.2) | same | graphics.rs:1287 |
+| `cloud-shadows` | the weather's clouds shade the sun through the sun visibility hook | same: the hook goes into the physical loop too | lights.rs:317; test lights.rs:1076 |
+| `terrain-shadows` | the land shades the sun beyond the cascades, by the same hook | same | lights.rs:317 |
+| `light-shadows` | a lamp's weighted shadow (`SHADOW_STRENGTH` 1.1) can pass under 0; the display sum takes it as it is, the highlight `max(shadow, 0)` | different: the lamp's light and highlight take the weighted shadow as one line, negative values included; 1.1 was set by eye on the display sum (#6215) | lights/display_shader.rs:415-429 against :503-527; light_shadows.rs:1797-1811 |
+| `ambient-occlusion` | occlusion on the display sum's ambient and unshadowed lamps (§3.1); `Rg16Float` texture | different: `Rgba16Float` texture with sky visibility (.b, 0.25 indoors) and the sun's contact shadow (.a); a second, wide denoise stage; its own hook in the physical loop: lamps by the linear multi-bounce fit, the sky's light and reflection by the occlusion times `mix(0.28, 1, sky visibility)`, the contact shadow on the first directional light | ssao.rs:552, :703-725, :1048-1056, :1396-1400; lights.rs:328; ssao_lighting/hook.rs:229-317 |
+| `volumetric-clouds` | clouds lit by the weather's colours in display values (§3.23) | different: lit by the physical sun colour and sky in linear light, the air's haze toward the physical dome, composed as linear light; the mirrored clouds too | volumetric_clouds.rs:2037-2041, :2629, :2647, :2743, :2869; volumetric_clouds_air.rs:81-87; reflection/clouds.rs:105, :125 |
+| `light-shafts` | sun shafts after the tonemapper (§3.7) | same | shafts.rs:100, :147-190 |
+| `heat-haze` | distortion after the tonemapper (§3.15) | same | heat_haze.rs:347 |
+| `desert-haze` | dust in the fog, coloured from the weather's fog and sunlight colours (§3.16) | same in its own code; the fog it is added to takes the physical horizon colour, so whether the two still meet: unverified | haze.rs:535; sky.rs:3003-3007 |
+| `volumetric-light` | the sun's light in the air; sunlit share from the display terms | same: the share is taken of the display terms under both, and the composite has no branch (it reads the picture as display values, see above) | medium_air_light.rs:148-165; medium_air.rs:46-56; medium_air_compose.rs |
+| `volumetric-light-strength` | the air light's strength | same | settings.rs:1822 |
+| `aerial-perspective` | far land toward the weather's sky colours (§3.18) | same in its own code; the fog colour it works with is the physical horizon under this row: the result is unverified | aerial.rs:664; sky.rs:3003-3007 |
+| `night-sky-detail` | twinkling stars, moon glow, moonlit clouds, all in the sky shader (§3.19) | different: none of the three is drawn. Every sky part takes the shader's physical branch, which returns before their code; the clearness that picks it is at least 0.05 whenever this row is on and the display clip is not installed | sky.wesl:303-345 against :347-374; sky.rs:1726-1730, :1615, :1737 |
+| `subsurface-scattering` | not available: needs Physical lighting | its own effect (§3.26) | nvf-assets authored.rs:1583-1585; lights.rs:354-369; nvf-settings-layout lib.rs:1077 |
+| `ssgi` | one bounce added to the linear HDR picture before the tonemapper (§3.27) | same | ssgi.rs:1-15; graphics.rs:1201 |
+| `tonemap-preset` | grading, bloom, post and light multipliers act; a preset's curve (AgX, Blender Filmic) is held on the display clip | different: the curve replaces Tony McMapface; the sky and ambient multipliers also scale the sky's image-based light | tone_presets.rs:124-139, :344-347; lights.rs:125-133 |
+| `bloom` | own bloom after the tonemapper, threshold 0.82, knee 0.12, intensity 0.9 (§3.3) | different with Light glow on: threshold 0.94, knee 0.08, intensity 0.25; with Light glow off: same | post.rs:43-46, :71-77; graphics.rs:1179 |
+| `grade` | the image spaces' grade after the tonemapper | different: outdoors the image space's brightness is set aside; tint, saturation and contrast stay | imagespace.rs:643-649, :781 |
+| `glow` | Bevy's bloom on the HDR view, strength from the image space (§3.11) | different: indoors 0.60 of that strength; with the row off the view stays HDR and eye adaptation keeps running | post.rs:94-96, :254-260; graphics.rs:1201, :1206 |
+| `eye-adaptation` | brightens dark pictures only, meter 10-100 %; needs Light glow | different: a two-way curve (brightens under −6 EV, darkens over −1.2 EV), meter 10-98 %, indoors the image space's Target LUM held to at most the base one; runs with Light glow off (the game's page greys it by both, the launcher by the glow alone) | eye_adapt.rs:185-197, :202-221, :252, :277-279; graphics.rs:1206; settings.rs:1786-1792, :1874-1876 |
+| `neon-glow` | the bright pass on the HDR view where Bright Scale is high | same | graphics.rs:1211-1215; post.rs:331 |
+| `water-reflections` | screen-space reflections on water (§3.8) | same | reflection.rs:722 |
+| `water-mirror` | the reflection camera draws the world for the water (§3.8.1) | different: that camera takes the physical loop and the sky's image-based light like the main view, unless the reflection cube holds the view's map | physical_ibl.rs:677-688 |
+| `water-effects` | caustics, flow and rings (§3.8.2) | same | water.rs:306, :1067; underwater.rs:169; underwater_caustics.rs:181 |
+| `distant-lod` | distant LOD land and object blocks with their own values | different: unflagged blocks take the Physical matte roughness floor and reflectance cap (#6158) | lod.rs:1173-1216, :1274-1281, :1332-1341 |
+| `full-detail` | full models of static scenery past the loaded cells (§3.20) | same: its models take the material values every model takes under this row | nvf-assets nif_spawn.rs:905-933, :1644-1665 |
+| `distant-objects` | models of scenery the LOD leaves out (§3.21) | same | no `physical_pbr()` in distant_objects.rs |
+| `grass` | grass lit by its record's display light weights | different: tuft normals, the canopy shading defs, light weights (1, 1) | grass.rs:583-600; grass.wesl:217-219; nvf-assets nif_material.rs:541-548 |
+| `anisotropic` | 16x in place of 8x | same | settings.rs:1601 |
+| `authored-materials` | pack maps shade surfaces; without a reflection cube the metallic factor is 0 | different: metallic factor 1 with Reflections off too, and the metal hold and gain against the sky's image-based light | nvf-assets authored.rs:822-832; nif_material.rs:438-440, :1112-1114; nif_material.wesl:1276-1282, :1344 |
+| `authored-reflections` | on whenever the row and Authored materials are on; the cube reaches authored materials only | different: on only where the mount has an authored set with an `_orm`; then the cube takes the view's one environment map, the sky's light is not made and every surface takes the flat physical ambient; the cube's sun gain is divided back to display values | reflection_sky.rs:1019-1021, :1187-1189; main.rs:2264-2278; physical_ibl.rs:683-688; lights.rs:288-295 |
+| `terrain-height-blend` | height-based layer blending (§3.12) | same | no `physical_pbr()` in its code; the landscape's own def: terrain.rs:679-681 |
+| `terrain-anti-tiling` | layer anti-tiling (§3.13) | same | as above |
+| `terrain-parallax` | parallax from authored height maps | same | as above |
+| `mesh-terrain-blend` | meshes blend into the land (§3.14) | same | no `physical_pbr()` in mesh_terrain_blend.rs |
+| `distant-lights` | glows of far lamps at night, written for the view's curve (§3.22) | same in its own code; the glows pass Tony McMapface in place of the clip, with no inverse as the sky has: how bright they show is unverified | distant_lights.wesl:36, :201-210; sky.wesl:375 |
+| `hdr-output` | the clip's HDR form (`GAME_HDR`) keeps light above 1 | different: `GAME_HDR` is not installed; the view keeps Tony McMapface. What the expansion then shows: unverified | lights.rs:75, :240-252; hdr.rs:1-15 |
+| `upscaler`, `upscaler-quality`, `dlss-model`, `fsr-library` | temporal upscaling before bloom and the tonemapper | same (the view is HDR under both) | graphics.rs:1201 |
+| `anti-aliasing` | multisampling, FXAA, SMAA or own TAA | same | taa.rs:108 |
+| `sharpen` | sharpening after the tonemapper (§3.4) | same | post.rs:71-77, :336 |
+| `frame-generation`, `frame-generation-frames`, `latency-reduction` | frames made between frames; driver latency | same | no `physical_pbr()` in their code |
+
 
 ### 3.26 Skin, eyes and hair (`subsurface-scattering`; needs `physical-pbr`; off in every preset, #1503)
 
