@@ -10,7 +10,7 @@ In the original:
 
 1. With Gun Runners' Arsenal, open barter with the Gun Runners' Vendortron. Are GRA weapons and mods listed (they are only in `NVDLC05VendorContainerGunRunnersREF` 0x010009F0, owned by `NVDLC05VendortronFaction`)?
 2. The same with Mick (Mick & Ralph's): GRA items from `NVDLC05VendorContainerMickAndRalphREF`, owned by `VFSMick`?
-3. Without any DLC: in a shop whose keeper owns other containers in the same cell (for example a locker or shelf container owned by Chet in the Goodsprings General Store), are their contents in the keeper's barter list?
+3. Without any DLC, Blake at the Crimson Caravan Company: his stand has five containers he owns (XOWN 0x000F1863): ammunition boxes such as `LootAmmoBox10mm` (0x001628AD, 0x001628AE) and first aid boxes such as `LootFirstAidKit` (0x001628B6, 0x001628B7, 0x001628B8). Open each and note its contents (do not take anything), then open his barter list: are those items in it, on top of his merchant container's stock? NVForever now lists them [observed: smoke run of #6193, `barter: 0x000F1866 also sells from 5 owned container(s)`]. If they are not, only faction-owned containers (Allow Sell), or only those of a merchant with no other stock, count.
 4. Console `prid <a container owned by the vendor>`, `moveto player` in another cell (or move the player and the container apart into different cells): is its content still listed?
 
 Report for each: which items the barter list shows, and from which container a bought item disappears.
