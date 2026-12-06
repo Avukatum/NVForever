@@ -85,15 +85,15 @@ pub const MAGIC: [u8; 4] = *b"NVCO";
 /// [`flag::LIGHT`] is set). 156: a player's state carries whether it is in a menu
 /// ([`more_flag::IN_MENU`]); an older host drops it as an unknown bit, so 155 and 156 refuse
 /// each other.
-/// 162: [`more_flag::MELTDOWN`], a state bit that says the player holds Meltdown.
-/// 150: the explosion item (`repl::Blast`, item kind 0x13, both ways).
-/// 159: the host's extra-games choice joins the reliable effects
+/// 150: the explosion item (`repl::Blast`, item kind 0x13, both ways). A game joins only a
+/// host of exactly its own version, so a build with the item and one without it never meet.
+/// 159 adds the host's extra-games choice to the reliable effects
 /// ([`crate::repl::Effect::Games`], tag 9), which an older guest cannot unpack.
-/// A game joins only a host of exactly its own version, so a build with the item and one
-/// without it never meet.
+/// 162: [`more_flag::MELTDOWN`], a state bit that says the player holds Meltdown.
 /// 164: the story page gains a death count ([`crate::progress::StoryEntry::Dead`], tag 3),
 /// which a 162 guest cannot read and would drop the whole page for, quest states included.
-/// 168: the host's lobby settings, every row by key ([`crate::repl::Effect::Lobby`], tag 11).
+/// 168 adds the host's lobby settings, every row by key ([`crate::repl::Effect::Lobby`],
+/// tag 11), which an older guest cannot unpack either.
 /// 169: the party talk's actions (`nvf_play::coop_tables::game::PARTY`, a game rule), which a
 /// 168 guest cannot unpack. The host's Party mode choice itself is the `party-mode` row of the
 /// lobby settings, carried by [`crate::repl::Effect::Lobby`] (tag 11), not an effect of its own.

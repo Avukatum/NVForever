@@ -36,11 +36,15 @@ pub const ITEMS_PER_MSG: usize = 100;
 /// Item kinds a guest's snapshot holds at most ([`ITEMS_PER_MSG`] times 8) [design: more than
 /// a character carries kinds of].
 pub const ITEMS_MAX: usize = 800;
-/// What a [`Msg::Reply`] carries at most: lines, choices and item changes [design: each is the
-/// most one request's answer holds, a chain of lines being cut at
-/// `fnv_game::coop_party::MAX_STEPS`, so a longer one is a malformed message].
+/// The most lines a [`Msg::Reply`] carries [design: the most one request's answer holds, a chain
+/// of lines being cut at `fnv_game::coop_party::MAX_STEPS`, so a longer one is a malformed
+/// message].
 pub const LINES_MAX: usize = 16;
+/// The most choices a [`Msg::Reply`] carries [design: the most one question offers; a longer list
+/// is cut, and a longer one on the wire is a malformed message].
 pub const CHOICES_MAX: usize = 16;
+/// The most item changes a [`Msg::Reply`] carries [design: the most one answer gives or takes; a
+/// longer list is cut, and a longer one on the wire is a malformed message].
 pub const CHANGES_MAX: usize = 32;
 
 /// Whether party mode is on for this game: the lobby row (the host's word for a guest).
