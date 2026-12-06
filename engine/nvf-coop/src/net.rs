@@ -90,6 +90,8 @@ pub const MAGIC: [u8; 4] = *b"NVCO";
 /// 150: the explosion item (`repl::Blast`, item kind 0x13, both ways).
 /// 178: the voice lane, an unreliable kind 32 packet ([`crate::voice`]) beside the reliable
 /// stream.
+/// 164: the story page gains a death count ([`crate::progress::StoryEntry::Dead`], tag 3),
+/// which a 162 guest cannot read and would drop the whole page for, quest states included.
 /// A game joins only a host of exactly its own version, so a build with the item and one
 /// without it never meet.
 pub const VERSION: u8 = 178;
