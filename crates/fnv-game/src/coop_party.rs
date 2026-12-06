@@ -528,6 +528,11 @@ impl Game<'_> {
             let r = g.start_script_dialogue(actor, None);
             if r.is_ok() && g.dialogue.is_some() {
                 g.party_run(&mut lines, 0);
+            } else if let (Ok(info), Some(greeting)) = (&r, g.data.greeting) {
+                // A greeting with the Goodbye flag is just said, no conversation opens
+                // ([`Game::open_dialogue`]): the guest hears that line and the talk is
+                // over, as it is for a player of one game [design].
+                lines.push((greeting, *info));
             }
             r
         });

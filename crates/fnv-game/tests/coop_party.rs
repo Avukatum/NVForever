@@ -103,7 +103,7 @@ fn topic(id: u32, edid: &str, ty: u8, flags: u8, lines: Vec<u8>) -> Vec<u8> {
     [record(b"DIAL", 0, id, &s), group(id.to_le_bytes(), 7, &lines)].concat()
 }
 
-fn plugin_bytes() -> Vec<u8> {
+fn plugin_bytes(hello_flags: u16) -> Vec<u8> {
     let misc = |id: u32, edid: &str| record(b"MISC", 0, id, &[sub(b"EDID", z(edid)), sub(b"DATA", [1i32.to_le_bytes(), 0f32.to_le_bytes()].concat())]);
     let qust = record(
         b"QUST",
@@ -119,7 +119,7 @@ fn plugin_bytes() -> Vec<u8> {
     let repair = unit(0, &[le16(0x1C), le16(1), st(SHOW_REPAIR_MENU, &le16(0))].concat(), &[], &[FormId::PLAYER_REF.0]);
     let top_level = 2u8;
     let dial = [
-        topic(GREETING, "GREETING", topic_type::TOPIC, 0, info(I_HELLO, 0, "Welcome", vec![], unit(0, &[], &[], &[]))),
+        topic(GREETING, "GREETING", topic_type::TOPIC, 0, info(I_HELLO, hello_flags, "Welcome", vec![], unit(0, &[], &[], &[]))),
         topic(GOODBYE, "GOODBYE", topic_type::CONVERSATION, 0, info(I_BYE, info_flag::GOODBYE, "Bye", vec![], unit(0, &[], &[], &[]))),
         topic(T_DELIVER, "TestDeliver", topic_type::TOPIC, top_level, info(I_DELIVER, 0, "Here is the key", vec![carries(KEY)], deliver)),
         topic(T_CHAT, "TestChat", topic_type::TOPIC, top_level, info(I_CHAT, 0, "Nice weather", vec![], unit(0, &[], &[], &[]))),
@@ -148,7 +148,11 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let plugins = vec![Plugin::parse(&plugin_bytes(), "Party.esm".into()).unwrap()];
+    fixture_with(0)
+}
+
+fn fixture_with(hello_flags: u16) -> Fixture {
+    let plugins = vec![Plugin::parse(&plugin_bytes(hello_flags), "Party.esm".into()).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
@@ -519,4 +523,16 @@ fn an_npc_nothing_has_moved_is_where_the_plugin_placed_it() {
     assert!(g.world.peek(clerk()).is_none(), "nothing has touched the clerk");
     let (space, _) = g.space_pos(clerk()).expect("the plugin's placement is its place");
     assert_eq!(space, FormId(CELL));
+}
+
+#[test]
+fn a_greeting_that_only_takes_leave_is_said_to_the_guest_and_ends_the_talk() {
+    // The greeting has the Goodbye flag: the host's own talk would open no conversation,
+    // and a guest heard "nothing to say" for it. It hears the line, and the talk is over.
+    let f = fixture_with(info_flag::GOODBYE);
+    let (mut host, guest) = host_with_guest(&f, 100.0);
+    let r = open(&mut host, guest, &[]);
+    assert_eq!(r.lines, vec![(FormId(GREETING), FormId(I_HELLO))]);
+    assert_eq!(r.then, Then::Ended);
+    assert!(host.party.talks.is_empty() && host.dialogue.is_none());
 }
