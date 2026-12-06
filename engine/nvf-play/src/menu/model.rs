@@ -829,7 +829,8 @@ pub struct Trade {
     /// `2` hidden on player's side, `3` hidden on both) [documented: HideItemBarterEx].
     pub hidden: BTreeMap<FormId, i64>,
     /// Other containers whose goods the merchant sells beside its stock ([`owned_stock`],
-    /// #6167): listed in its column and bought from after the stock. What the player
+    /// #6167: owned by an Allow Sell faction of the merchant's, or by the merchant and moved
+    /// there by a script): listed in its column and bought from after the stock. What the player
     /// sells still goes into [`Trade::stock`].
     pub also_from: Vec<FormId>,
 }
@@ -1145,17 +1146,24 @@ pub fn owned_loose(world: &World<'_>, merchant: FormId) -> Vec<FormId> {
         .collect()
 }
 
-/// The containers besides its stock whose goods a merchant sells: container references
-/// now in the merchant's cell (moved there by a script too) owned by the merchant (its
-/// base or its reference) or by one of `factions` (the merchant's factions with the
-/// Allow Sell flag), the stock and the merchant themselves left out [documented: GECK
-/// Category:Factions, Allow Sell, "vendors of the faction may sell items the faction
-/// owns" (docs/spec-notes/actor-behaviour.md §3); observed: Gun Runners' Arsenal stocks
-/// its vendors only through such containers, owned by the vendor NPC (VFSMick) or by
-/// NVDLC05VendortronFaction (Allow Sell), which its quest script moves beside them,
-/// `fnvtool esm` and `script decompile`, #6167. Hypothesis: the reach is the merchant's
-/// cell, as for [`owned_loose`]; observer check docs/handoff/observer-checks/
-/// 6167-allow-sell-containers.md].
+/// The containers besides its stock whose goods a merchant sells (#6167): container
+/// references now in the merchant's cell, enabled and not deleted, the stock and the
+/// merchant themselves left out, that are
+/// - owned by one of `factions` (the merchant's factions with the Allow Sell flag)
+///   [documented: GECK Category:Factions, Allow Sell, "vendors of the faction may sell
+///   items the faction owns" (docs/spec-notes/actor-behaviour.md §3)]; or
+/// - owned by the merchant (its base or its reference) and in a cell other than the one
+///   the plugin places them in: a script moved them there (MoveTo), as Gun Runners'
+///   Arsenal moves Mick's chest (`NVDLC05VendorContainerMickAndRalphREF`, owned by
+///   VFSMick, placed in the holding cell `NVDLC05VendorChestsCell`) to his shop
+///   [observed: fnvtool on the owner's GunRunnersArsenal.esm, 2026-12-06]. The cell now
+///   is the reference's saved state, so it holds after a save and load.
+///
+/// A container the merchant owns that is still in its authored cell (Blake's stand
+/// boxes) is not sold from: taking from it stays a theft [hypothesis: maintainer decision
+/// 2026-12-06 on #6193, until question 3 of observer check 6167-allow-sell-containers
+/// answers]. The reach, the merchant's cell, is as for [`owned_loose`] [hypothesis: the
+/// same observer check].
 pub fn owned_stock(world: &World<'_>, merchant: FormId, stock: FormId, factions: &[FormId]) -> Vec<FormId> {
     let placed = world.placed;
     let (cell, base) = match world.peek(merchant) {
@@ -1181,8 +1189,10 @@ pub fn owned_stock(world: &World<'_>, merchant: FormId, stock: FormId, factions:
                 None => return false,
             },
         };
-        let owned = owner.is_some_and(|o| o == base || o == merchant || factions.contains(&o));
-        owned && !gone && world.forms.sig(item) == Some(*b"CONT") && world.is_enabled(r).unwrap_or(false)
+        // Moved: its cell now is not the one the plugin places it in.
+        let moved = placed.get(r).is_some_and(|p| p.cell != Some(cell));
+        let sold = owner.is_some_and(|o| factions.contains(&o) || (moved && (o == base || o == merchant)));
+        sold && !gone && world.forms.sig(item) == Some(*b"CONT") && world.is_enabled(r).unwrap_or(false)
     });
     here
 }

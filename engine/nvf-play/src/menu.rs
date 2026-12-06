@@ -484,7 +484,8 @@ pub(crate) fn open_menus(
             info!("menu: barter with {merchant}: stock in {stock}, Barter skill {skill}");
             let sells = vendor_sells(script.as_deref_mut(), &mut sim, merchant);
             let barter_hidden = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| rt.game.barter_hidden_for(merchant)).unwrap_or_default();
-            // Containers the merchant or its Allow Sell factions own in its cell (#6167).
+            // Containers in its cell its Allow Sell factions own, or it owns and a script moved
+            // there (#6167); not its own still where they were placed.
             let factions = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| rt.game.allow_sell_factions(merchant)).unwrap_or_default();
             let also_from = model::owned_stock(&sim.world, merchant, stock, &factions);
             MenuModel::open_barter(&mut sim.world, merchant, stock, model::CAPS, skill, b.discount).and_then(|mut m| {
@@ -493,7 +494,7 @@ pub(crate) fn open_menus(
                 }
                 if !also_from.is_empty() {
                     let list: Vec<String> = also_from.iter().map(|c| c.to_string()).collect();
-                    info!("barter: {merchant} also sells from {} owned container(s): {}", also_from.len(), list.join(", "));
+                    info!("barter: {merchant} also sells from {} container(s): {}", also_from.len(), list.join(", "));
                     m.set_also_from(&mut sim.world, also_from)?;
                 }
                 if let Some(s) = sells {
