@@ -888,7 +888,11 @@ mod tests {
         let s = app.world().resource::<LobbySettings>();
         assert!(ROWS.iter().all(|r| s.is_set(r.key)), "every row came back from the file");
         for r in ROWS {
-            assert_eq!(s.raw_in(ROWS, r.key, false), switch_text(r.default_text() != "1"), "{} kept at its changed value", r.key);
+            let changed = match r.kind {
+                Kind::Choice { names, default } => names.iter().find(|n| **n != default).unwrap().to_string(),
+                _ => switch_text(r.default_text() != "1").to_string(),
+            };
+            assert_eq!(s.raw_in(ROWS, r.key, false), changed, "{} kept at its changed value", r.key);
         }
         let _ = std::fs::remove_dir_all(dir);
     }
