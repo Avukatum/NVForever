@@ -31,11 +31,17 @@
 //! - **Trade, Caravan and chips stay on the guest's own game** ([`Game::guest_lines`]): the
 //!   barter menu is the player's own screen. Choosing such a line runs it there as it always
 //!   has and the same choices come back.
-//! - **Service lines are not run for a guest yet** ([`Game::party_host_only`]): a doctor's heal
-//!   and cure, the repair, recipe, casino, barber and surgeon menus act on, or open on, the
-//!   screen of the game that runs the line, which here is the host's. They are left out of the
-//!   choices a guest is offered, so they never act on the host's player or screen [design].
-//!   Running them guest-side, as [`Game::guest_lines`] are, is a follow-up.
+//! - **A superset of the default** ([`Game::party_add_services`]): what a guest is offered
+//!   without Party mode (trade, Caravan, chips: [`Game::guest_lines`]) stays offered next to
+//!   the host's own choices, and a greeting of the host's that opens no conversation (it takes
+//!   leave, for the host's story) is said and then those are offered
+//!   ([`Game::party_services_talk`]) instead of "nothing to say".
+//! - **Lines that would act on the host are left out** ([`Game::party_host_only`]): a doctor's
+//!   heal and cure, the repair, recipe, casino, barber and surgeon menus act on, or open on, the
+//!   screen of the game that runs the line, which here is the host's, so a guest is not offered
+//!   them [design]. A guest without Party mode is not offered them either on this branch
+//!   (`guest_lines` has trade, Caravan and chips); running a guest's doctor and repair on its
+//!   own game is the guest-services follow-up.
 //! - **The host checks every request** ([`Game::party_open`], [`Game::party_pick`]): the
 //!   NPC is within [`TALK_REACH`] of that guest's actor (a pick: within [`PICK_REACH`], the
 //!   distance a talk may stretch to), nobody else is in a conversation with it, the choice
@@ -310,6 +316,45 @@ impl Game<'_> {
         self.party.host_only.get_or_init(|| host_only_lines(self))
     }
 
+    /// What a guest is offered without Party mode ([`Game::guest_opening`]): the lines of
+    /// [`Game::guest_lines`] (and the way out). Asked on the host's side, where no guest
+    /// filter applies.
+    fn party_default_choices(&mut self, actor: FormId) -> Vec<Choice> {
+        let Some(greeting) = self.data.greeting else { return Vec::new() };
+        let all = self.guest_opening(actor, greeting);
+        self.guest_choices(actor, all)
+    }
+
+    /// Party mode is a superset of the default: the trade, Caravan and chip lines a guest
+    /// is offered without it stay offered in the host's conversation, however the host's
+    /// own lines go (a doctor's greeting for the host's story may list none of them). Added
+    /// before the way out when the open conversation does not offer them.
+    fn party_add_services(&mut self, actor: FormId) {
+        if self.dialogue.as_ref().is_none_or(|c| c.actor != actor) {
+            return;
+        }
+        let lines = self.guest_lines().clone();
+        let extra: Vec<Choice> = self.party_default_choices(actor).into_iter().filter(|c| lines.contains(&c.info)).collect();
+        let Some(c) = self.dialogue.as_mut() else { return };
+        let have: BTreeSet<FormId> = c.choices.iter().map(|ch| ch.info).collect();
+        let at = c.choices.iter().position(|ch| ch.goodbye).unwrap_or(c.choices.len());
+        let extra: Vec<Choice> = extra.into_iter().filter(|e| !have.contains(&e.info)).collect();
+        c.choices.splice(at..at, extra);
+    }
+
+    /// The host's greeting opened no conversation: a guest that can trade, play or change
+    /// chips with the NPC gets the conversation it has without Party mode, run by the host
+    /// so the way out ends it. Nothing is opened when nothing of that is on offer.
+    fn party_services_talk(&mut self, actor: FormId) {
+        let lines = self.guest_lines().clone();
+        let choices = self.party_default_choices(actor);
+        if !choices.iter().any(|c| lines.contains(&c.info)) {
+            return;
+        }
+        let through = self.talker(actor).1;
+        self.dialogue = Some(Conversation { actor, through, line: None, choices, topic_list: true, lines: 0, then: None, ending: false });
+    }
+
     /// Run `f` as guest `guest`'s conversation (`conv`, or none to start one) with that
     /// guest's `items` in the player's place (module notes). The host's own conversation,
     /// items and screen hook are put back after, the events that would show or play the
@@ -528,11 +573,15 @@ impl Game<'_> {
             let r = g.start_script_dialogue(actor, None);
             if r.is_ok() && g.dialogue.is_some() {
                 g.party_run(&mut lines, 0);
+                g.party_add_services(actor);
             } else if let (Ok(info), Some(greeting)) = (&r, g.data.greeting) {
                 // A greeting with the Goodbye flag is just said, no conversation opens
-                // ([`Game::open_dialogue`]): the guest hears that line and the talk is
-                // over, as it is for a player of one game [design].
+                // ([`Game::open_dialogue`]): the guest hears that line, and is offered
+                // what a guest is offered without Party mode (trade, Caravan, chips)
+                // [design: Party mode lifts the default's limit, it does not narrow it].
+                // With none of that, the talk is over, as it is for a player of one game.
                 lines.push((greeting, *info));
+                g.party_services_talk(actor);
             }
             r
         });
@@ -573,6 +622,7 @@ impl Game<'_> {
             match g.choose(index) {
                 Ok(_) => {
                     g.party_run(&mut lines, before);
+                    g.party_add_services(actor);
                     Ok(())
                 }
                 Err(_) => Err(Refusal::NotAvailable),

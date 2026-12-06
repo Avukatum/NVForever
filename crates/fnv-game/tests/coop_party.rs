@@ -30,17 +30,20 @@ const T_DELIVER: u32 = 0x932;
 const T_CHAT: u32 = 0x933;
 const T_SPEECH: u32 = 0x934;
 const T_REPAIR: u32 = 0x935;
+const T_TRADE: u32 = 0x936;
 const I_HELLO: u32 = 0xA01;
 const I_BYE: u32 = 0xA02;
 const I_DELIVER: u32 = 0xA03;
 const I_CHAT: u32 = 0xA04;
 const I_SPEECH: u32 = 0xA05;
 const I_REPAIR: u32 = 0xA06;
+const I_TRADE: u32 = 0xA07;
 
 const ADD_ITEM: u16 = 0x1002;
 const REMOVE_ITEM: u16 = 0x1052;
 const SET_STAGE: u16 = 0x1039;
 const SHOW_REPAIR_MENU: u16 = 0x117A;
+const SHOW_BARTER_MENU: u16 = 0x1173;
 const GET_ITEM_COUNT: u16 = 47;
 const GET_ACTOR_VALUE: u16 = 14;
 const SPEECH: u32 = 43;
@@ -103,7 +106,7 @@ fn topic(id: u32, edid: &str, ty: u8, flags: u8, lines: Vec<u8>) -> Vec<u8> {
     [record(b"DIAL", 0, id, &s), group(id.to_le_bytes(), 7, &lines)].concat()
 }
 
-fn plugin_bytes(hello_flags: u16) -> Vec<u8> {
+fn plugin_bytes(hello_flags: u16, trade: bool) -> Vec<u8> {
     let misc = |id: u32, edid: &str| record(b"MISC", 0, id, &[sub(b"EDID", z(edid)), sub(b"DATA", [1i32.to_le_bytes(), 0f32.to_le_bytes()].concat())]);
     let qust = record(
         b"QUST",
@@ -117,6 +120,9 @@ fn plugin_bytes(hello_flags: u16) -> Vec<u8> {
     let deliver = unit(0, &body, &[], &[FormId::PLAYER_REF.0, KEY, CASH, QC]);
     // A repair service: its result opens a menu, on the screen of the game that runs it.
     let repair = unit(0, &[le16(0x1C), le16(1), st(SHOW_REPAIR_MENU, &le16(0))].concat(), &[], &[FormId::PLAYER_REF.0]);
+    // A vendor's trade: its result opens the barter menu, which a guest runs on its own game.
+    let barter = unit(0, &[le16(0x1C), le16(1), st(SHOW_BARTER_MENU, &le16(0))].concat(), &[], &[FormId::PLAYER_REF.0]);
+    let trade_topic = if trade { topic(T_TRADE, "TestTrade", topic_type::TOPIC, 2, info(I_TRADE, 0, "Let's trade", vec![], barter)) } else { Vec::new() };
     let top_level = 2u8;
     let dial = [
         topic(GREETING, "GREETING", topic_type::TOPIC, 0, info(I_HELLO, hello_flags, "Welcome", vec![], unit(0, &[], &[], &[]))),
@@ -125,6 +131,7 @@ fn plugin_bytes(hello_flags: u16) -> Vec<u8> {
         topic(T_CHAT, "TestChat", topic_type::TOPIC, top_level, info(I_CHAT, 0, "Nice weather", vec![], unit(0, &[], &[], &[]))),
         topic(T_SPEECH, "TestSpeech", topic_type::TOPIC, top_level, info(I_SPEECH, 0, "Let me persuade you", vec![speaks_well()], unit(0, &[], &[], &[]))),
         topic(T_REPAIR, "TestRepair", topic_type::TOPIC, top_level, info(I_REPAIR, 0, "I can repair that", vec![], repair)),
+        trade_topic,
     ]
     .concat();
     let placed = record(b"ACHR", 0, CLERK_REF, &[sub(b"EDID", z("ClerkREF")), sub(b"NAME", u32b(CLERK)), sub(b"DATA", vec![0; 24])]);
@@ -148,11 +155,11 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    fixture_with(0)
+    fixture_with(0, false)
 }
 
-fn fixture_with(hello_flags: u16) -> Fixture {
-    let plugins = vec![Plugin::parse(&plugin_bytes(hello_flags), "Party.esm".into()).unwrap()];
+fn fixture_with(hello_flags: u16, trade: bool) -> Fixture {
+    let plugins = vec![Plugin::parse(&plugin_bytes(hello_flags, trade), "Party.esm".into()).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
@@ -529,10 +536,55 @@ fn an_npc_nothing_has_moved_is_where_the_plugin_placed_it() {
 fn a_greeting_that_only_takes_leave_is_said_to_the_guest_and_ends_the_talk() {
     // The greeting has the Goodbye flag: the host's own talk would open no conversation,
     // and a guest heard "nothing to say" for it. It hears the line, and the talk is over.
-    let f = fixture_with(info_flag::GOODBYE);
+    let f = fixture_with(info_flag::GOODBYE, false);
     let (mut host, guest) = host_with_guest(&f, 100.0);
     let r = open(&mut host, guest, &[]);
     assert_eq!(r.lines, vec![(FormId(GREETING), FormId(I_HELLO))]);
     assert_eq!(r.then, Then::Ended);
     assert!(host.party.talks.is_empty() && host.dialogue.is_none());
+}
+
+#[test]
+fn a_party_guest_keeps_the_trade_a_default_guest_has_when_the_hosts_greeting_takes_leave() {
+    // The host's greeting only takes leave (a story the guest has no part in), and the NPC
+    // trades. A guest without Party mode is offered the trade; Party mode must offer it too.
+    let f = fixture_with(info_flag::GOODBYE, true);
+    let mut default_guest = game(&f, true);
+    assert!(default_guest.guest_lines().contains(&FormId(I_TRADE)));
+    assert!(default_guest.start_dialogue(clerk(), None).is_ok(), "the default guest can trade");
+    let default_offered: Vec<FormId> = default_guest.dialogue.as_ref().unwrap().choices.iter().map(|c| c.info).collect();
+    assert!(default_offered.contains(&FormId(I_TRADE)) && !default_offered.contains(&FormId(I_CHAT)) && !default_offered.contains(&FormId(I_DELIVER)), "{default_offered:?}");
+
+    let (mut host, guest) = host_with_guest(&f, 100.0);
+    let r = open(&mut host, guest, &[]);
+    assert_ne!(r.then, Then::Refused(Refusal::NothingToSay), "not nothing to say");
+    assert_eq!(r.lines, vec![(FormId(GREETING), FormId(I_HELLO))], "the greeting is said");
+    let offered = choices(&r);
+    assert!(offered.contains(&FormId(I_TRADE)) && offered.contains(&FormId(I_BYE)), "{offered:?}");
+    assert!(host.dialogue.is_none(), "the host's own screen is not in a conversation");
+    // The way out ends it.
+    let bye = offered.iter().position(|i| *i == FormId(I_BYE)).unwrap();
+    let r = host.party_pick(1, Some(guest), &items(&[]), bye, FormId(I_BYE));
+    assert_eq!(r.then, Then::Ended);
+    assert!(host.party.talks.is_empty() && host.dialogue.is_none());
+}
+
+#[test]
+fn a_party_guest_gets_quest_topics_and_the_trade_together_and_a_default_guest_only_the_trade() {
+    let f = fixture_with(0, true);
+    let (mut host, guest) = host_with_guest(&f, 100.0);
+    let offered = choices(&open(&mut host, guest, &[(KEY, 1)]));
+    for want in [I_DELIVER, I_CHAT, I_TRADE, I_BYE] {
+        assert!(offered.contains(&FormId(want)), "{want:X} in {offered:X?}");
+    }
+    // The trade is still on offer after another line is picked.
+    let at = offered.iter().position(|i| *i == FormId(I_CHAT)).unwrap();
+    let r = host.party_pick(1, Some(guest), &items(&[(KEY, 1)]), at, FormId(I_CHAT));
+    assert!(choices(&r).contains(&FormId(I_TRADE)));
+    // Without Party mode: the trade, no quest topics.
+    let mut default_guest = game(&f, true);
+    assert!(default_guest.start_dialogue(clerk(), None).is_ok());
+    let default_offered: Vec<FormId> = default_guest.dialogue.as_ref().unwrap().choices.iter().map(|c| c.info).collect();
+    assert!(default_offered.contains(&FormId(I_TRADE)), "{default_offered:?}");
+    assert!(!default_offered.contains(&FormId(I_CHAT)) && !default_offered.contains(&FormId(I_DELIVER)), "{default_offered:?}");
 }
