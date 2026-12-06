@@ -670,19 +670,22 @@ fn an_npc_with_no_line_for_the_guest_still_trades_with_it() {
 }
 
 #[test]
-fn a_talking_activator_is_served_through_its_talking_actor() {
-    // An intercom speaks through the clerk: the conversation is the clerk's (a Goodbye greeting
-    // through an activator opens a conversation too, so no speech is left on the host), and the
-    // services are offered on it.
+fn a_talking_activator_is_served_and_picked_through_where_the_guest_stands() {
+    // An intercom speaks through a clerk who stands far from it: the guest stands at the
+    // intercom, so the reach of a pick is the intercom's, not the clerk's.
     let f = fixture_opts(Opts { trade: true, intercom: true, ..Opts::default() });
     let (mut host, guest) = host_with_guest(&f, 100.0);
     host.world.get(FormId(TACT_REF)).unwrap().cell = Some(FormId(CELL));
+    host.world.get(clerk()).unwrap().pos = [5000.0, 0.0, 0.0];
     let e = host.extra.entry(FormId(TACT_REF)).or_default();
     e.talking_actor = Some(clerk());
     e.talking_actor_set = true;
     assert_eq!(host.talker(FormId(TACT_REF)), (clerk(), Some(FormId(TACT_REF))));
     let r = host.party_open(1, Some(guest), &items(&[]), FormId(TACT_REF));
     let offered = choices(&r);
-    assert!(offered.contains(&FormId(I_TRADE)), "{offered:?}");
-    assert!(host.speech.is_empty(), "the clerk's greeting is not left on the host");
+    assert!(offered.contains(&FormId(I_TRADE)) && offered.contains(&FormId(I_CHAT)), "{offered:?}");
+    let at = offered.iter().position(|i| *i == FormId(I_CHAT)).unwrap();
+    let r = host.party_pick(1, Some(guest), &items(&[]), at, FormId(I_CHAT));
+    assert_ne!(r.then, Then::Refused(Refusal::OutOfReach), "the clerk is far, the intercom is where the guest is");
+    assert!(choices(&r).contains(&FormId(I_TRADE)), "the trade is still on offer after a pick");
 }

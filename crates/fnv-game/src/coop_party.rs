@@ -620,7 +620,7 @@ impl Game<'_> {
     /// the line cannot be said now with the guest's items.
     pub fn party_pick(&mut self, guest: u8, at: Option<FormId>, items: &BTreeMap<FormId, i32>, index: usize, info: FormId) -> Reply {
         let Some(talk) = self.party.talks.get(&guest).cloned() else { return Reply::refused(Refusal::NoTalk) };
-        let place = self.talker(talk.conv.actor).1.unwrap_or(talk.speaker);
+        let place = talk.conv.through.unwrap_or(talk.speaker);
         if let Err(why) = self.party_reach(guest, at, place, PICK_REACH) {
             self.party.talks.remove(&guest);
             return Reply::refused(why);
