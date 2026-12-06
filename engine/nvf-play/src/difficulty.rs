@@ -96,9 +96,13 @@ impl Plugin for DifficultyPlugin {
             },
             ChoiceList { names: |_| names(), chosen: |_| level().name().to_string(), pick: |_, n| take_level(n), save: |_| level().name().to_string(), load: |_, t| take_level(t), ask_keep: false },
         );
-        // While the lobby's lock is on, the player's own rows show it and change nothing.
-        for key in ["difficulty", "difficulty-player-damage", "difficulty-npc-damage", "difficulty-kill-xp"] {
-            crate::settings::set_disabled_status(app, key, |w| w.get_resource::<crate::lobby_settings::LobbySettings>().and_then(|l| l.difficulty_lock()).map(|_| LOCKED));
+        // While the lobby's lock is on, the player's own rows show it and change nothing. The
+        // exception is the host's own three Custom rows while the lock is Custom: they are the
+        // numbers it sends, so the host can still change them (they show while its own level is
+        // Custom).
+        crate::settings::set_disabled_status(app, "difficulty", |w| lock_of(w, false));
+        for key in ["difficulty-player-damage", "difficulty-npc-damage", "difficulty-kill-xp"] {
+            crate::settings::set_disabled_status(app, key, |w| lock_of(w, true));
         }
         // In a game, the note names the load order's own multipliers (module notes).
         crate::settings::set_note_now(app, "difficulty", levels_note_now);
@@ -138,6 +142,15 @@ impl Plugin for DifficultyPlugin {
 
 /// Why the player's own difficulty rows cannot be changed while the lobby's lock is on.
 const LOCKED: &str = "The lobby's difficulty lock is on.";
+
+/// The disabled status of a difficulty row under the lobby's lock: the lock's own words, but
+/// not for the host's three Custom rows (`custom_numbers`) while the lock is Custom.
+fn lock_of(w: &World, custom_numbers: bool) -> Option<&'static str> {
+    let l = w.get_resource::<crate::lobby_settings::LobbySettings>()?;
+    let (level, _) = l.difficulty_lock()?;
+    let hosts_numbers = custom_numbers && level == fnv_game::difficulty::Difficulty::Custom && l.host().is_none();
+    (!hosts_numbers).then_some(LOCKED)
+}
 
 /// The Difficulty row's note: every level's multipliers, as the original's masters give them
 /// (`fnv_game::difficulty`: the damage defaults, FalloutNV.esm's kill XP of 1 at every level).
@@ -228,6 +241,28 @@ fn sync(mut script: Option<ResMut<ScriptState>>, lobby: Option<Res<crate::lobby_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The lobby's lock greys the player's own rows, but the host keeps its three Custom rows
+    /// while the lock is Custom (they are what it sends); a guest's stay greyed.
+    #[test]
+    fn the_host_keeps_its_custom_rows_while_the_lock_is_custom() {
+        let mut world = World::new();
+        let mut l = crate::lobby_settings::LobbySettings::default();
+        l.set_session(true);
+        assert!(l.set_own("difficulty-lock", "Hard"));
+        world.insert_resource(l.clone());
+        assert_eq!(lock_of(&world, false), Some(LOCKED));
+        assert_eq!(lock_of(&world, true), Some(LOCKED), "a level lock: the Custom rows are greyed too");
+        assert!(l.set_own("difficulty-lock", "Custom"));
+        world.insert_resource(l.clone());
+        assert_eq!(lock_of(&world, false), Some(LOCKED), "the level row is the lock's");
+        assert_eq!(lock_of(&world, true), None, "the host's own numbers stay editable");
+        l.set_host(Some(vec![("difficulty-lock".into(), "Custom".into()), (crate::lobby_settings::CUSTOM_KEY.into(), "1,1,1".into())]));
+        world.insert_resource(l);
+        assert_eq!(lock_of(&world, true), Some(LOCKED), "a guest's are greyed");
+        world.insert_resource(crate::lobby_settings::LobbySettings::default());
+        assert_eq!(lock_of(&world, false), None, "no session, no lock");
+    }
 
     #[test]
     fn the_sliders_reach_50_to_300_percent_in_fives() {
