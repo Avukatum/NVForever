@@ -651,8 +651,19 @@ in the 5C captures (layer5-captures.md §5) unless tagged:
 
   Applying the observed result to other Start Game Enabled quests, including the
   installed MCM quest in #3916, remains [hypothesis]. NVForever leaves a stopped Start
-  Game Enabled quest stopped on reset [design]. Original-game behavior for that case
-  remains open in the
+  Game Enabled quest stopped on reset [design]. **The original restarts it**
+  [observed: capture o36e_reset_stopped_3916, 2026-12-06, from `coc
+  GSProspectorSaloonInterior`]: `StopQuest` on `VDeadSea` and `VFreeformGoodsprings`
+  read 0 at once, 2 and 62 loops later; an external `ResetQuest` on each then read 1
+  immediately, and 2, 62 and 362 loops later.
+
+  ```text
+  PROBE|r1_stopped_f62|vdeadsea=0 vffgs=0
+  PROBE|r2_reset_imm|vdeadsea=1 vffgs=1
+  PROBE|r3_after_f362|vdeadsea=1 vffgs=1
+  ```
+
+  The MCM case stays open in the
   [external reset observer check](../handoff/observer-checks/3916-external-reset-quest.md).
   MCM Extender's
   `OnPauseMenuClose.gek` resets the Start Game Enabled quest `MCM` (`docs/spec-notes/mcm.md`
@@ -855,7 +866,11 @@ test checks the name against `functions.json`). Dispatch is by opcode only.
   Get/SetScale, GetLockLevel, GetInCellParam, GetContainer, SetMinimalUse,
   Set/IsInCriticalStage, Set/GetBroadcastState, SetTalkingActivatorActor); inventories
   (RemoveAllTypedItems, AddItemHealthPercent, Mod/SetWeaponHealthPerc, IsWeaponInList,
-  IsWeaponSkillType, ResetInventory, GetContainerInventoryCount, SetItemValue,
+  IsWeaponSkillType, ResetInventory, GetContainerInventoryCount (counts distinct
+  non-zero item entries like `GetNumItems`, not summed stack quantities
+  [observed: 2026-11-25, Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 (5730), 10 official base masters, GSDocMitchellHouse (0x00103DF9), isolated clean-room staging (read-only PrintToConsole; zero writes to game install or Saves), committed catalog `tools/capture/nvse/catalogs/wave6d9_dialogue_quests_containers_barter.json`, `w6d9_32_container_invcount_numitems_invobj_and_allitems`:
+  `PROBE|w6d9_32_container_invcount_numitems_invobj_and_allitems|0(cic=0,num=0)|1(cic=3,num=3)|ord(0000000F,00015169,0000434F,o3=0,neg=0)|arr(all=3,w40=1,a47=1,refs=3)`;
+  no DLL, PDB, or third-party source consulted]), SetItemValue,
   SetQuestObject); magic (AddSpell, RemoveSpell, CastImmediateOnSelf, Dispel,
   DispelAllSpells, IsSpellTarget, HasMagicEffect, ScriptEffectElapsedSeconds); actors
   and factions (IsChild, GetIsCreatureType, SetEssential, SetActorRefEssential,
@@ -1226,6 +1241,10 @@ quests ran, §10.1–10.2]. Which pack box opens first varies in the game; here 
 quests run in FormID order, 5 s (their quest delay 0) after the game starts: Classic,
 Mercenary, Caravan, Tribal. In the game the next box came 0.45–1.4 s after a close
 [observed, §10.2]; here 1 frame (they were all due) — a difference.
+
+[design, #5265] NVForever's Pip-Boy is an exception to the queueing rule above.
+A scripted message can open over the current page and own its input while the page
+stays open. See [message-menu.md §4](message-menu.md#4-what-nvforever-does).
 
 **Dialogue lines** (`Game::say`, `Game::speech`). `speaker.SayTo target topic` and
 `speaker.Say topic` say the topic's first line the speaker can say. SayTo's

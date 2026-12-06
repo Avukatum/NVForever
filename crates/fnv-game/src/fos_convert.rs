@@ -1,7 +1,7 @@
-//! Clean-room offline `.fos` -> `.nvfsave` save converter (docs/design/save-load.md,
+//! Clean-room `.fos` -> `.nvfsave` save converter (docs/design/save-load.md,
 //! docs/spec-notes/save-files.md).
 //!
-//! The NVForever runtime never reads or writes `.fos` files directly. This module builds a
+//! Used by the in-game import actions and the offline CLI. This module builds a
 //! real Layer 4 [`fnv_sim::World`] + Layer 5 [`Game`] from the loaded plugin order and the
 //! documented/observed state decoded by [`fnv_save::fos`], validates the resulting
 //! [`GameSnapshot`], and emits a standard `NVFSAVE\0` v1 header, optional PNG thumbnail,
@@ -745,6 +745,17 @@ pub fn convert_fos_with_cosave(
         map_id(id)
     };
 
+    // 4a. The quests a new game starts ("Start game enabled") run unless the save says
+    // otherwise: a quest record carries its flags only when they changed, and 446 of the
+    // 467 quest records of a vanilla save on the Strip carry none, its dialogue quests
+    // among them, which the original was running [observed: the owner's nvfstrip.fos,
+    // issue #5686: converted without this, Isaac, Simon and Veronica offered only
+    // Goodbye]. A quest the player's game stopped has its flags, running bit clear.
+    let start: Vec<FormId> = data.quests.values().filter(|q| q.start_enabled()).map(|q| q.form).collect();
+    for q in start {
+        g.quest(q).running = true;
+    }
+
     // 4. Quests (flags, delay, stages, objectives, script variables).
     for qres in fos.quests() {
         let Ok(q) = qres else {
@@ -1217,7 +1228,7 @@ pub fn convert_fos_with_cosave(
                 if !inactive {
                     if let Some(ref mut c) = change {
                         if c.kind == ChangeKind::Modifier {
-                            g.hold_modifier(FormId::PLAYER_REF, c);
+                            g.hold_modifier(FormId::PLAYER_REF, c, None);
                         }
                     }
                 }
