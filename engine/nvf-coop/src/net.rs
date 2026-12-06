@@ -1504,6 +1504,10 @@ impl Session {
 
     /// Note an event for the game (module notes: bounded).
     fn push_event(&mut self, e: Event) {
+        // A player that left starts its voice frames from the start when it comes back.
+        if let Event::Left(id) = &e {
+            self.voice_in.forget(*id);
+        }
         if let Event::State { id, .. } | Event::Look { id, .. } = &e {
             let (id, state) = (*id, matches!(e, Event::State { .. }));
             // The same player's last one still waiting, unless something else about the
@@ -1599,6 +1603,8 @@ impl Session {
                     let back = std::mem::take(&mut p.lost);
                     self.last_names = None;
                     self.guard.forget(id);
+                    // Its voice frames number from a new random start too.
+                    self.voice_in.forget(id);
                     self.push_event(Event::RelReset { id });
                     if back {
                         self.push_event(Event::Back(id));
@@ -3821,6 +3827,19 @@ mod tests {
         assert!(host.heard.len() <= TRAFFIC_ADDRS && host.sent.borrow().len() <= TRAFFIC_ADDRS);
         assert!(host.heard.contains_key(&addr(2)));
         assert!(host.traffic().iter().any(|t| t.id == 1 && t.heard > 0 && t.sent > 0));
+    }
+
+    /// A player that left and comes back numbers its voice frames from a new start: the
+    /// order check forgets it with its Left event, so frames a low number are not dropped as late.
+    #[test]
+    fn a_player_that_left_is_heard_again_from_a_new_start() {
+        let (h, _) = pair(addr(1), addr(2));
+        let mut s = Session::host_on(Box::new(h), Box::new(secret()));
+        let now = Instant::now();
+        assert!(s.voice_in.take(1, 60_000, now));
+        assert!(!s.voice_in.take(1, 5, now), "an older number is late");
+        s.push_event(Event::Left(1));
+        assert!(s.voice_in.take(1, 5, now), "after Left the run starts again");
     }
 
     /// A game that takes no events keeps a bounded backlog of voice, the oldest dropped first,
