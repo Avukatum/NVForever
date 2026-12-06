@@ -31,6 +31,8 @@ const T_CHAT: u32 = 0x933;
 const T_SPEECH: u32 = 0x934;
 const T_REPAIR: u32 = 0x935;
 const T_TRADE: u32 = 0x936;
+const TACT_BASE: u32 = 0x940;
+const TACT_REF: u32 = 0x340;
 const T_ASK: u32 = 0x937;
 const T_YES: u32 = 0x938;
 const I_HELLO: u32 = 0xA01;
@@ -120,10 +122,12 @@ struct Opts {
     submenu: bool,
     /// The greeting is for whoever carries the key: no one else is greeted at all.
     hello_needs_key: bool,
+    /// An intercom (a talking activator) beside the clerk.
+    intercom: bool,
 }
 
 fn plugin_bytes(o: Opts) -> Vec<u8> {
-    let Opts { hello_flags, trade, submenu, hello_needs_key } = o;
+    let Opts { hello_flags, trade, submenu, hello_needs_key, intercom } = o;
     let misc = |id: u32, edid: &str| record(b"MISC", 0, id, &[sub(b"EDID", z(edid)), sub(b"DATA", [1i32.to_le_bytes(), 0f32.to_le_bytes()].concat())]);
     let qust = record(
         b"QUST",
@@ -163,12 +167,15 @@ fn plugin_bytes(o: Opts) -> Vec<u8> {
     .concat();
     let placed = record(b"ACHR", 0, CLERK_REF, &[sub(b"EDID", z("ClerkREF")), sub(b"NAME", u32b(CLERK)), sub(b"DATA", vec![0; 24])]);
     let cell = record(b"CELL", 0, CELL, &[sub(b"EDID", z("ClerkCell"))]);
-    let children = group(CELL.to_le_bytes(), 6, &group(CELL.to_le_bytes(), 9, &placed));
+    let intercom_ref = if intercom { record(b"REFR", 0, TACT_REF, &[sub(b"EDID", z("IntercomREF")), sub(b"NAME", u32b(TACT_BASE)), sub(b"DATA", vec![0; 24])]) } else { Vec::new() };
+    let tact = if intercom { top(b"TACT", &record(b"TACT", 0, TACT_BASE, &[sub(b"EDID", z("Intercom"))])) } else { Vec::new() };
+    let children = group(CELL.to_le_bytes(), 6, &group(CELL.to_le_bytes(), 9, &[placed, intercom_ref].concat()));
     [
         tes4(),
         top(b"MISC", &[misc(KEY, "TestKey"), misc(CASH, "TestCash")].concat()),
         top(b"NPC_", &npc),
         top(b"QUST", &qust),
+        tact,
         top(b"DIAL", &dial),
         top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[cell, children].concat()))),
     ]
@@ -660,4 +667,22 @@ fn an_npc_with_no_line_for_the_guest_still_trades_with_it() {
     let f = fixture_opts(Opts { hello_needs_key: true, ..Opts::default() });
     let (mut host, guest) = host_with_guest(&f, 100.0);
     assert_eq!(open(&mut host, guest, &[]).then, Then::Refused(Refusal::NothingToSay));
+}
+
+#[test]
+fn a_talking_activator_is_served_through_its_talking_actor() {
+    // An intercom speaks through the clerk: the conversation is the clerk's (a Goodbye greeting
+    // through an activator opens a conversation too, so no speech is left on the host), and the
+    // services are offered on it.
+    let f = fixture_opts(Opts { trade: true, intercom: true, ..Opts::default() });
+    let (mut host, guest) = host_with_guest(&f, 100.0);
+    host.world.get(FormId(TACT_REF)).unwrap().cell = Some(FormId(CELL));
+    let e = host.extra.entry(FormId(TACT_REF)).or_default();
+    e.talking_actor = Some(clerk());
+    e.talking_actor_set = true;
+    assert_eq!(host.talker(FormId(TACT_REF)), (clerk(), Some(FormId(TACT_REF))));
+    let r = host.party_open(1, Some(guest), &items(&[]), FormId(TACT_REF));
+    let offered = choices(&r);
+    assert!(offered.contains(&FormId(I_TRADE)), "{offered:?}");
+    assert!(host.speech.is_empty(), "the clerk's greeting is not left on the host");
 }

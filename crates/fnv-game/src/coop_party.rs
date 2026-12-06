@@ -355,13 +355,12 @@ impl Game<'_> {
     /// The host's greeting opened no conversation: a guest that can trade, play or change
     /// chips with the NPC gets the conversation it has without Party mode, run by the host
     /// so the way out ends it. Nothing is opened when nothing of that is on offer.
-    fn party_services_talk(&mut self, actor: FormId) {
+    fn party_services_talk(&mut self, actor: FormId, through: Option<FormId>) {
         let lines = self.guest_lines().clone();
         let choices = self.party_default_choices(actor);
         if !choices.iter().any(|c| lines.contains(&c.info)) {
             return;
         }
-        let through = self.talker(actor).1;
         self.dialogue = Some(Conversation { actor, through, line: None, choices, topic_list: true, lines: 0, then: None, ending: false });
     }
 
@@ -583,7 +582,7 @@ impl Game<'_> {
             let r = g.start_script_dialogue(actor, None);
             if r.is_ok() && g.dialogue.is_some() {
                 g.party_run(&mut lines, 0);
-                g.party_add_services(actor, false);
+                g.party_add_services(speaker, false);
             } else if let (Ok(info), Some(greeting)) = (&r, g.data.greeting) {
                 // A greeting with the Goodbye flag is just said, no conversation opens
                 // ([`Game::open_dialogue`]): the guest hears that line, and is offered
@@ -595,14 +594,14 @@ impl Game<'_> {
                 // own game started for it is finished here (its end script, unless Run
                 // Immediately ran it) and taken away, so the host and the guest's game do not
                 // hear it a second time.
-                if let Some(k) = g.speech.iter().position(|s| s.speaker == actor && s.info == *info && !s.remote) {
+                if let Some(k) = g.speech.iter().position(|s| s.speaker == speaker && s.info == *info && !s.remote) {
                     g.end_line(k);
                 }
-                g.party_services_talk(actor);
+                g.party_services_talk(speaker, through);
             } else if r.is_err() && g.party_could_talk(actor) {
                 // No line to say to this player: the guest still has the trade it would
                 // have without Party mode (`Game::guest_opening`).
-                g.party_services_talk(actor);
+                g.party_services_talk(speaker, through);
             }
             r
         });

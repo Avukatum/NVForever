@@ -96,13 +96,15 @@ const K_NEEDED: u8 = 1;
 const K_HAVE: u8 = 2;
 const K_SKILL: u8 = 4;
 
-/// The choices a message holds: at most [`CHOICES_MAX`], and when the list is longer the
-/// way out at its end is kept, with the middle cut.
+/// The choices a message holds: at most [`CHOICES_MAX`]. When the list is longer the middle
+/// is cut and its end kept: the way out and the few entries before it (the host adds a guest's
+/// trade and the like just before the way out), whichever way the way out is marked.
 fn cut_choices(choices: &[Choice]) -> Vec<Choice> {
     if choices.len() <= CHOICES_MAX {
         return choices.to_vec();
     }
-    let tail = choices.iter().rev().take_while(|c| c.goodbye).count().min(CHOICES_MAX / 2);
+    let ways_out = choices.iter().rev().take_while(|c| c.goodbye).count();
+    let tail = (ways_out + CHOICES_MAX / 4).min(CHOICES_MAX / 2);
     let mut out = choices[..CHOICES_MAX - tail].to_vec();
     out.extend_from_slice(&choices[choices.len() - tail..]);
     out
@@ -489,6 +491,8 @@ mod tests {
         let cut = cut_choices(&list);
         assert_eq!(cut.len(), CHOICES_MAX);
         assert!(cut.last().unwrap().goodbye && cut.last().unwrap().info == FormId(119));
+        // The entries just before the way out (a guest's trade) are kept with it.
+        assert!(cut.iter().any(|c| c.info == FormId(118)) && cut.iter().any(|c| c.info == FormId(116)));
         assert_eq!(cut[0].info, FormId(100));
         assert_eq!(cut_choices(&list[..5]).len(), 5);
     }
