@@ -344,6 +344,8 @@ pub(super) fn host_rules(open: Open) -> Actions {
     // [design: a request is a few messages (its items, then the ask); a talk's picks come a
     // few seconds apart.]
     a.register(game::PARTY, Rate { burst: 16.0, per_sec: 8.0 }, Box::new(Party));
+    // The co-op matches' asks (`super::matches`).
+    super::matches::register(&mut a);
     a
 }
 
