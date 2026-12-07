@@ -1477,6 +1477,15 @@ each part marked by a comment starting `NVForever`:
   (`nvf_list_pool`, half the compile pool's default threads), which builds each inside a
   validation error scope. For the JSON of the recipes the crate depends on `serde` and
   `serde_json` and on `wgpu-types` with `serde` (all already in the build).
+- Pipeline creates paced under loading screens on macOS (#5898/#5899), `NVForever` comments in
+  `src/render_resource/pipeline_cache.rs`: `nvf_set_loading_screen(up)` (set by nvforever
+  `world.rs` `loading_gate` on macOS while a start's or travel's screen is up) and
+  `nvf_screen_paced`. While it is up, `process_queue` stops creating pipelines for the frame
+  once `NVF_SCREEN_FRAME_BUDGET` (50 ms, `[design]`) is spent; the rest stay queued for the
+  next frame. On macOS pipelines are created on the render thread, and upstream creates every
+  queued one in the same frame: on a cold Metal shader cache a screen asks for 150-250 at
+  once and that frame lasted 9-13 s, the screen's spinner frozen [observed 2026-12-04, M5
+  Pro]. Elsewhere the flag is set by no one and nothing changes.
 
 Without the setters and with `NVF_PIPELINE_THREADS=0`, upstream's path runs (no list pool
 either), except that the modules are made outside the lock.
