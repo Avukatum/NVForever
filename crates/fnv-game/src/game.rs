@@ -1838,6 +1838,7 @@ pub struct Game<'a> {
     pub scene: crate::nif_blocks::SceneMirror,
     /// The xNVSE "other" functions' and the control locks' session state.
     pub other: crate::nvse_other::OtherState,
+    pub(crate) repair_entry_events: std::sync::Mutex<Vec<(FormId, FormId)>>,
     /// Scripts' edits to topics and lines for the session (`crate::dialogue_edits`).
     pub dialogue_edits: crate::dialogue_edits::DialogueEdits,
     /// The 1111 NVSE plugin's condition lists, weapon stat vectors and damage event
@@ -2349,6 +2350,12 @@ pub struct Game<'a> {
     /// References Rotate turned or SetScale resized in the latest [`Game::tick`], for the
     /// engine to draw at their new angle and size. Not saved.
     pub turned: BTreeSet<FormId>,
+    /// Player reference Z heading (radians, clockwise in `RefState::rot[2]` convention)
+    /// written by scripts (`SetAngle`, `SetAngleEx`, `RotateAroundPoint`, `Rotate`) since
+    /// the engine last applied it to the player view ([`Game::take_player_heading`]).
+    /// X pitch is intentionally left untouched pending `docs/handoff/observer-checks.md` #124.
+    /// Not saved.
+    pub player_heading: Option<f32>,
     /// The NPCs the save had seated, each with its furniture reference, for the engine to
     /// put back on at once (`Game::stand_everyone_up`, #3991). Filled by a load, taken once
     /// by the engine; not saved.
@@ -3201,6 +3208,8 @@ pub struct Session {
     package_overrides: std::collections::HashMap<FormId, crate::package::PackageDef>,
     /// Session-only `SetZoneOwner` and `SetZoneFlag` bit-1 overrides (`OtherState::zone_changes`).
     zone_changes: std::collections::HashMap<FormId, crate::nvse_anh::ZoneChange>,
+    /// Per-reference Drivables vehicle state (`OtherState::drivables.references`), carried across world changes.
+    drivables_references: BTreeMap<FormId, crate::drivables::VehicleState>,
     /// Session `SetObjectEffect` (`EITM/`) overrides on loaded base forms (0 = cleared).
     object_effect_overrides: std::collections::HashMap<FormId, FormId>,
     /// Session `SetWeaponCritDamage` (`CRDT/critical_damage`) overrides on loaded base forms.
@@ -3329,6 +3338,37 @@ pub(crate) fn canonical_event_name(event: &str) -> String {
     }
 }
 
+/// Normalize the save filename passed to xNVSE `SaveGame` / `LoadGame` handlers to the
+/// `<stem>.fos` form [documented: GECK wiki SetEventHandlerAlt example,
+/// `https://geckwiki.com/index.php?title=SetEventHandlerAlt`, checked 2026-12-07:
+/// `SetEventHandlerAlt "LoadGame" FnOnLoadGame 1::"Save 185 c69 Primm 01 54 17.fos"`].
+/// Normalizing both `SaveGame` (bare stem from `engine/nvf-play/src/save.rs`) and
+/// `LoadGame` (`.nvfsave` filename from `engine/nvf-play/src/script.rs`, `run_scripts`) inside
+/// `dispatch_event` covers both firing points uniformly while leaving `GetSaveName`
+/// (`docs/spec-notes/ext-sup4.md`) untouched [design: pending a committed original-game
+/// probe]. Strips any leading path and trailing `.nvfsave` suffix, appending `.fos` when
+/// missing and preserving already-`.fos` names.
+fn canonical_save_event_name(name: &str) -> String {
+    let base = name.trim().rsplit(['/', '\\']).next().unwrap_or("").trim();
+    if base.is_empty() {
+        return String::new();
+    }
+    let bytes = base.as_bytes();
+    let stem = if bytes.len() >= 8 && bytes[bytes.len() - 8..].eq_ignore_ascii_case(b".nvfsave") {
+        &base[..bytes.len() - 8]
+    } else if bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".fos") {
+        let s = &base[..bytes.len() - 4];
+        return if s.is_empty() { String::new() } else { base.to_string() };
+    } else {
+        base
+    };
+    if stem.is_empty() {
+        String::new()
+    } else {
+        format!("{stem}.fos")
+    }
+}
+
 impl<'a> Game<'a> {
     pub fn new(data: &'a GameData, mut world: World<'a>, cfg: GameConfig) -> Game<'a> {
         // GetTimePlayed counts from the first game the process makes (`nvse_jg5`).
@@ -3404,6 +3444,7 @@ impl<'a> Game<'a> {
             queued_box_callbacks: BTreeMap::new(),
             answered_box_callbacks: Vec::new(),
             other: Default::default(),
+            repair_entry_events: Default::default(),
             dialogue_edits: Default::default(),
             one111: Default::default(),
             ini: Default::default(),
@@ -3589,6 +3630,7 @@ impl<'a> Game<'a> {
             teleported: BTreeSet::new(),
             rotations: BTreeMap::new(),
             turned: BTreeSet::new(),
+            player_heading: None,
             saved_seats: BTreeMap::new(),
             cell_resets: Vec::new(),
             level_news: Vec::new(),
@@ -4446,7 +4488,7 @@ impl<'a> Game<'a> {
             });
         }
         let warnings = c.diags.iter().map(|d| format!("{}: {}", d.kind.replace('_', " "), d.detail)).collect();
-        let d = fnv_script::decode(&c.bytes, &self.data.table);
+        let d = c.decode(&self.data.table);
         let unit = fnv_script::ScriptUnit {
             plugin: plugin.into(),
             owner: fnv_script::UnitOwner::Other { sig: sig.into(), form: 0, ordinal: 0 },
@@ -4537,7 +4579,7 @@ impl<'a> Game<'a> {
             return Err(format!("{}: {}", e.kind.replace('_', " "), e.detail));
         }
         let warnings = c.diags.iter().map(|d| format!("{}: {}", d.kind.replace('_', " "), d.detail)).collect();
-        let d = fnv_script::decode(&c.bytes, &self.data.table);
+        let d = c.decode(&self.data.table);
         Ok((c, ref_vars, d, warnings))
     }
 
@@ -4698,7 +4740,7 @@ impl<'a> Game<'a> {
                 self.emit(EventKind::Skipped { unit: "query".into(), what });
                 return Err("script did not compile".into());
             }
-            let d = fnv_script::decode(&c.bytes, &self.data.table);
+            let d = c.decode(&self.data.table);
             let unit = fnv_script::ScriptUnit {
                 plugin: "query".into(),
                 owner: fnv_script::UnitOwner::Other { sig: "QURY".into(), form: 0, ordinal: 0 },
@@ -4819,7 +4861,7 @@ impl<'a> Game<'a> {
             self.emit(EventKind::Skipped { unit: "CompileScript".into(), what });
             return None;
         }
-        let d = fnv_script::decode(&c.bytes, &self.data.table);
+        let d = c.decode(&self.data.table);
         let unit = fnv_script::ScriptUnit {
             plugin: "CompileScript".into(),
             owner: fnv_script::UnitOwner::Other { sig: "SCPT".into(), form: 0, ordinal: 0 },
@@ -5445,7 +5487,7 @@ impl<'a> Game<'a> {
             .into_iter()
             .filter(|(id, _)| (id.0 >> 24) != 0xFF)
             .collect();
-        Session { handlers, main_loop, main_loop_registrars, jip_seq, restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), object_effect_overrides, weapon_crit_damage_overrides, jippp_nodes }
+        Session { handlers, main_loop, main_loop_registrars, jip_seq, restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), object_effect_overrides, weapon_crit_damage_overrides, drivables_references: std::mem::take(&mut self.other.drivables.references), jippp_nodes }
     }
 
     /// Take over what lasts for the session ([`Game::take_session`]).
@@ -5472,6 +5514,7 @@ impl<'a> Game<'a> {
             self.change_package(id, |d| *d = def);
         }
         self.other.zone_changes = s.zone_changes;
+        self.other.drivables.references = s.drivables_references;
         for (form, ench) in s.object_effect_overrides {
             self.field_overrides.insert((form, "EITM/".into()), fnv_script::vm::XVal::Ref(ench.0));
         }
@@ -5481,16 +5524,26 @@ impl<'a> Game<'a> {
         self.jippp.nodes = s.jippp_nodes;
     }
 
+    /// Entry point handlers may query the same perk-derived value again.
+    pub(crate) fn itr_entry_point_listening(&self) -> bool {
+        self.handled("itr:onentrypoint") && !self.event_names.iter().any(|event| event.eq_ignore_ascii_case("ITR:OnEntryPoint"))
+    }
+
     /// Run every handler registered for `event` whose filters match, highest priority
     /// first, ties in registration order [documented: SetEventHandler; Event Handler
     /// Priority System]. A handler may take fewer parameters than the event sends
     /// [documented: DispatchEventAlt]. Returns how many ran. Free when nothing is
     /// registered, so a firing point costs nothing in an unmodded game.
-    pub fn dispatch_event(&mut self, event: &str, args: Vec<fnv_script::vm::XVal>, on: Option<FormId>) -> usize {
+    pub fn dispatch_event(&mut self, event: &str, mut args: Vec<fnv_script::vm::XVal>, on: Option<FormId>) -> usize {
         if self.handlers.is_empty() {
             return 0;
         }
         let lname = canonical_event_name(event);
+        if matches!(lname.as_str(), "savegame" | "loadgame") {
+            if let Some(fnv_script::vm::XVal::Str(save_name)) = args.first_mut() {
+                *save_name = canonical_save_event_name(save_name);
+            }
+        }
         let mut hs: Vec<Handler> = self.handlers.iter().filter(|h| h.event == lname && self.handler_matches(h, &args, on)).cloned().collect();
         if hs.is_empty() {
             return 0;
@@ -5918,6 +5971,12 @@ impl<'a> Game<'a> {
         self.run_box_callback();
         self.track_velocity();
         self.run_due_snippets();
+        let repairs = std::mem::take(self.repair_entry_events.get_mut().expect("repair entry event lock"));
+        if !repairs.is_empty() && self.itr_entry_point_listening() {
+            for (perk, item) in repairs {
+                self.itr_entry_point(FormId::PLAYER_REF, crate::perks::HAS_JURY_RIGGING, perk, Some(item));
+            }
+        }
         self.itr_tick();
         let (dt, frame) = (self.cfg.frame_seconds, self.frame);
         self.gaps.sounds.tick(dt, frame);
@@ -9638,6 +9697,26 @@ impl Exec<'_, '_> {
     }
 }
 
+/// Whether a script unit belongs to a runtime caller with no load-order plugin of its own
+/// (`query`, `console`, `CompileScript`, `ScriptRunner\...`, or `SR`-owned units), or an
+/// empty plugin name [design]. Shared by [`Exec::calling_plugin`] (private auxiliary
+/// variables) and `nvse_other::alt_lock_owner` (`DisablePlayerControlsAlt` lock slots).
+pub(crate) fn is_runtime_caller(plugin: &str, owner: Option<&fnv_script::UnitOwner>) -> bool {
+    let starts_ci = |prefix: &str| {
+        plugin
+            .get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    };
+    plugin.is_empty()
+        || plugin.eq_ignore_ascii_case("query")
+        || plugin.eq_ignore_ascii_case("console")
+        || plugin.eq_ignore_ascii_case("compilescript")
+        || starts_ci("compilescript ")
+        || starts_ci("scriptrunner\\")
+        || starts_ci("scriptrunner/")
+        || matches!(owner, Some(fnv_script::UnitOwner::Other { sig, .. }) if sig == "SR")
+}
+
 impl Host for Exec<'_, '_> {
     fn shared_steps(&mut self) -> Option<&mut u64> {
         Some(&mut self.game.run_steps)
@@ -10217,11 +10296,7 @@ impl Host for Exec<'_, '_> {
     /// list 2026-11-13].
     fn calling_plugin(&mut self) -> Option<String> {
         let p = &self.unit.unit.plugin;
-        // Diagnostic runtime unit names are not load-order plugin identities.
-        let runtime = matches!(p.as_str(), "query" | "console" | "CompileScript")
-            || p.starts_with("ScriptRunner\\")
-            || matches!(&self.unit.unit.owner, fnv_script::UnitOwner::Other { sig, .. } if sig == "SR");
-        (!runtime).then(|| p.to_ascii_lowercase())
+        (!is_runtime_caller(p, Some(&self.unit.unit.owner))).then(|| p.to_ascii_lowercase())
     }
 
     fn current_script(&mut self) -> Option<u32> {
@@ -10310,6 +10385,7 @@ impl Host for Exec<'_, '_> {
         // Who calls: DisablePlayerControlsAlt keeps its locks by plugin, GetNthExplicitRef
         // reads the calling script.
         self.game.other.plugin = self.unit_plugin().unwrap_or_default();
+        self.game.other.runtime_caller = is_runtime_caller(&self.unit.unit.plugin, Some(&self.unit.unit.owner));
         self.game.other.script = self.current_script().map(FormId);
         let timed = self.game.sr.is_running().then(std::time::Instant::now);
         let out = crate::nvse::call(self.game, &ctx, name, on, args);
@@ -10416,3 +10492,103 @@ mod callable_allocation_tests;
 #[cfg(test)]
 #[path = "game/udf_hot_path_tests.rs"]
 mod udf_hot_path_tests;
+
+#[cfg(test)]
+mod save_event_name_tests {
+    use super::{canonical_save_event_name, Game, GameConfig, RunCtx};
+    use crate::common::tes4;
+    use crate::GameData;
+    use fnv_esm::{LoadOrder, Plugin, Schema};
+    use fnv_script::vm::XVal;
+    use fnv_script::FunctionTable;
+    use fnv_sim::{FormStore, RefTable, SimConfig, World};
+
+    #[test]
+    fn canonical_save_event_name_normalizes_save_names() {
+        assert_eq!(canonical_save_event_name("Save_01.nvfsave"), "Save_01.fos");
+        assert_eq!(canonical_save_event_name("Save_01.NVFSAVE"), "Save_01.fos");
+        assert_eq!(canonical_save_event_name("quicksave"), "quicksave.fos");
+        assert_eq!(canonical_save_event_name("autosave.fos"), "autosave.fos");
+        assert_eq!(canonical_save_event_name("AutoSave.FOS"), "AutoSave.FOS");
+        assert_eq!(canonical_save_event_name("saves/slot_01.nvfsave"), "slot_01.fos");
+        assert_eq!(canonical_save_event_name(r"C:\saves\slot_02.nvfsave"), "slot_02.fos");
+        assert_eq!(canonical_save_event_name(r"saves\dir\AutoSave.FOS"), "AutoSave.FOS");
+        assert_eq!(canonical_save_event_name("saves/bare_stem"), "bare_stem.fos");
+        assert_eq!(canonical_save_event_name("  slot_03.nvfsave  "), "slot_03.fos");
+        assert_eq!(canonical_save_event_name(""), "");
+        assert_eq!(canonical_save_event_name("   "), "");
+        assert_eq!(canonical_save_event_name(".fos"), "");
+        assert_eq!(canonical_save_event_name(".nvfsave"), "");
+        assert_eq!(canonical_save_event_name("saves/"), "");
+    }
+
+    #[test]
+    fn dispatch_event_normalizes_save_and_load_only() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+        let schema = Schema::load_dir(root.join("fnv")).unwrap();
+        let path = root.join("script/functions.json");
+        let table = FunctionTable::load(&path).unwrap();
+        let plugins = vec![Plugin::parse(&tes4(), "SaveEventTest.esm".into()).unwrap()];
+        let lo = LoadOrder::new(&plugins).unwrap();
+        let catalogue = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let forms = FormStore::build(&lo, &schema);
+        let refs = RefTable::build(&lo, &schema);
+        let data = GameData::build(&lo, &schema, table, &catalogue, &refs);
+        let mut game = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig::default());
+
+        game.run_query(
+            r#"
+Begin Function {}
+    SetEventHandler "SaveGame" (begin function {string_var s}
+        Print ("save:" + s)
+    end)
+    SetEventHandler "LoadGame" (begin function {string_var s}
+        Print ("load:" + s)
+    end)
+    SetEventHandler "CustomNonSaveEvent" (begin function {string_var s}
+        Print ("other:" + s)
+    end)
+End
+"#,
+            RunCtx::default(),
+        )
+        .expect("register event handlers");
+
+        // Rewriting in `dispatch_event` covers both real engine firing shapes uniformly:
+        // `SaveGame` receives a bare stem (`engine/nvf-play/src/save.rs`, e.g.
+        // `"quicksave"`) and `LoadGame` receives a `.nvfsave` filename
+        // (`engine/nvf-play/src/script.rs`, `run_scripts`, e.g. `"quicksave.nvfsave"`), while
+        // already-`.fos` names are preserved and non-save events stay untouched.
+        assert_eq!(game.dispatch_event("SaveGame", vec![XVal::Str("quicksave".into())], None), 1);
+        assert_eq!(game.dispatch_event("LoadGame", vec![XVal::Str("quicksave.nvfsave".into())], None), 1);
+        assert_eq!(game.dispatch_event("SaveGame", vec![XVal::Str("saves/slot_01.nvfsave".into())], None), 1);
+        assert_eq!(game.dispatch_event("LoadGame", vec![XVal::Str("slot_01".into())], None), 1);
+        assert_eq!(game.dispatch_event("LoadGame", vec![XVal::Str(r"saves\AutoSave.FOS".into())], None), 1);
+        assert_eq!(game.dispatch_event("SaveGame", vec![XVal::Str(String::new())], None), 1);
+        assert_eq!(
+            game.dispatch_event("CustomNonSaveEvent", vec![XVal::Str("saves/slot_01.nvfsave".into())], None),
+            1
+        );
+
+        let got: Vec<String> = game
+            .events
+            .iter()
+            .filter_map(|e| match &e.kind {
+                crate::trace::EventKind::ScriptPrint { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                "save:quicksave.fos".to_string(),
+                "load:quicksave.fos".to_string(),
+                "save:slot_01.fos".to_string(),
+                "load:slot_01.fos".to_string(),
+                "load:AutoSave.FOS".to_string(),
+                "save:".to_string(),
+                "other:saves/slot_01.nvfsave".to_string(),
+            ]
+        );
+    }
+}
