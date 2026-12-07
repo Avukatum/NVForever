@@ -55,6 +55,11 @@ keeps three text files in the home:
   stored relative to it, forward slashes and all; arguments are split where
   whitespace is outside double quotes [design] (code: `crate::tools`,
   `App::run_tool`).
+- `tools-ack.txt`: the programs whose first Run showed the notice that they may
+  change files in the game's `Data` folder and then started, one stored path (as
+  in `tools.txt`) a line, sorted. A program not listed, or one whose path
+  changed, is asked about again [design] (code: `tools::read_acks`,
+  `App::tool_ask_window`).
 
 A `mod-order.txt` in the launcher's earlier form is still read: lowest priority
 first, `*` on, a bare name off, `=` locked, `% name` a separator, `;` a comment.

@@ -296,6 +296,11 @@ pub struct App {
     tool_edit_path: String,
     tool_edit_args: String,
     tool_edit_work: String,
+    /// The programs already started once after the notice that they may change `Data`, by stored
+    /// path (`tools-ack.txt`).
+    tool_acks: std::collections::BTreeSet<String>,
+    /// The tool whose first Run is waiting on that notice.
+    tool_ask: Option<usize>,
     /// Apply is asking before it writes the lists.
     apply_ask: bool,
     /// The name typed for a profile. It is saved under the launcher's profiles folder, next to mods.
@@ -546,6 +551,8 @@ const PROFILE_LOCKS: &str = "locks.txt";
 const MOD_TAGS: &str = "mod-tags.txt";
 /// The Tools tab's outside programs, in the launcher home.
 const TOOLS: &str = "tools.txt";
+/// The tools whose first Run was confirmed, in the launcher home (`tools::read_acks`).
+const TOOL_ACKS: &str = "tools-ack.txt";
 /// The side file of the home list's locked mods, beside `mod-order.txt`.
 const HOME_LOCKS: &str = "mod-locks.txt";
 
@@ -868,6 +875,8 @@ impl App {
             tool_edit_path: String::new(),
             tool_edit_args: String::new(),
             tool_edit_work: String::new(),
+            tool_acks: Default::default(),
+            tool_ask: None,
             apply_ask: false,
             profile_name: String::new(),
             profile_choices: Vec::new(),
@@ -3271,6 +3280,7 @@ impl App {
         self.mod_rows = load_mod_rows(&home);
         self.mod_tags = std::fs::read_to_string(home.root.join(MOD_TAGS)).ok().map(|text| fnv_install::mod_tags::read_tags(&text)).unwrap_or_default();
         self.tools = std::fs::read_to_string(home.root.join(TOOLS)).ok().map(|text| tools::read_tools(&text)).unwrap_or_default();
+        self.tool_acks = std::fs::read_to_string(home.root.join(TOOL_ACKS)).ok().map(|text| tools::read_acks(&text)).unwrap_or_default();
         self.refresh_plugin_notes();
         self.keep_data_plugins();
         self.drop_inactive_mod_plugins();
@@ -3838,7 +3848,7 @@ impl App {
             self.tool_edit_card(ui, index, &mut act);
         }
         match act {
-            Some(ToolAct::Run(index)) => self.run_tool(index),
+            Some(ToolAct::Run(index)) => self.ask_or_run_tool(index),
             Some(ToolAct::Locate(index)) => {
                 if let Some(path) = pick_file("Locate the tool") {
                     self.set_tool_path(index, &path);
@@ -3850,6 +3860,7 @@ impl App {
             Some(ToolAct::Cancel) => self.tool_edit = None,
             None => {}
         }
+        self.tool_ask_window(ui.ctx());
     }
 
     /// The row of boxes the Tools tab edits a tool with.
@@ -3955,15 +3966,85 @@ impl App {
         self.after_tools(format!("Found {name} at {path}."));
     }
 
+    /// Run on a tool's row. A program not started from here before (by its stored path, so a
+    /// moved or replaced one counts as new) first gets the notice that it may change files in
+    /// the game's `Data` folder (owner's decision on #5315, 2026-12-07); a program that is not
+    /// found is not asked about, `run_tool` says so.
+    fn ask_or_run_tool(&mut self, index: usize) {
+        let Some(tool) = self.tools.get(index) else { return };
+        let game_root = self.game().map(|g| g.root);
+        let found = tools::resolved_path(&tool.path, game_root.as_deref()).is_file();
+        if !found || self.tool_acks.contains(tool.path.trim()) {
+            self.run_tool(index);
+        } else {
+            self.tool_ask = Some(index);
+        }
+    }
+
+    /// The notice before a tool's first Run. Run it starts the program and remembers it in
+    /// `tools-ack.txt` once it started; Cancel or closing the window starts nothing.
+    fn tool_ask_window(&mut self, ctx: &egui::Context) {
+        let Some(index) = self.tool_ask else { return };
+        let Some(tool) = self.tools.get(index).cloned() else {
+            self.tool_ask = None;
+            return;
+        };
+        let mut open = true;
+        let mut answer = None;
+        egui::Window::new(format!("Before {} runs", tool.name))
+            .collapsible(false)
+            .resizable(false)
+            .constrain(true)
+            .max_size(fit_to_screen(ctx))
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.set_min_width(380.0);
+                ui.label(format!("{} may change files in the game's Data folder.", tool.name));
+                ui.label(RichText::new("That is up to the program you picked: NVForever itself writes nothing there, and it cannot undo what the program changes. Keep a copy of Data if you want to go back.").small().color(WEAK));
+                ui.label(RichText::new("Asked once for each program. A tool moved to another path asks again.").small().color(WEAK));
+                ui.horizontal(|ui| {
+                    if ui.button("Run it").clicked() {
+                        answer = Some(true);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        answer = Some(false);
+                    }
+                });
+            });
+        if answer.is_some() || !open {
+            self.tool_ask = None;
+        }
+        if answer == Some(true) && self.run_tool(index) {
+            self.tool_acks.insert(tool.path.trim().to_string());
+            if let Err(e) = self.write_tool_acks() {
+                self.message = Some((format!("Started {}. Not remembered, so its next Run asks again: {e}", tool.name), true));
+            }
+        }
+    }
+
+    /// Writes `tools-ack.txt` whole, through a temporary file beside it, as `write_tools` does.
+    fn write_tool_acks(&self) -> Result<(), String> {
+        let Some(home) = self.home.clone() else { return Ok(()) };
+        let path = home.root.join(TOOL_ACKS);
+        guard_write(&path, self.game().as_ref()).map_err(|e| e.to_string())?;
+        let temp = home.root.join(format!("{TOOL_ACKS}.tmp"));
+        std::fs::write(&temp, tools::acks_text(&self.tool_acks)).map_err(|e| format!("{}: {e}", temp.display()))?;
+        std::fs::rename(&temp, &path).map_err(|e| {
+            let _ = std::fs::remove_file(&temp);
+            format!("{}: {e}", path.display())
+        })
+    }
+
     /// Starts a tool with its arguments, in its folder or its own. Nothing waits on it: it keeps
-    /// running beside the launcher, and a thread reaps it when it ends.
-    fn run_tool(&mut self, index: usize) {
-        let Some(tool) = self.tools.get(index).cloned() else { return };
+    /// running beside the launcher, and a thread reaps it when it ends. Says whether it started.
+    fn run_tool(&mut self, index: usize) -> bool {
+        let Some(tool) = self.tools.get(index).cloned() else { return false };
         let game_root = self.game().map(|g| g.root);
         let path = tools::resolved_path(&tool.path, game_root.as_deref());
         if !path.is_file() {
             self.message = Some((format!("{} is not at {}. Use Locate… to set it.", tool.name, path.display()), true));
-            return;
+            return false;
         }
         let mut command = std::process::Command::new(&path);
         command.args(tools::split_args(&tool.args));
@@ -3979,8 +4060,12 @@ impl App {
                     let _ = child.wait();
                 });
                 self.message = Some((format!("Started {}.", tool.name), false));
+                true
             }
-            Err(e) => self.message = Some((format!("{}: {e}", path.display()), true)),
+            Err(e) => {
+                self.message = Some((format!("{}: {e}", path.display()), true));
+                false
+            }
         }
     }
 

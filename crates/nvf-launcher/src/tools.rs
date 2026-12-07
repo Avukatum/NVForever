@@ -2,7 +2,11 @@
 //! `name<TAB>path<TAB>arguments<TAB>folder` (docs/design/launcher-mods.md). A path inside the
 //! game folder is stored relative to it, so a copied home still finds the program. A tool is
 //! started with its arguments as typed; nothing is downloaded or bundled.
+//!
+//! `<home>/tools-ack.txt` lists, one stored path a line, the programs the player has been told
+//! may change files in the game's `Data` folder: the first Run of each asks first.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// One outside program: its name on the page, its path, the arguments it is started with and
@@ -58,6 +62,22 @@ pub fn tools_text(tools: &[Tool]) -> String {
         out.push_str(&format!("{}\t{}\t{}\t{}\n", name, path, tool.args.trim(), tool.workdir.trim()));
     }
     out
+}
+
+/// The programs `tools-ack.txt` names, by their stored paths as `tools.txt` holds them. A
+/// missing file names none; blank lines are skipped.
+pub fn read_acks(text: &str) -> BTreeSet<String> {
+    text.lines()
+        .map(|line| line.trim_start_matches('\u{feff}').trim())
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// `acks` as `tools-ack.txt` writes them: one a line, in sorted order. A path holding a line
+/// break cannot go on a line and is left out.
+pub fn acks_text(acks: &BTreeSet<String>) -> String {
+    acks.iter().filter(|p| !p.contains(['\n', '\r'])).map(|p| format!("{p}\n")).collect()
 }
 
 /// A tool's arguments, split where whitespace is outside double quotes. The quotes themselves
@@ -116,6 +136,20 @@ pub fn stored_path(path: &Path, game_root: Option<&Path>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The asked-about programs read back as written, and a program at another path is not
+    /// among them, so moving a tool asks again.
+    #[test]
+    fn the_acks_file_round_trips_and_keys_on_the_path() {
+        let acks: BTreeSet<String> = ["FNVEdit/FNVEdit.exe".to_string(), "/opt/tools/bsarch".to_string()].into();
+        let text = acks_text(&acks);
+        assert_eq!(text, "/opt/tools/bsarch\nFNVEdit/FNVEdit.exe\n");
+        assert_eq!(read_acks(&text), acks);
+        assert!(!read_acks(&text).contains("FNVEdit/FNVEdit64.exe"));
+        assert_eq!(read_acks("\u{feff}a\r\n\n  \nb\n"), ["a".to_string(), "b".to_string()].into());
+        let broken: BTreeSet<String> = ["two\nlines".to_string()].into();
+        assert_eq!(acks_text(&broken), "");
+    }
 
     fn tool(name: &str, path: &str, args: &str, workdir: &str) -> Tool {
         Tool { name: name.into(), path: path.into(), args: args.into(), workdir: workdir.into() }
