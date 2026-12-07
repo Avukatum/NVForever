@@ -32,7 +32,7 @@ about audio devices or codecs: a frame is opaque bytes. [design]
      `VOICE_RATE` = 60 frames a second. [design]
 - **Relay:** the session reports a guest's accepted frame as `Event::Voice`; the co-op
   plugin (`nvforever` `coop/voice.rs`) passes it to every other guest (`Link::relay_voice`)
-  and writes it as `VoiceIn` on the host. Each frame goes once. The protocol is version 192. [design]
+  and writes it as `VoiceIn` on the host. Each frame goes once. The protocol is version 201. [design]
 - **Wire:** one message kind, `player: u8`, `seq: u16` little-endian, then the bytes.
   `voice::encode` / `voice::decode` (decode is None on a cut-short or oversize frame).
 
@@ -113,11 +113,11 @@ original has no voice chat, and nothing here is read from it.
 
 ## Settings
 
-The rows stand on the Settings page in Gameplay, Co-op, after the name tags and Players can kill NPCs
-in conversation (`crates/nvf-settings-layout`, `docs/settings-reference.md`), and on the pause
-menu's Lobby page. All are the player's own, saved in the settings file, but the host's Voice
-Range, which counts for everyone. Per-player Mute lives on the Lobby page only, one per listed
-player, for this game. [design]
+The player's own rows stand on the Settings page in Gameplay, Co-op, after the name tags
+(`crates/nvf-settings-layout`, `docs/settings-reference.md`), saved in the settings file. The host's
+Voice range counts for everyone, so it is a row of the Lobby menu's Gameplay tab
+(`nvf_play::lobby_settings`, `coop-voice-range`): kept in `coop-lobby.ini` and sent to the guests with the
+other lobby settings (`Effect::Lobby`), who see it greyed. [design]
 
 | Row | Key | Choices | Default |
 |---|---|---|---|
@@ -127,4 +127,6 @@ player, for this game. [design]
 | Open mic threshold | `coop-voice-threshold` | 0 to 100% | 20% |
 | Mic volume | `coop-voice-mic` | 0 to 100% | 50% |
 | Voice volume | `coop-voice-volume` | 0 to 100% | 100% |
-| Voice range | `coop-voice-range` | Short 1500, Normal 2500, Long 4000, Far 6500 units | Normal |
+
+Lobby menu, Gameplay tab (the host's): **Voice range** (`coop-voice-range`), Short 1500, Normal 2500, Long 4000, Far 6500 units, default Normal.
+

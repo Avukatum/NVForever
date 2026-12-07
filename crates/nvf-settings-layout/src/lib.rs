@@ -174,9 +174,8 @@ pub const SECTIONS: &[Section] = &[
     section("Gameplay", Some("Bug Reports"), &["send-reports", "reports-delete"]),
     // Co-op: its switch, its networking (docs/design/coop-networking.md §10), then what only
     // a co-op game uses: the name tags (their switch first, its two distances right after),
-    // then who may hurt an NPC in a conversation. Those last are greyed while the Co-op switch
-    // is off ([`NEEDS`]: the launcher greys them too).
-    section("Gameplay", Some("Co-op"), &["coop", "coop-connection", "coop-router-port", "coop-relay", "coop-ask", "name-tags", "name-tag-near", "name-tag-far", "kill-in-conversation", "extra-coop-games", "coop-voice", "coop-voice-input", "coop-voice-mode", "coop-voice-threshold", "coop-voice-mic", "coop-voice-volume", "coop-voice-range"]),
+    // (the host's lobby choices are rows of the Lobby menu, not here).
+    section("Gameplay", Some("Co-op"), &["coop", "coop-connection", "coop-router-port", "coop-relay", "name-tags", "name-tag-near", "name-tag-far", "coop-voice", "coop-voice-input", "coop-voice-mode", "coop-voice-threshold", "coop-voice-mic", "coop-voice-volume"]),
     section("Display", Some("Screen"), &["monitor", "resolution", "hdr-output", "borderless", "split-layout"]),
     section("Display", Some("Frame Rate"), &["display-sync", "frame-cap", "physics-rate"]),
     section("Display", Some("Upscaling and Anti-Aliasing"), &["upscaler", "upscaler-quality", "dlss-model", "fsr-library", "anti-aliasing", "sharpen"]),
@@ -1082,8 +1081,6 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     ("name-tags", "coop", "Needs Co-op."),
     ("name-tag-near", "coop", "Needs Co-op."),
     ("name-tag-far", "coop", "Needs Co-op."),
-    ("kill-in-conversation", "coop", "Needs Co-op."),
-    ("extra-coop-games", "coop", "Needs Co-op."),
     ("name-tag-near", "name-tags", "Needs Player name tags."),
     ("name-tag-far", "name-tags", "Needs Player name tags."),
     ("split-layout", "coop", "Needs Co-op."),
@@ -1094,7 +1091,6 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     ("coop-voice-threshold", "coop-voice", "Needs Voice chat."),
     ("coop-voice-mic", "coop-voice", "Needs Voice chat."),
     ("coop-voice-volume", "coop-voice", "Needs Voice chat."),
-    ("coop-voice-range", "coop-voice", "Needs Voice chat."),
     ("volume-music", "music", "Needs Play Music."),
     ("volume-voice", "voice", "Needs Dialogue Voice."),
     ("crosshair-style", "dynamic-crosshair", "Needs Dynamic Crosshair."),

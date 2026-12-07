@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use fnv_util::words::{tr, trf};
 
 use super::talk::TalkMode;
-use super::{VoiceChat, VoiceRange, VoiceStatus};
+use super::{VoiceChat, VoiceStatus};
 use crate::settings::{add_choice_list, add_setting, set_note_now, ChoiceList, Setting, Slider};
 
 pub const GROUP: &str = crate::pause::GROUP_MENUS;
@@ -45,13 +45,6 @@ fn take_mode(w: &mut World, name: &str) -> bool {
     let Some(m) = TalkMode::ALL.iter().find(|m| m.name() == name) else { return false };
     info!("co-op voice: talk mode {}", m.name());
     w.resource_mut::<VoiceChat>().mode = *m;
-    true
-}
-
-fn take_range(w: &mut World, name: &str) -> bool {
-    let Some(r) = VoiceRange::ALL.iter().find(|r| r.name() == name) else { return false };
-    info!("co-op voice: voice range {} ({:.0} units)", r.name(), r.units());
-    w.resource_mut::<VoiceChat>().range = *r;
     true
 }
 
@@ -177,27 +170,6 @@ pub fn register(app: &mut App) {
             slider(|w| w.resource::<VoiceChat>().voice_volume, |w, v| w.resource_mut::<VoiceChat>().voice_volume = v, None),
         ),
     );
-    add_choice_list(
-        app,
-        Setting {
-            key: "coop-voice-range",
-            group: GROUP,
-            label: "Voice range",
-            note: "The host's rule: how far a voice carries. It fades with distance and is gone at the range.",
-            switches: "",
-            get: |_| false,
-            set: |_, _| {},
-            slider: None,
-        },
-        ChoiceList {
-            names: |_| VoiceRange::ALL.iter().map(|r| r.name().to_string()).collect(),
-            chosen: |w| w.resource::<VoiceChat>().range.name().to_string(),
-            pick: take_range,
-            save: |w| w.resource::<VoiceChat>().range.name().to_string(),
-            load: take_range,
-            ask_keep: false,
-        },
-    );
     app.add_systems(Update, refresh_devices);
 }
 
@@ -244,15 +216,12 @@ mod tests {
     }
 
     #[test]
-    fn modes_and_ranges_are_taken_by_name_only() {
+    fn modes_are_taken_by_name_only() {
         let mut w = World::new();
         w.insert_resource(VoiceChat::default());
         assert!(take_mode(&mut w, "Open Mic"));
         assert_eq!(w.resource::<VoiceChat>().mode, TalkMode::OpenMic);
         assert!(!take_mode(&mut w, "Shout"));
-        assert!(take_range(&mut w, "Far"));
-        assert_eq!(w.resource::<VoiceChat>().range, VoiceRange::Far);
-        assert!(!take_range(&mut w, "Everywhere"));
     }
 
     #[test]

@@ -26,8 +26,6 @@ pub mod capture;
 pub mod codec;
 pub mod icon;
 pub mod jitter;
-pub mod lobby;
-pub mod rule;
 pub mod settings;
 pub mod stream;
 pub mod talk;
@@ -62,7 +60,10 @@ pub struct VoiceIn {
     pub data: Vec<u8>,
 }
 
-/// How far a voice carries: the host's rule [design]. Game units (about 70 to the metre).
+/// The Lobby menu row that holds the range (`crate::lobby_settings`).
+pub const ROW: &str = "coop-voice-range";
+
+/// How far a voice carries: the host's rule [design], a row of the Lobby menu. Game units (about 70 to the metre).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum VoiceRange {
     Short,
@@ -82,6 +83,17 @@ impl VoiceRange {
             VoiceRange::Long => 4000.0,
             VoiceRange::Far => 6500.0,
         }
+    }
+
+    /// The range named `name` (a choice of the Lobby menu's `coop-voice-range` row); the
+    /// default, Normal, for any other word.
+    pub fn named(name: &str) -> VoiceRange {
+        VoiceRange::ALL.iter().copied().find(|r| r.name() == name).unwrap_or_default()
+    }
+
+    /// The range in use: the host's row of the Lobby menu (a guest's copy is the host's).
+    pub fn of(settings: Option<&crate::lobby_settings::LobbySettings>) -> VoiceRange {
+        settings.map_or_else(VoiceRange::default, |s| VoiceRange::named(&s.choice(ROW)))
     }
 
     pub fn name(self) -> &'static str {
@@ -113,10 +125,6 @@ pub struct VoiceChat {
     pub voice_volume: f32,
     /// Players muted by this player (their co-op ids), this game only.
     pub muted: BTreeSet<u8>,
-    /// This player's own Voice Range (the one saved; used when hosting).
-    pub range: VoiceRange,
-    /// The host's Voice Range while this player is a guest of it; never saved.
-    pub host_range: Option<VoiceRange>,
 }
 
 impl Default for VoiceChat {
@@ -130,8 +138,6 @@ impl Default for VoiceChat {
             mic_volume: 0.5,
             voice_volume: 1.0,
             muted: BTreeSet::new(),
-            range: VoiceRange::default(),
-            host_range: None,
         }
     }
 }
@@ -140,11 +146,6 @@ impl VoiceChat {
     /// The gain Mic Volume gives.
     pub fn mic_gain(&self) -> f32 {
         self.mic_volume.clamp(0.0, 1.0) * 2.0
-    }
-
-    /// The range in use: the host's while a guest, else this player's own.
-    pub fn range_now(&self) -> VoiceRange {
-        self.host_range.unwrap_or(self.range)
     }
 
     pub fn toggle_mute(&mut self, player: u8) -> bool {
@@ -410,6 +411,7 @@ fn hear(
     second: Option<Res<SecondListener>>,
     room: Option<Res<crate::reverb::RoomReverb>>,
     sfx: Option<Res<crate::sfx::SfxSettings>>,
+    lobby: Option<Res<crate::lobby_settings::LobbySettings>>,
     mut incoming: MessageReader<VoiceIn>,
     mut remotes: ResMut<Remotes>,
     mut status: ResMut<VoiceStatus>,
@@ -437,7 +439,7 @@ fn hear(
         r.jitter.push(m.seq, m.data.clone());
     }
     let eye = player.as_deref().map(Player::eye);
-    let range = chat.range_now().units();
+    let range = VoiceRange::of(lobby.as_deref()).units();
     let mut speaking = BTreeSet::new();
     let preset = room.as_deref().and_then(|r| r.preset);
     let reverb_on = sfx.as_deref().is_none_or(|s| s.reverb);
@@ -557,7 +559,6 @@ impl Plugin for CoopVoicePlugin {
             .add_systems(Update, (forget_left, send, hear).chain().in_set(crate::PlaySet::Ui));
         settings::register(app);
         icon::build(app);
-        rule::build(app);
     }
 }
 
@@ -601,6 +602,16 @@ mod tests {
         app.world_mut().resource_mut::<SocialMates>().me = None;
         app.update();
         assert!(app.world().resource::<VoiceChat>().muted.is_empty(), "the lobby ended");
+    }
+
+    #[test]
+    fn the_range_is_the_lobby_rows_choice() {
+        assert_eq!(VoiceRange::of(None), VoiceRange::Normal);
+        let mut l = crate::lobby_settings::LobbySettings::default();
+        assert_eq!(VoiceRange::of(Some(&l)), VoiceRange::Normal, "the row's default");
+        l.set_host(Some(vec![(ROW.to_string(), "Far".to_string())]));
+        assert_eq!(VoiceRange::of(Some(&l)), VoiceRange::Far, "a guest hears the host's range");
+        assert_eq!(VoiceRange::named("Everywhere"), VoiceRange::Normal);
     }
 
     #[test]
