@@ -42,6 +42,10 @@ pub trait Source {
     /// A file by its path under `Data`, e.g. `menus\prefabs\meter.xml`; any case, `\`
     /// or `/`.
     fn read(&self, path: &str) -> Option<Vec<u8>>;
+    /// [design] Whether UIO prefab rules may add includes to this document.
+    fn allows_uio_prefab_edits(&self, _path: &str) -> bool {
+        true
+    }
     /// [design] Whether the winning file is loose; sources without provenance return false.
     fn is_loose(&self, _path: &str) -> bool {
         false
@@ -1078,6 +1082,9 @@ impl Ui {
         let mut doc = xml::parse(&xml::decode(&bytes));
         for w in &doc.warnings {
             self.warnings.push(format!("{path}: {w}"));
+        }
+        if !src.allows_uio_prefab_edits(path) {
+            return Some(doc);
         }
         // [design] Patch prefab syntax before fill/expansion, including named tiles in
         // template bodies that have no TileId until a template is instantiated.
