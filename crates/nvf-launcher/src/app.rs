@@ -299,8 +299,9 @@ pub struct App {
     /// The programs already started once after the notice that they may change `Data`, by stored
     /// path (`tools-ack.txt`).
     tool_acks: std::collections::BTreeSet<String>,
-    /// The tool whose first Run is waiting on that notice.
-    tool_ask: Option<usize>,
+    /// The tool whose first Run is waiting on that notice: its row and its stored path, so a row
+    /// removed or edited meanwhile drops the question instead of starting another program.
+    tool_ask: Option<(usize, String)>,
     /// Apply is asking before it writes the lists.
     apply_ask: bool,
     /// The name typed for a profile. It is saved under the launcher's profiles folder, next to mods.
@@ -3977,15 +3978,15 @@ impl App {
         if !found || self.tool_acks.contains(tool.path.trim()) {
             self.run_tool(index);
         } else {
-            self.tool_ask = Some(index);
+            self.tool_ask = Some((index, tool.path.trim().to_string()));
         }
     }
 
     /// The notice before a tool's first Run. Run it starts the program and remembers it in
     /// `tools-ack.txt` once it started; Cancel or closing the window starts nothing.
     fn tool_ask_window(&mut self, ctx: &egui::Context) {
-        let Some(index) = self.tool_ask else { return };
-        let Some(tool) = self.tools.get(index).cloned() else {
+        let Some((index, asked)) = self.tool_ask.clone() else { return };
+        let Some(tool) = self.tools.get(index).filter(|t| t.path.trim() == asked).cloned() else {
             self.tool_ask = None;
             return;
         };
