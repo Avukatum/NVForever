@@ -1720,62 +1720,65 @@ impl PreprocessPipelines {
     /// Returns true if the preprocessing and indirect parameters pipelines have
     /// been loaded or false otherwise.
     ///
-    /// NVForever: this also gates every GPU preprocessing pass, not only the draws, and it
-    /// includes bin unpacking and the three uniform allocation steps, which feed the draws too.
+    /// NVForever: this also gates every GPU preprocessing pass, not only the draws. With culling
+    /// it includes bin unpacking and the three uniform allocation steps, which feed the draws too.
     /// When pipelines become ready in different frames (macOS paces creates under a loading
     /// screen; elsewhere they compile on pools), running part of the chain left the passes that
     /// did run indexing with offsets and counts nobody had written. Bevy's shaders are created
     /// without runtime bounds checks, so on Metal that faulted the GPU [observed 2026-12-05:
     /// 5 of 16 paced cold runs faulted or hung with the partial chain, 0 of 16 with this gate].
+    /// Bin unpacking and uniform allocation are only prepared when culling is supported
+    /// (`prepare_preprocess_pipelines` returns before them otherwise), so `PreprocessingOnly`
+    /// must not wait for them, or nothing would ever draw there.
     pub(crate) fn pipelines_are_loaded(
         &self,
         pipeline_cache: &PipelineCache,
         preprocessing_support: &GpuPreprocessingSupport,
     ) -> bool {
-        if preprocessing_support.max_supported_mode != GpuPreprocessingMode::None
-            && !self.nvf_unpack_and_allocation_loaded(pipeline_cache)
-        {
-            return false;
-        }
-        match preprocessing_support.max_supported_mode {
+        self.nvf_chain_loaded(preprocessing_support.max_supported_mode, &|id| {
+            id.is_some_and(|id| pipeline_cache.get_compute_pipeline(id).is_some())
+        })
+    }
+
+    /// NVForever: `pipelines_are_loaded` with the pipeline cache lookup passed in, so the
+    /// gate can be unit tested without creating pipelines.
+    fn nvf_chain_loaded(
+        &self,
+        mode: GpuPreprocessingMode,
+        loaded: &dyn Fn(Option<CachedComputePipelineId>) -> bool,
+    ) -> bool {
+        match mode {
             GpuPreprocessingMode::None => false,
             GpuPreprocessingMode::PreprocessingOnly => {
-                self.direct_preprocess.is_loaded(pipeline_cache)
-                    && self
-                        .gpu_frustum_culling_preprocess
-                        .is_loaded(pipeline_cache)
+                loaded(self.direct_preprocess.pipeline_id)
+                    && loaded(self.gpu_frustum_culling_preprocess.pipeline_id)
             }
             GpuPreprocessingMode::Culling => {
-                self.direct_preprocess.is_loaded(pipeline_cache)
-                    && self
-                        .gpu_frustum_culling_preprocess
-                        .is_loaded(pipeline_cache)
-                    && self
-                        .early_gpu_occlusion_culling_preprocess
-                        .is_loaded(pipeline_cache)
-                    && self
-                        .late_gpu_occlusion_culling_preprocess
-                        .is_loaded(pipeline_cache)
-                    && self
-                        .gpu_frustum_culling_build_indexed_indirect_params
-                        .is_loaded(pipeline_cache)
-                    && self
-                        .gpu_frustum_culling_build_non_indexed_indirect_params
-                        .is_loaded(pipeline_cache)
-                    && self.early_phase.is_loaded(pipeline_cache)
-                    && self.late_phase.is_loaded(pipeline_cache)
-                    && self.main_phase.is_loaded(pipeline_cache)
+                loaded(self.direct_preprocess.pipeline_id)
+                    && loaded(self.gpu_frustum_culling_preprocess.pipeline_id)
+                    && loaded(self.early_gpu_occlusion_culling_preprocess.pipeline_id)
+                    && loaded(self.late_gpu_occlusion_culling_preprocess.pipeline_id)
+                    && loaded(
+                        self.gpu_frustum_culling_build_indexed_indirect_params
+                            .pipeline_id,
+                    )
+                    && loaded(
+                        self.gpu_frustum_culling_build_non_indexed_indirect_params
+                            .pipeline_id,
+                    )
+                    && self.early_phase.nvf_loaded(loaded)
+                    && self.late_phase.nvf_loaded(loaded)
+                    && self.main_phase.nvf_loaded(loaded)
+                    && self.nvf_unpack_and_allocation_loaded(loaded)
             }
         }
     }
-}
 
-impl PreprocessPipelines {
     /// NVForever: bin unpacking and the three uniform allocation steps (see `pipelines_are_loaded`).
-    fn nvf_unpack_and_allocation_loaded(&self, pipeline_cache: &PipelineCache) -> bool {
-        let loaded = |id: Option<CachedComputePipelineId>| {
-            id.is_some_and(|id| pipeline_cache.get_compute_pipeline(id).is_some())
-        };
+    fn nvf_unpack_and_allocation_loaded(
+        &self,
+        loaded: &dyn Fn(Option<CachedComputePipelineId>) -> bool,
+    ) -> bool {
         loaded(self.bin_unpacking.pipeline_id)
             && loaded(self.uniform_allocation.local_scan.pipeline_id_local_scan)
             && loaded(self.uniform_allocation.global_scan.pipeline_id_global_scan)
@@ -1784,37 +1787,145 @@ impl PreprocessPipelines {
 }
 
 impl PreprocessPhasePipelines {
-    fn is_loaded(&self, pipeline_cache: &PipelineCache) -> bool {
-        self.reset_indirect_batch_sets.is_loaded(pipeline_cache)
-            && self
+    fn nvf_loaded(&self, loaded: &dyn Fn(Option<CachedComputePipelineId>) -> bool) -> bool {
+        loaded(self.reset_indirect_batch_sets.pipeline_id)
+            && loaded(
+                self.gpu_occlusion_culling_build_indexed_indirect_params
+                    .pipeline_id,
+            )
+            && loaded(
+                self.gpu_occlusion_culling_build_non_indexed_indirect_params
+                    .pipeline_id,
+            )
+    }
+}
+
+#[cfg(test)]
+mod nvf_chain_gate_tests {
+    use super::*;
+
+    fn pipeline_id(n: usize) -> Option<CachedComputePipelineId> {
+        Some(CachedComputePipelineId::new(n))
+    }
+
+    fn preprocess(id: Option<CachedComputePipelineId>) -> PreprocessPipeline {
+        PreprocessPipeline {
+            bind_group_layout: default(),
+            shader: default(),
+            pipeline_id: id,
+        }
+    }
+
+    fn build_params() -> BuildIndirectParametersPipeline {
+        BuildIndirectParametersPipeline {
+            bind_group_layout: default(),
+            shader: default(),
+            pipeline_id: None,
+        }
+    }
+
+    fn phase() -> PreprocessPhasePipelines {
+        PreprocessPhasePipelines {
+            reset_indirect_batch_sets: ResetIndirectBatchSetsPipeline {
+                bind_group_layout: default(),
+                shader: default(),
+                pipeline_id: None,
+            },
+            gpu_occlusion_culling_build_indexed_indirect_params: build_params(),
+            gpu_occlusion_culling_build_non_indexed_indirect_params: build_params(),
+        }
+    }
+
+    /// The pipelines as `prepare_preprocess_pipelines` leaves them when culling isn't
+    /// supported: the two base preprocessing pipelines exist; the culling, phase, bin
+    /// unpacking and uniform allocation pipelines were never prepared.
+    fn preprocessing_only_pipelines() -> PreprocessPipelines {
+        PreprocessPipelines {
+            direct_preprocess: preprocess(pipeline_id(0)),
+            gpu_frustum_culling_preprocess: preprocess(pipeline_id(1)),
+            early_gpu_occlusion_culling_preprocess: preprocess(None),
+            late_gpu_occlusion_culling_preprocess: preprocess(None),
+            gpu_frustum_culling_build_indexed_indirect_params: build_params(),
+            gpu_frustum_culling_build_non_indexed_indirect_params: build_params(),
+            early_phase: phase(),
+            late_phase: phase(),
+            main_phase: phase(),
+            bin_unpacking: BinUnpackingPipeline {
+                bind_group_layout: default(),
+                shader: default(),
+                pipeline_id: None,
+            },
+            uniform_allocation: UniformAllocationPipelines {
+                local_scan: UniformAllocationLocalScanPipeline {
+                    bind_group_layout: default(),
+                    shader: default(),
+                    pipeline_id_local_scan: None,
+                },
+                global_scan: UniformAllocationGlobalScanPipeline {
+                    bind_group_layout: default(),
+                    shader: default(),
+                    pipeline_id_global_scan: None,
+                },
+                fan: UniformAllocationFanPipeline {
+                    bind_group_layout: default(),
+                    shader: default(),
+                    pipeline_id_fan: None,
+                },
+            },
+        }
+    }
+
+    /// Stands in for the pipeline cache: every pipeline that was prepared has been created.
+    fn created(id: Option<CachedComputePipelineId>) -> bool {
+        id.is_some()
+    }
+
+    #[test]
+    fn preprocessing_only_opens_with_the_two_base_pipelines() {
+        let pipelines = preprocessing_only_pipelines();
+        assert!(pipelines.nvf_chain_loaded(GpuPreprocessingMode::PreprocessingOnly, &created));
+    }
+
+    #[test]
+    fn preprocessing_only_waits_for_both_base_pipelines() {
+        let mut pipelines = preprocessing_only_pipelines();
+        pipelines.gpu_frustum_culling_preprocess.pipeline_id = None;
+        assert!(!pipelines.nvf_chain_loaded(GpuPreprocessingMode::PreprocessingOnly, &created));
+    }
+
+    #[test]
+    fn culling_still_waits_for_bin_unpacking_and_uniform_allocation() {
+        let mut pipelines = preprocessing_only_pipelines();
+        pipelines.early_gpu_occlusion_culling_preprocess.pipeline_id = pipeline_id(2);
+        pipelines.late_gpu_occlusion_culling_preprocess.pipeline_id = pipeline_id(3);
+        pipelines
+            .gpu_frustum_culling_build_indexed_indirect_params
+            .pipeline_id = pipeline_id(4);
+        pipelines
+            .gpu_frustum_culling_build_non_indexed_indirect_params
+            .pipeline_id = pipeline_id(5);
+        let mut next = 6;
+        for phase in [
+            &mut pipelines.early_phase,
+            &mut pipelines.late_phase,
+            &mut pipelines.main_phase,
+        ] {
+            phase.reset_indirect_batch_sets.pipeline_id = pipeline_id(next);
+            phase
                 .gpu_occlusion_culling_build_indexed_indirect_params
-                .is_loaded(pipeline_cache)
-            && self
+                .pipeline_id = pipeline_id(next + 1);
+            phase
                 .gpu_occlusion_culling_build_non_indexed_indirect_params
-                .is_loaded(pipeline_cache)
-    }
-}
+                .pipeline_id = pipeline_id(next + 2);
+            next += 3;
+        }
+        assert!(!pipelines.nvf_chain_loaded(GpuPreprocessingMode::Culling, &created));
 
-impl PreprocessPipeline {
-    fn is_loaded(&self, pipeline_cache: &PipelineCache) -> bool {
-        self.pipeline_id
-            .is_some_and(|pipeline_id| pipeline_cache.get_compute_pipeline(pipeline_id).is_some())
-    }
-}
-
-impl ResetIndirectBatchSetsPipeline {
-    fn is_loaded(&self, pipeline_cache: &PipelineCache) -> bool {
-        self.pipeline_id
-            .is_some_and(|pipeline_id| pipeline_cache.get_compute_pipeline(pipeline_id).is_some())
-    }
-}
-
-impl BuildIndirectParametersPipeline {
-    /// Returns true if this pipeline has been loaded into the pipeline cache or
-    /// false otherwise.
-    fn is_loaded(&self, pipeline_cache: &PipelineCache) -> bool {
-        self.pipeline_id
-            .is_some_and(|pipeline_id| pipeline_cache.get_compute_pipeline(pipeline_id).is_some())
+        pipelines.bin_unpacking.pipeline_id = pipeline_id(next);
+        pipelines.uniform_allocation.local_scan.pipeline_id_local_scan = pipeline_id(next + 1);
+        pipelines.uniform_allocation.global_scan.pipeline_id_global_scan = pipeline_id(next + 2);
+        pipelines.uniform_allocation.fan.pipeline_id_fan = pipeline_id(next + 3);
+        assert!(pipelines.nvf_chain_loaded(GpuPreprocessingMode::Culling, &created));
     }
 }
 

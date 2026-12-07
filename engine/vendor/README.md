@@ -969,8 +969,10 @@ Graphics pass 2026-11-23, four more changes:
 Whole-chain gate for GPU preprocessing (#5898/#5899, comments start `NVForever: run only
 once the whole preprocessing chain exists`), `src/render/gpu_preprocess.rs`:
 `PreprocessPipelines::pipelines_are_loaded` also requires the bin unpacking pipeline and
-the three uniform allocation pipelines (local scan, global scan, fan) when GPU
-preprocessing is supported, and `allocate_uniforms`, `unpack_bins`, the early and late
+the three uniform allocation pipelines (local scan, global scan, fan) in
+`GpuPreprocessingMode::Culling`, the only mode `prepare_preprocess_pipelines` prepares them
+in (it returns before them when culling isn't supported, so `PreprocessingOnly` waits only
+for its two preprocess pipelines, as upstream), and `allocate_uniforms`, `unpack_bins`, the early and late
 preprocess nodes and the three indirect-parameter builders return early until it is true.
 Upstream each pass runs as soon as its own pipeline exists, and the draws' gate leaves out
 bin unpacking and uniform allocation; when pipelines become ready over several frames
@@ -979,7 +981,9 @@ counts the missing passes never wrote, and with Bevy's unchecked shader modules 
 GPU page fault or a hang on Metal. [observed 2026-12-05, M5 Pro, cold Metal cache, paced
 creates] runs with a GPU fault or hang: 5 of 16 without the gate, 0 of 16 with it; no
 change in loading-screen time or longest frame. Applies on all platforms; whether the
-partial chain faults off Metal is [hypothesis].
+partial chain faults off Metal is [hypothesis]. The checks take the cache lookup as a
+closure (`nvf_chain_loaded`, replacing upstream's per-pipeline `is_loaded` helpers) so the
+`nvf_chain_gate_tests` unit tests can build `PreprocessPipelines` without creating pipelines.
 
 EON diffuse lighting ([design, #4932]): `src/render/pbr_lighting.wesl` adds
 `LightingInput::nvf_eon_o_over_avg`. The engine's display shader fills this
