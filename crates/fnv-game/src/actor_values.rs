@@ -328,14 +328,6 @@ impl<'a> Game<'a> {
         self.def_following(r, |d| d.template_base)
     }
 
-    /// The resolved `(base_id, ActorDef)` of `r`'s own record (the actor its leveled list
-    /// gave it), whatever its templates supply: for the flags a template's Base Data does
-    /// not carry (No VATS Melee, No Knockdowns, and a creature's Is Ghost and Invulnerable;
-    /// docs/spec-notes/actor-flags.md §1, §3).
-    pub(crate) fn own_record_source(&self, r: FormId) -> Option<(FormId, &'a ActorDef)> {
-        self.source_following(r, |_| false)
-    }
-
     /// Whether the player may not go into VATS against `r` with a melee weapon: ACBS "No
     /// VATS Melee" on its own record, which a template's Base Data does not supply
     /// [documented: GECK wiki Category:NPC] (docs/spec-notes/actor-flags.md §1).

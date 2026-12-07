@@ -42,8 +42,9 @@ records agree [observed: raw read of the ten masters, 2026-10-24]:
 | 30 | No Rotating To Head-track | 4 | the tumbleweeds, CG02Andy |
 | 31 | Invulnerable | 10 (DM 20, OWB 4) | Mr. House, Yes Man and his mainframe, House's securitrons, Festus, ARCHIMEDES, the Dead Money holograms |
 
-Is Ghost and Invulnerable are read off the creature's own record (the actor its leveled
-list gave it), not the template that supplies its Base Data (#6518, corrected
+Is Ghost and Invulnerable are read off the creature's own record, not the actor template
+that supplies its Base Data; a template that is a leveled list is still followed, its
+pick standing for the actor (`GameData::own_flags_source_at_with`; #6518, corrected
 2026-12-07; before, the Base Data template supplied them, as it does Essential and
 Respawn). Of the creatures whose Base Data comes from a template (FalloutNV.esm 488,
 Dead Money 52, Old World Blues 257), seven differ from their template in one of the two
@@ -67,6 +68,12 @@ Base Data does not include, a page the owner's export does not hold, so that sen
 not checked here; the export's Category:NPC sentence names the NPC flags only]. With the
 template's flags, Yes Man at the Legate's camp (`VHDYesMan`) could be killed in the
 crossfire, which stopped the Independent ending (player report on #6518).
+
+A spawn base that takes its Base Data from a leveled list (`VSpawnTier1BigHornerSmall75`
+and the like, dead-on-spawn.md §4.1) keeps the flags of the list's pick, as before: none
+of those bases has either flag itself, and the placeholder they may pick is Is Ghost
+[observed: the same read; hypothesis: the pick's flags count, the original is not
+checked].
 
 What this changes:
 
