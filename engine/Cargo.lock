@@ -5717,6 +5717,7 @@ dependencies = [
  "serde_json",
  "swash",
  "tempfile",
+ "toml",
  "tracing-subscriber",
  "wat",
  "windows-sys 0.61.2",
