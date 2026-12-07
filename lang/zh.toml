@@ -2454,6 +2454,7 @@ name = "简体中文"
 "Level" = "电平"
 "Sending" = "发送中"
 "No microphone: {why}" = "没有麦克风：{why}"
+"Mute {name}: {state}" = "静音 {name}：{state}"
 # [design; engine/nvf-play/src/extra_games.rs, lobby.rs] The Extra co-op games row (the Lobby page): games NVForever adds that the original does not have.
 "Extra co-op games" = "额外合作游戏"
 "Not used yet: no extra games are in this build, so nothing reads this. The host's choice will count for all." = "尚未使用：此版本没有额外游戏，因此没有任何内容读取该选项。主机的选择将对所有玩家生效。"

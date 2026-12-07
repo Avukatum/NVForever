@@ -128,5 +128,8 @@ other lobby settings (`Effect::Lobby`), who see it greyed. [design]
 | Mic volume | `coop-voice-mic` | 0 to 100% | 50% |
 | Voice volume | `coop-voice-volume` | 0 to 100% | 100% |
 
+Per-player **Mute** is a button for each other player on the Lobby menu's Social tab, listed while Voice chat is on:
+each player's own, for this game only (`VoiceChat::muted`), so nothing goes over the wire. [design]
+
 Lobby menu, Gameplay tab (the host's): **Voice range** (`coop-voice-range`), Short 1500, Normal 2500, Long 4000, Far 6500 units, default Normal.
 
