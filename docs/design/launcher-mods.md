@@ -45,6 +45,12 @@ come from MO2; its code does not. Only this page changes.
 - **Tabs.**
   - Plugins: the load order and backups.
   - Conflicts: which mod wins each file.
+  - Tools: outside programs the player adds by file picker (a program, a `.sh` file or an
+    AppImage), each with its own arguments and starting folder. A path inside the game
+    folder is stored relative to it; a path that is gone says "not found" and **Locate…**
+    sets it again. **Run** starts the program beside the launcher. Programs see the game
+    folder's `Data` as it is: the mod list's layers are not visible to them yet. Nothing is
+    downloaded, bundled or looked for online.
   - Profile: the name box and Add profile, then the profiles as a list: a left click picks
     one, a double click loads it, and Load, Open folder, Duplicate, Rename and Delete act on
     the picked one (right-click a profile for the same menu).

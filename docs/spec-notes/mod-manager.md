@@ -50,6 +50,11 @@ keeps three text files in the home:
   Tags column and its Tags window read it; that window writes it, and so does a
   rename, which carries the mod's tags to its new name [design] (code:
   `fnv_install::mod_tags`, `App::write_mod_tags`).
+- `tools.txt`: the Tools tab's outside programs, one a line:
+  `name<TAB>path<TAB>arguments<TAB>folder`. A path inside the game folder is
+  stored relative to it, forward slashes and all; arguments are split where
+  whitespace is outside double quotes [design] (code: `crate::tools`,
+  `App::run_tool`).
 
 A `mod-order.txt` in the launcher's earlier form is still read: lowest priority
 first, `*` on, a bare name off, `=` locked, `% name` a separator, `;` a comment.
