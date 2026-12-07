@@ -7787,6 +7787,7 @@ mod tests {
         let home = fnv_install::EngineHome::new(dir.path());
         let (_, launch) = open_dev(&home, &fixture("", "", ""));
         let mut app = settings_app(&[], Page::Load { selected: 0 });
+        app.init_resource::<Settings>();
         app.insert_resource(launch);
         let mut header = SaveHeader::new(SaveKind::Manual);
         header.codemods = vec![("absent".into(), "1.2.0".into()), ("hello".into(), "0.2.0".into())];
