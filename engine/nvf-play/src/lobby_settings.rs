@@ -800,6 +800,14 @@ mod tests {
         assert_eq!(pressed(&v("1")).as_deref(), Some("0"));
     }
 
+    /// A value other than the row's default: a switch's opposite, a choice's last name.
+    fn changed(r: &RowSpec) -> String {
+        match r.kind {
+            Kind::Switch { default } => switch_text(!default).to_string(),
+            Kind::Choice { names, .. } => names.last().map(|n| n.to_string()).unwrap_or_default(),
+        }
+    }
+
     #[test]
     fn host_settings_round_trip_through_the_file() {
         let dir = temp_dir("host-round");
@@ -807,8 +815,7 @@ mod tests {
         let mut app = app_with_file(Some(ini.clone()));
         for r in ROWS {
             // The opposite of each default, and again from a fresh start.
-            let flipped = switch_text(r.default_text() != "1");
-            assert!(set_text(app.world_mut(), r.key, flipped));
+            assert!(set_text(app.world_mut(), r.key, &changed(r)));
         }
         let want = views(app.world().resource::<LobbySettings>(), false);
         let app = app_with_file(Some(ini));
@@ -816,7 +823,7 @@ mod tests {
         let s = app.world().resource::<LobbySettings>();
         assert!(ROWS.iter().all(|r| s.is_set(r.key)), "every row came back from the file");
         for r in ROWS {
-            assert_eq!(s.raw_in(ROWS, r.key, false), switch_text(r.default_text() != "1"), "{} kept at its changed value", r.key);
+            assert_eq!(s.raw_in(ROWS, r.key, false), changed(r), "{} kept at its changed value", r.key);
         }
         let _ = std::fs::remove_dir_all(dir);
     }
