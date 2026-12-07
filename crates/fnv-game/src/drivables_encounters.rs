@@ -1,6 +1,6 @@
 //! Session-backed Drivables encounter and race requests [design].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use fnv_script::vm::{Value, XVal};
 use fnv_sim::FormId;
@@ -42,8 +42,6 @@ pub enum RaceState {
 
 #[derive(Debug, Default)]
 pub struct DrivablesEncounters {
-    /// The Phase 1 pack registry supplies supported base forms.
-    pub vehicle_bases: BTreeSet<FormId>,
     pub traffic_driver_pool: Vec<FormId>,
     /// Assigned drivers start in wander mode. Phase 5A consumes these assignments.
     pub wandering: BTreeMap<FormId, FormId>,
@@ -98,11 +96,13 @@ fn actor_base(game: &Game, id: FormId) -> bool {
 
 impl Game<'_> {
     fn add_drivable_driver(&mut self, vehicle: FormId, explicit: Option<FormId>) -> Option<FormId> {
-        if !self.present(vehicle) || self.drivables_encounters.wandering.contains_key(&vehicle) {
+        if !self.present(vehicle) || self.other.drivables.encounters.wandering.contains_key(&vehicle) {
             return None;
         }
         let base = explicit.or_else(|| {
-            self.drivables_encounters
+            self.other
+                .drivables
+                .encounters
                 .traffic_driver_pool
                 .iter()
                 .copied()
@@ -114,11 +114,7 @@ impl Game<'_> {
         let reference = self.world.get(vehicle).ok()?;
         let (vehicle_base, cell, pos, rot) =
             (reference.base, reference.cell, reference.pos, reference.rot);
-        if !self
-            .drivables_encounters
-            .vehicle_bases
-            .contains(&vehicle_base)
-        {
+        if !self.other.drivables.definitions.contains_key(&vehicle_base) {
             return None;
         }
         let driver = self.create_at(base, cell, pos, rot).ok()?;
@@ -126,7 +122,11 @@ impl Game<'_> {
             let _ = self.world.set_deleted(driver, true);
             return None;
         }
-        self.drivables_encounters.wandering.insert(vehicle, driver);
+        self.other
+            .drivables
+            .encounters
+            .wandering
+            .insert(vehicle, driver);
         Some(driver)
     }
 
@@ -134,11 +134,19 @@ impl Game<'_> {
         if !self.quests.get(&quest).is_some_and(|state| state.running) {
             return Err("The encounter quest is not running.");
         }
-        if self.drivables_encounters.encounters.contains_key(&quest) {
+        if self
+            .other
+            .drivables
+            .encounters
+            .encounters
+            .contains_key(&quest)
+        {
             return Err("The encounter is already active.");
         }
         let spec = self
-            .drivables_encounters
+            .other
+            .drivables
+            .encounters
             .encounter_specs
             .get(&quest)
             .ok_or("The encounter has no spawn configuration.")?;
@@ -187,7 +195,9 @@ impl Game<'_> {
             return Err("An encounter member could not be spawned.");
         }
         let leader = members[0];
-        self.drivables_encounters
+        self.other
+            .drivables
+            .encounters
             .encounters
             .insert(quest, Encounter { leader, members });
         self.dispatch_event(
@@ -199,7 +209,9 @@ impl Game<'_> {
     }
 
     fn drivable_encounter_alive(&self, quest: FormId) -> usize {
-        self.drivables_encounters
+        self.other
+            .drivables
+            .encounters
             .encounters
             .get(&quest)
             .map_or(0, |encounter| {
@@ -214,7 +226,9 @@ impl Game<'_> {
     /// End the encounter after the host observes its termination.
     pub fn finish_drivable_encounter(&mut self, quest: FormId) -> bool {
         if self
-            .drivables_encounters
+            .other
+            .drivables
+            .encounters
             .encounters
             .remove(&quest)
             .is_none()
@@ -226,8 +240,7 @@ impl Game<'_> {
     }
 
     fn queue_drivable_race(&mut self, args: &Args) -> bool {
-        let state = &self.drivables_encounters;
-        if state.race != RaceState::Idle {
+        if self.other.drivables.encounters.race != RaceState::Idle {
             return false;
         }
         let Ok(laps) = (if args.is_empty() {
@@ -241,7 +254,8 @@ impl Game<'_> {
             return false;
         }
         let player_vehicle = args.opt_form(1);
-        if args.len() > 1 && !player_vehicle.is_some_and(|base| state.vehicle_bases.contains(&base))
+        if args.len() > 1
+            && !player_vehicle.is_some_and(|base| self.other.drivables.definitions.contains_key(&base))
         {
             return false;
         }
@@ -253,14 +267,18 @@ impl Game<'_> {
                 return false;
             };
             let bases = crate::functions::list_members(self, list);
-            if bases.len() > 16 || !bases.iter().all(|base| state.vehicle_bases.contains(base)) {
+            if bases.len() > 16
+                || !bases
+                    .iter()
+                    .all(|base| self.other.drivables.definitions.contains_key(base))
+            {
                 return false;
             }
             bases
         } else {
             Vec::new()
         };
-        self.drivables_encounters.race = RaceState::SetupQueued(RaceSetup {
+        self.other.drivables.encounters.race = RaceState::SetupQueued(RaceSetup {
             laps: laps as u32,
             player_vehicle,
             opponents,
@@ -312,7 +330,7 @@ pub(crate) fn call(game: &mut Game, ctx: &Ctx, args: &Args) -> Result<Value, Str
         ),
         0x42F6 => Value::bool(game.queue_drivable_race(args)),
         0x42F7 => {
-            let race = &mut game.drivables_encounters.race;
+            let race = &mut game.other.drivables.encounters.race;
             let queued = matches!(race, RaceState::SetupQueued(_) | RaceState::Running(_));
             if queued {
                 *race = RaceState::EndQueued;

@@ -186,6 +186,7 @@ const COMMANDS: [(&str, u16, bool); 5] = [
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::{
+    drivables::VehicleDefinition,
     drivables_encounters::{EncounterSpec, RaceSetup, RaceState},
     Game, GameConfig, GameData,
 };
@@ -200,9 +201,21 @@ const VEHICLE_BASE: FormId = FormId(0x800);
 const ACTOR_BASE: FormId = FormId(0x802);
 const EVENTS: [&str; 2] = ["Drv:OnEncounterSpawn", "Drv:OnEncounterEnd"];
 
+fn register_vehicle(game: &mut Game<'_>) {
+    game.other.drivables.definitions.insert(
+        VEHICLE_BASE,
+        VehicleDefinition {
+            pack: "test".into(),
+            id: "test_car".into(),
+            template: None,
+            living_mount: false,
+        },
+    );
+}
+
 fn configure(game: &mut Game<'_>) {
-    let state = &mut game.drivables_encounters;
-    state.vehicle_bases.insert(VEHICLE_BASE);
+    register_vehicle(game);
+    let state = &mut game.other.drivables.encounters;
     state.traffic_driver_pool = vec![ACTOR_BASE];
     state.encounter_specs.insert(
         QUEST,
@@ -229,7 +242,7 @@ fn encounter_driver_spawn_and_race_requests_use_fixture_state() {
             panic!("expected driver reference")
         };
         assert!(FormId(driver).is_dynamic());
-        assert_eq!(game.drivables_encounters.wandering[&PROP], FormId(driver));
+        assert_eq!(game.other.drivables.encounters.wandering[&PROP], FormId(driver));
         assert_eq!(game.world.peek(FormId(driver)).unwrap().base, ACTOR_BASE);
         assert_eq!(query(game, "StableProp.DrvAddDriver"), XVal::Ref(0));
         let XVal::Ref(driver) = query(game, "SecondCar.DrvAddDriver CreatureBase") else {
@@ -237,7 +250,7 @@ fn encounter_driver_spawn_and_race_requests_use_fixture_state() {
         };
         assert!(FormId(driver).is_dynamic());
         assert_eq!(
-            game.drivables_encounters.wandering[&FormId(0x306)],
+            game.other.drivables.encounters.wandering[&FormId(0x306)],
             FormId(driver)
         );
         let console = game
@@ -259,7 +272,9 @@ End)"#
                 1.0,
             );
         }
-        game.drivables_encounters
+        game.other
+            .drivables
+            .encounters
             .encounter_specs
             .get_mut(&QUEST)
             .unwrap()
@@ -271,7 +286,7 @@ End)"#
         };
         assert!(FormId(leader).is_dynamic());
         assert_eq!(
-            game.drivables_encounters.encounters[&QUEST].leader,
+            game.other.drivables.encounters.encounters[&QUEST].leader,
             FormId(leader)
         );
         numeric(game, "DrvGetEncounterAlive TestEncounter", 2.0);
@@ -291,21 +306,21 @@ End)"#
         game.form_lists.remove(&FormId(0x890));
         numeric(game, "DrvStartRace 2 TestStatic OpponentCars", 1.0);
         assert_eq!(
-            game.drivables_encounters.race,
+            game.other.drivables.encounters.race,
             RaceState::SetupQueued(RaceSetup {
                 laps: 2,
                 player_vehicle: Some(VEHICLE_BASE),
                 opponents: vec![VEHICLE_BASE],
             })
         );
-        assert!(game.drivables_encounters.race_started());
+        assert!(game.other.drivables.encounters.race_started());
         numeric(game, "DrvStartRace", 0.0);
         numeric(game, "DrvEndRace", 1.0);
         numeric(game, "DrvEndRace", 0.0);
-        assert!(game.drivables_encounters.race_ended());
+        assert!(game.other.drivables.encounters.race_ended());
         numeric(game, "DrvStartRace", 1.0);
         assert!(matches!(
-            game.drivables_encounters.race,
+            game.other.drivables.encounters.race,
             RaceState::SetupQueued(RaceSetup { laps: 3, .. })
         ));
     });
@@ -337,16 +352,16 @@ fn named_handlers_flush_and_encounter_and_race_survive_fresh_game() {
         assert_eq!(fresh.dispatch_event("Fixture:Keep", vec![], None), 1);
         assert_eq!(
             leader,
-            XVal::Ref(fresh.drivables_encounters.encounters[&QUEST].leader.0)
+            XVal::Ref(fresh.other.drivables.encounters.encounters[&QUEST].leader.0)
         );
         numeric(fresh, "DrvGetEncounterAlive TestEncounter", 2.0);
-        assert_eq!(fresh.drivables_encounters.wandering[&PROP], driver);
+        assert_eq!(fresh.other.drivables.encounters.wandering[&PROP], driver);
         assert_eq!(fresh.world.peek(driver).unwrap().base, ACTOR_BASE);
         assert_eq!(query(fresh, "StableProp.DrvAddDriver"), XVal::Ref(0));
         assert!(fresh.start_quest(QUEST));
         assert_eq!(query(fresh, "DrvStartEncounter TestEncounter"), XVal::Ref(0));
         assert!(matches!(
-            fresh.drivables_encounters.race,
+            fresh.other.drivables.encounters.race,
             RaceState::SetupQueued(RaceSetup { laps: 5, .. })
         ));
         numeric(fresh, "DrvEndRace", 1.0);
@@ -372,11 +387,12 @@ fn loading_before_spawn_releases_stale_ids_and_allows_new_spawns() {
 
         let world = World::restore(fresh.world.forms, fresh.world.placed, &snapshot.sim).unwrap();
         *fresh = Game::restore(fresh.data, world, fresh.cfg, &snapshot).unwrap();
+        register_vehicle(fresh);
         fresh.put_session(old.take_session());
         assert!(fresh.world.peek(FormId(driver)).is_none());
         assert!(fresh.world.peek(FormId(leader)).is_none());
-        assert!(fresh.drivables_encounters.wandering.is_empty());
-        assert!(fresh.drivables_encounters.encounters.is_empty());
+        assert!(fresh.other.drivables.encounters.wandering.is_empty());
+        assert!(fresh.other.drivables.encounters.encounters.is_empty());
         numeric(fresh, "DrvGetEncounterAlive TestEncounter", 0.0);
 
         assert!(matches!(query(fresh, "StableProp.DrvAddDriver"), XVal::Ref(id) if FormId(id).is_dynamic()));

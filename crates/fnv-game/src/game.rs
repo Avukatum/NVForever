@@ -2095,7 +2095,6 @@ pub struct Game<'a> {
     /// Pickpocketing: who caught the player, planted explosives (`crate::pickpocket`).
     pub pickpocket: crate::pickpocket::State,
     pub world: World<'a>,
-    pub drivables_encounters: crate::drivables_encounters::DrivablesEncounters,
     pub cfg: GameConfig,
     pub quests: BTreeMap<FormId, QuestState>,
     pub instances: BTreeMap<InstKey, Instance>,
@@ -3496,7 +3495,6 @@ impl<'a> Game<'a> {
             console_requests: Vec::new(),
             mfg: Default::default(),
             crimes: Default::default(),
-            drivables_encounters: Default::default(),
             pickpocket: Default::default(),
             world,
             cfg,
@@ -5339,7 +5337,6 @@ impl<'a> Game<'a> {
     /// lambda or an array belongs to the old game's state, so those go [hypothesis]), and
     /// which scripts saw GetGameRestarted.
     pub fn take_session(&mut self) -> Session {
-        let mut session = Session::default();
         let handlers = self
             .handlers
             .iter()
@@ -5371,7 +5368,6 @@ impl<'a> Game<'a> {
             .map(|(&id, &def)| (id, def.clone()))
             .collect();
         self.package_overrides.retain(|id, _| !self.data.package_defs.contains_key(id));
-        session.drivables_encounters = std::mem::take(&mut self.drivables_encounters);
         let object_effect_overrides = self
             .field_overrides
             .iter()
@@ -5398,7 +5394,7 @@ impl<'a> Game<'a> {
             .into_iter()
             .filter(|(id, _)| (id.0 >> 24) != 0xFF)
             .collect();
-        Session { handlers, main_loop, main_loop_registrars, jip_seq, restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), object_effect_overrides, weapon_crit_damage_overrides, drivables_references: std::mem::take(&mut self.other.drivables.references), jippp_nodes, ..session }
+        Session { handlers, main_loop, main_loop_registrars, jip_seq, restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), object_effect_overrides, weapon_crit_damage_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), jippp_nodes }
     }
 
     /// Take over what lasts for the session ([`Game::take_session`]).
@@ -5421,7 +5417,7 @@ impl<'a> Game<'a> {
         self.other.lutana.ref_radius = s.ref_radius;
         self.showoff.radiation = s.radiation;
         self.terminals.password_notes = s.terminal_password_notes;
-        self.drivables_encounters = s.drivables_encounters.for_world(&self.world);
+        self.other.drivables.encounters = s.drivables_encounters.for_world(&self.world);
         for (id, def) in s.package_overrides {
             self.change_package(id, |d| *d = def);
         }

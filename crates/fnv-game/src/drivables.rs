@@ -78,6 +78,7 @@ pub struct DrivablesState {
     pub definitions: BTreeMap<FormId, VehicleDefinition>,
     pub references: BTreeMap<FormId, VehicleState>,
     pub mounting: BTreeSet<FormId>,
+    pub encounters: crate::drivables_encounters::DrivablesEncounters,
 }
 
 impl DrivablesState {
