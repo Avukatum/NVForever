@@ -241,6 +241,7 @@ mod head_bob;
 mod view_sway;
 mod weapon_lower;
 mod sprint_view;
+mod third_motion;
 mod setup;
 mod shadow_anchor;
 mod shadow_probe;
@@ -1090,6 +1091,17 @@ struct Args {
     /// (head_bob.rs), the default; a switch of the settings page.
     #[arg(long, requires = "play")]
     no_head_bob: bool,
+    /// Third-person body motion: in third person the body leans into its movement, trails
+    /// it, turns its hips into a diagonal run and sways on quick turns, the camera trails a
+    /// rise or a fall, bobs with the steps and sits lower indoors, and the head follows the
+    /// view (third_motion.rs); off unless given (owner 2026-12-07); a switch of the settings
+    /// page.
+    #[arg(long, requires = "play", conflicts_with = "no_third_person_motion")]
+    third_person_motion: bool,
+    /// No third-person body motion: the body plays its clips alone and the camera follows
+    /// the head (third_motion.rs), the default; a switch of the settings page.
+    #[arg(long, requires = "play")]
+    no_third_person_motion: bool,
     /// No advanced movement: none of the settings page's Advanced movement switches acts
     /// (inertia, eased crouch, smooth weapon animations, weapon sway, head bob, the breath,
     /// soft recoil, landing weight, hit jolt; nvf_play::inertia::MovementInertia::advanced),
@@ -2753,7 +2765,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.add_plugins(creator_view::CreatorViewPlugin { light_scale: args.light_scale });
             // The Vigor Tester's machine: its camera and lights, the room behind it.
             app.add_plugins(vigor_view::VigorViewPlugin);
-            app.add_plugins((player_body::PlayerBodyPlugin { first_person_body: args.first_person_body, weapon_sway: !args.no_weapon_sway, head_bob: args.head_bob, weapon_lower: !args.no_weapon_lower, true_iron_sights: !args.no_true_iron_sights }, stealth_field::StealthFieldPlugin, pipboy_arm::PipBoyArmPlugin, deaths::DeathsPlugin, limbs::LimbsPlugin, ragdoll::RagdollPlugin, swing_traps::SwingTrapsPlugin, wrecks::WrecksPlugin, shot_fx::ShotFxPlugin, particles::ParticlesPlugin, dismember::DismemberPlugin, grass_fire_fx::GrassFireFxPlugin, pipboy_check::PipBoyCheckPlugin));
+            app.add_plugins((player_body::PlayerBodyPlugin { first_person_body: args.first_person_body, weapon_sway: !args.no_weapon_sway, head_bob: args.head_bob, weapon_lower: !args.no_weapon_lower, true_iron_sights: !args.no_true_iron_sights, third_motion: args.third_person_motion }, stealth_field::StealthFieldPlugin, pipboy_arm::PipBoyArmPlugin, deaths::DeathsPlugin, limbs::LimbsPlugin, ragdoll::RagdollPlugin, swing_traps::SwingTrapsPlugin, wrecks::WrecksPlugin, shot_fx::ShotFxPlugin, particles::ParticlesPlugin, dismember::DismemberPlugin, grass_fire_fx::GrassFireFxPlugin, pipboy_check::PipBoyCheckPlugin));
             app.insert_resource(nvf_play::aim_zoom::Scope3d { on: args.scope_3d, lens: false });
             // Advanced Movement's parts are off unless switched on, Advanced Recoil on under
             // the Global Toggle [design: the owner, 2026-11-16, "make sure all advanced
