@@ -42,6 +42,32 @@ records agree [observed: raw read of the ten masters, 2026-10-24]:
 | 30 | No Rotating To Head-track | 4 | the tumbleweeds, CG02Andy |
 | 31 | Invulnerable | 10 (DM 20, OWB 4) | Mr. House, Yes Man and his mainframe, House's securitrons, Festus, ARCHIMEDES, the Dead Money holograms |
 
+Is Ghost and Invulnerable are read off the creature's own record (the actor its leveled
+list gave it), not the template that supplies its Base Data (#6518, corrected
+2026-12-07; before, the Base Data template supplied them, as it does Essential and
+Respawn). Of the creatures whose Base Data comes from a template (FalloutNV.esm 488,
+Dead Money 52, Old World Blues 257), seven differ from their template in one of the two
+flags, and in every one the creature has the flag and its template lacks it; none has a
+template with a flag the creature lacks [observed: a raw read of the masters' CREA ACBS
+and TPLT, 2026-12-07]:
+
+| Creature | Its own flags | Its Base Data template |
+|---|---|---|
+| `VHDYesMan` | Invulnerable | `VMQTopsYesMan`: neither |
+| `VHDSecuritronHouse` | Invulnerable | `VSecuritronMk1TEMPLATE`: neither |
+| `VLegateCampSecuritron` | Invulnerable | `VSecuritronMk2TEMPLATE`: neither |
+| `NVDLC01CrHologramVilla`, `NVDLC01CrHologramStarletVilla` | Is Ghost, Invulnerable | the hologram templates: Invulnerable only |
+| `NVDLC03X8CrTurretTunnel` | Is Ghost | `NVDLC03CrTurretLvl`: neither |
+| `NVDLC03CrX8ProtectronTunnel` | Is Ghost, Invulnerable | `NVDLC03CrProtectron01`: neither |
+
+A flag set on a record that the template would overrule would do nothing, so the
+records fit the creature's own flag counting [hypothesis from the table; #6518 quotes
+the GECK wiki's Category:Creatures as listing Is Ghost and Invulnerable among the flags
+Base Data does not include, a page the owner's export does not hold, so that sentence is
+not checked here; the export's Category:NPC sentence names the NPC flags only]. With the
+template's flags, Yes Man at the Legate's camp (`VHDYesMan`) could be killed in the
+crossfire, which stopped the Independent ending (player report on #6518).
+
 What this changes:
 
 - **Invulnerable** (`Game::is_immune`) now holds for the creatures above; before, the
@@ -49,7 +75,7 @@ What this changes:
 - **Is Ghost** is applied: the actor counts as SetGhost 1 from the start ("cannot be
   harmed … Projectiles pass through them … Enemies … will not go into combat or detect"
   [documented: GECK wiki SetGhost notes]): `Game::is_ghost` reads the flag from the
-  definition supplying the base data, so shots and blows pass through such creatures
+  creature's own record, so shots and blows pass through such creatures
   (`nvf_play::combat::ghosts`), they take no damage and enemies ignore them. SetGhost 0
   clears it for that reference [hypothesis: the script wins over the base flag];
   GetIsGhost reads both. The earlier note here said "Is Ghost" (then read off bit 28)

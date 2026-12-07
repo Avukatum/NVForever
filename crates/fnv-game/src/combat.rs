@@ -446,7 +446,7 @@ impl Game<'_> {
     /// state, the player can" [documented: GECK wiki SetGhost notes].
     pub fn is_immune(&self, r: FormId) -> bool {
         let invulnerable = self
-            .base_data_source(r)
+            .own_record_source(r)
             .is_some_and(|(id, d)| &d.sig == b"CREA" && self.acbs_flag(id, d, crate::actor_values::acbs::INVULNERABLE, |d| d.invulnerable));
         let ghost = r != FormId::PLAYER_REF && self.is_ghost(r);
         invulnerable || ghost || self.actor_race(r).is_some_and(|race| self.data.child_races.contains(&race))
@@ -769,7 +769,7 @@ impl Game<'_> {
     /// creatures remain spared [hypothesis].
     fn is_damageav_immune(&self, r: FormId) -> bool {
         let invulnerable = self
-            .base_data_source(r)
+            .own_record_source(r)
             .is_some_and(|(id, d)| &d.sig == b"CREA" && self.acbs_flag(id, d, crate::actor_values::acbs::INVULNERABLE, |d| d.invulnerable));
         invulnerable || self.actor_race(r).is_some_and(|race| self.data.child_races.contains(&race))
     }

@@ -320,12 +320,20 @@ impl<'a> Game<'a> {
     }
 
     /// The definition supplying `r`'s base data: its name and the configuration flags
-    /// (Essential, Respawn, No Low Level Processing, Invulnerable) (template flag "Base
+    /// (Essential, Respawn, No Low Level Processing) (template flag "Base
     /// Data") [documented: GECK wiki Category:NPC, Template Data, "Base Data does not
     /// include the Quest Item, No Knockdowns, No VATS Melee, Is CharGen Face Preset, or
     /// Can Be All Races flags"].
     pub(crate) fn base_data_def(&self, r: FormId) -> Option<&'a ActorDef> {
         self.def_following(r, |d| d.template_base)
+    }
+
+    /// The resolved `(base_id, ActorDef)` of `r`'s own record (the actor its leveled list
+    /// gave it), whatever its templates supply: for the flags a template's Base Data does
+    /// not carry (No VATS Melee, No Knockdowns, and a creature's Is Ghost and Invulnerable;
+    /// docs/spec-notes/actor-flags.md §1, §3).
+    pub(crate) fn own_record_source(&self, r: FormId) -> Option<(FormId, &'a ActorDef)> {
+        self.source_following(r, |_| false)
     }
 
     /// Whether the player may not go into VATS against `r` with a melee weapon: ACBS "No
