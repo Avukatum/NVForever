@@ -156,7 +156,7 @@ const COMMANDS: [(&str, u16, bool); 13] = [
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::{
-    drivables_rides::{RideEnd, RideGoal, RideVehicle},
+    drivables::{RideEnd, RideGoal, RideVehicle},
     Game, GameConfig, GameData,
 };
 use fnv_script::{vm::XVal, FunctionTable};
@@ -199,14 +199,14 @@ End)"#,
             );
         }
 
-        game.drivables_rides.vehicles.insert(
+        game.other.drivables.rides.vehicles.insert(
             VEHICLE,
             RideVehicle {
                 seats: 2,
                 ready: false,
             },
         );
-        game.drivables_rides.occupied_seats.insert(VEHICLE, vec![1]);
+        game.other.drivables.rides.occupied_seats.insert(VEHICLE, vec![1]);
         assert_eq!(
             game.run_console_line(r#"DrvRecordRoute "Tour""#, Default::default())
                 .unwrap()
@@ -214,7 +214,7 @@ End)"#,
                 .as_deref(),
             Some("1")
         );
-        assert!(game.drivables_rides.sample_route([1.0, 2.0, 3.0]));
+        assert!(game.other.drivables.rides.sample_route([1.0, 2.0, 3.0]));
         numeric(game, r#"DrvMarkRoute "Bridge" -1"#, 1.0);
         numeric(game, "DrvRecordRoute", 2.0);
         numeric(game, r#"DrvStartRide StableProp StableNPC "Tour""#, 1.0);
@@ -228,12 +228,12 @@ End)"#,
         numeric(game, "StableProp.DrvSeatPlayer", 1.0);
         assert!(game.console_out.iter().all(|line| line != "Entered"));
         assert!(game.activate_drivable_ride(VEHICLE));
-        assert_eq!(game.drivables_rides.rides[&VEHICLE].player_seat, Some(2));
+        assert_eq!(game.other.drivables.rides.rides[&VEHICLE].player_seat, Some(2));
         numeric(game, "DrvGetRideState StableProp", 2.0);
         numeric(game, "DrvSetRideSpeed StableProp 12.5", 1.0);
         numeric(game, "DrvSetRideAggression StableProp 1.5", 1.0);
-        assert_eq!(game.drivables_rides.rides[&VEHICLE].speed, Some(12.5));
-        assert_eq!(game.drivables_rides.rides[&VEHICLE].aggression, 1.5);
+        assert_eq!(game.other.drivables.rides.rides[&VEHICLE].speed, Some(12.5));
+        assert_eq!(game.other.drivables.rides.rides[&VEHICLE].aggression, 1.5);
         assert!(game.reach_drivable_waypoint(VEHICLE, 0));
         assert!(game.reach_drivable_waypoint(VEHICLE, 1));
         assert!(!game.reach_drivable_waypoint(VEHICLE, 1));
@@ -255,7 +255,7 @@ fn named_drivables_handlers_flush_but_pending_recording_and_ride_survive() {
             register_named(old, event);
             assert_eq!(old.dispatch_event(event, vec![], None), 1);
         }
-        old.drivables_rides.vehicles.insert(
+        old.other.drivables.rides.vehicles.insert(
             VEHICLE,
             RideVehicle {
                 seats: 1,
@@ -277,7 +277,7 @@ fn named_drivables_handlers_flush_but_pending_recording_and_ride_survive() {
         );
         numeric(old, "DrvSeatPlayer 0 StableProp", 1.0);
         numeric(old, r#"DrvRecordRoute "AfterLoad""#, 1.0);
-        assert!(old.drivables_rides.sample_route([4.0, 5.0, 6.0]));
+        assert!(old.other.drivables.rides.sample_route([4.0, 5.0, 6.0]));
         fresh.put_session(old.take_session());
         for event in EVENTS {
             assert_eq!(fresh.dispatch_event(event, vec![], None), 0, "{event}");
@@ -292,14 +292,14 @@ fn named_drivables_handlers_flush_but_pending_recording_and_ride_survive() {
             query(fresh, "DrvGetRideTarget StableProp"),
             XVal::Ref(FormId::PLAYER_REF.0)
         );
-        assert_eq!(fresh.drivables_rides.rides[&VEHICLE].player_seat, Some(1));
+        assert_eq!(fresh.other.drivables.rides.rides[&VEHICLE].player_seat, Some(1));
         numeric(fresh, "DrvRecordRoute", 1.0);
         assert_eq!(
-            fresh.drivables_rides.routes["afterload"][0].position,
+            fresh.other.drivables.rides.routes["afterload"][0].position,
             [4.0, 5.0, 6.0]
         );
         numeric(fresh, "DrvStopRide StableProp 1", 1.0);
-        assert!(fresh.drivables_rides.stopped_motion[&VEHICLE]);
+        assert!(fresh.other.drivables.rides.stopped_motion[&VEHICLE]);
         numeric(fresh, "DrvGetRideState StableProp", 0.0);
     });
 }
@@ -307,7 +307,7 @@ fn named_drivables_handlers_flush_but_pending_recording_and_ride_survive() {
 #[test]
 fn route_and_mark_operands_keep_bare_names_quoted_text_and_string_variables() {
     with_games(|game, _| {
-        game.drivables_rides.vehicles.insert(VEHICLE, RideVehicle { seats: 1, ready: true });
+        game.other.drivables.rides.vehicles.insert(VEHICLE, RideVehicle { seats: 1, ready: true });
         for (route, mark, key, label) in [
             ("X", "X", "x", "X"),
             ("StableNPC", "StableCreature", "stablenpc", "StableCreature"),
@@ -316,7 +316,7 @@ fn route_and_mark_operands_keep_bare_names_quoted_text_and_string_variables() {
             numeric(game, &format!("DrvRecordRoute {route}"), 1.0);
             numeric(game, &format!("DrvMarkRoute {mark} -1"), 1.0);
             numeric(game, "DrvRecordRoute", 1.0);
-            assert_eq!(game.drivables_rides.routes[key][0].mark.as_ref().unwrap(), &(label.into(), -1.0));
+            assert_eq!(game.other.drivables.rides.routes[key][0].mark.as_ref().unwrap(), &(label.into(), -1.0));
             numeric(game, &format!("DrvStartRide StableProp StableNPC {route}"), 1.0);
             numeric(game, "DrvGetRideState StableProp", 2.0);
         }
@@ -333,7 +333,7 @@ SetFunctionValue (DrvStartRide StableProp StableNPC routeName)
 End"#;
         assert_eq!(game.run_query(source, Default::default()).unwrap(), XVal::Num(1.0));
         assert_eq!(
-            game.drivables_rides.routes["variable route"][0].mark.as_ref().unwrap(),
+            game.other.drivables.rides.routes["variable route"][0].mark.as_ref().unwrap(),
             &("Variable Mark".into(), 3.0),
         );
     });
@@ -352,25 +352,69 @@ fn older_save_releases_rides_whose_dynamic_references_are_missing() {
             let vehicle = if missing == "vehicle" { dynamic } else { VEHICLE };
             let driver = if missing == "driver" { dynamic } else { DRIVER };
             let target = if missing == "target" { dynamic } else { CREATURE };
-            old.drivables_rides.vehicles.insert(vehicle, RideVehicle { seats: 1, ready: true });
+            old.other.drivables.rides.vehicles.insert(vehicle, RideVehicle { seats: 1, ready: true });
             assert!(old.start_drivable_ride(vehicle, driver, RideGoal::Chase(target)));
-            old.drivables_rides.rides.get_mut(&vehicle).unwrap().player_seat = Some(1);
+            old.other.drivables.rides.rides.get_mut(&vehicle).unwrap().player_seat = Some(1);
             if missing == "vehicle" {
-                old.drivables_rides.occupied_seats.insert(dynamic, vec![1]);
-                old.drivables_rides.stopped_motion.insert(dynamic, true);
+                old.other.drivables.rides.occupied_seats.insert(dynamic, vec![1]);
+                old.other.drivables.rides.stopped_motion.insert(dynamic, true);
             }
 
             fresh.world = World::restore(fresh.world.forms, fresh.world.placed, &saved_world).unwrap();
             fresh.put_session(old.take_session());
             assert!(fresh.world.peek(dynamic).is_none());
-            assert!(fresh.drivables_rides.rides.is_empty(), "stale {missing}");
-            assert!(!fresh.drivables_rides.vehicles.contains_key(&dynamic));
-            assert!(!fresh.drivables_rides.occupied_seats.contains_key(&dynamic));
-            assert!(!fresh.drivables_rides.stopped_motion.contains_key(&dynamic));
+            assert!(fresh.other.drivables.rides.rides.is_empty(), "stale {missing}");
+            assert!(!fresh.other.drivables.rides.vehicles.contains_key(&dynamic));
+            assert!(!fresh.other.drivables.rides.occupied_seats.contains_key(&dynamic));
+            assert!(!fresh.other.drivables.rides.stopped_motion.contains_key(&dynamic));
 
-            fresh.drivables_rides.vehicles.insert(VEHICLE, RideVehicle { seats: 1, ready: true });
+            fresh.other.drivables.rides.vehicles.insert(VEHICLE, RideVehicle { seats: 1, ready: true });
             numeric(fresh, "DrvStartRide StableProp StableCreature", 1.0);
             numeric(fresh, "DrvSeatPlayer 1 StableProp", 1.0);
         });
     }
+}
+
+#[test]
+fn npc_rides_and_player_seating_share_game_other_drivables_with_status_queries() {
+    with_games(|game, _| {
+        game.other.drivables.rides.vehicles.insert(
+            VEHICLE,
+            RideVehicle {
+                seats: 2,
+                ready: true,
+            },
+        );
+        // Seat 1 is already occupied in the shared VehicleState::passengers map.
+        game.other
+            .drivables
+            .references
+            .entry(VEHICLE)
+            .or_default()
+            .passengers
+            .insert(1, CREATURE);
+
+        numeric(game, "DrvStartRide StableProp StableNPC", 1.0);
+        assert_eq!(
+            query(game, "StableProp.DrvGetVehicleDriver"),
+            XVal::Ref(DRIVER.0)
+        );
+        numeric(game, "DrvSeatPlayer 1 StableProp", 0.0);
+        numeric(game, "DrvSeatPlayer 0 StableProp", 1.0);
+        assert_eq!(game.other.drivables.rides.rides[&VEHICLE].player_seat, Some(2));
+        numeric(game, "StableProp.DrvGetPassengerCount", 2.0);
+        assert_eq!(
+            query(game, "StableProp.DrvGetPassenger 2"),
+            XVal::Ref(FormId::PLAYER_REF.0)
+        );
+        numeric(game, "PlayerREF.IsPassenger", 1.0);
+        assert_eq!(query(game, "DrvGetPlayerVehicle"), XVal::Ref(VEHICLE.0));
+        numeric(game, "PlayerREF.IsInVehicle StableProp", 1.0);
+        numeric(game, "StableProp.IsVehicleOccupied", 1.0);
+
+        numeric(game, "DrvStopRide StableProp 0", 1.0);
+        assert_eq!(query(game, "StableProp.DrvGetVehicleDriver"), XVal::Ref(0));
+        numeric(game, "PlayerREF.IsPassenger", 0.0);
+        assert_eq!(query(game, "DrvGetPlayerVehicle"), XVal::Ref(0));
+    });
 }
