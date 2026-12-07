@@ -1163,8 +1163,8 @@ impl MessageBox {
 
     /// Whether the player can pick `button`: one the box shows. A hidden button is
     /// refused (the headless runner's `press_button` once pressed it all the same: the
-    /// Lucky 38 mainframe's "Bug the Lucky 38 Network", hidden until Emily Ortal gives the
-    /// bug, set The Moon Comes Over the Tower's stage 20 without it).
+    /// Lucky 38 mainframe's button for planting Emily Ortal's bug, hidden until she gives
+    /// the bug, set The Moon Comes Over the Tower's stage 20 without it).
     pub fn can_press(&self, button: i32) -> Result<(), String> {
         if usize::try_from(button).is_ok_and(|b| self.hidden.contains(&b)) {
             return Err(format!("button {button} is not shown (its conditions fail)"));
@@ -7414,9 +7414,9 @@ impl<'a> Game<'a> {
     /// line, the two go on as a conversation between actors once it ends: the line's next
     /// speaker answers with a follow-up or a line of a topic it leads to, until a Goodbye
     /// line or none ([`Game::next_conversation_line`]) [hypothesis, from the data: TTW's
-    /// CG04MaryHoldenTalkToTom says "We should just go back to our quarters" to Tom
-    /// (atrium stage 1, choice CG04AtriumConv1, next speaker Target), and only Tom's
-    /// answer from that topic ("It's our only chance", Goodbye) sets the stage 3 his
+    /// CG04MaryHoldenTalkToTom has Mary speak to Tom (atrium stage 1, choice
+    /// CG04AtriumConv1, next speaker Target), and only Tom's answer from that topic (a
+    /// Goodbye line) sets the stage 3 his
     /// CG04TomHoldenDeathRun waits for; issue #2229]. Scripted SayTo lines do not go on:
     /// scripts chain those themselves through SayToDone.
     pub fn say_package_line(&mut self, speaker: FormId, target: FormId, topic: FormId) -> Option<FormId> {
