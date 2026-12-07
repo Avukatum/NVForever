@@ -1075,6 +1075,18 @@ impl Pilot {
         self.near_since = None;
     }
 
+    /// Seed `collection_stock` from the player's current inventory after given-state setup.
+    fn init_collection_stock(&mut self, world: &mut fnv_sim::World) {
+        let inventory = world.inventory_mut(FormId::PLAYER_REF).ok();
+        self.collection_stock = inventory.map_or_else(CollectionStock::default, |inv| CollectionStock::new(inv.iter()));
+    }
+
+    /// Lower credited counts whenever the player's inventory shrinks (e.g. handover or drop).
+    fn reconcile_collection_stock(&mut self, world: &fnv_sim::World) {
+        let inventory = world.peek(FormId::PLAYER_REF).and_then(|state| state.inventory.as_ref());
+        self.collection_stock.reconcile(inventory);
+    }
+
     /// Credit newly acquired units and return the current step's remaining count.
     fn claim_collection(&mut self, item: FormId, have: i32) -> i32 {
         self.collection_left -= self.collection_stock.claim(item, have, self.collection_left);
@@ -6443,11 +6455,14 @@ fn worth_taking(g: &Game, body: FormId) -> Vec<(FormId, i32)> {
 
 /// Transfer a stack taken by an errand and run its item script before
 /// `Runtime::player_action` snapshots the player's inventory.
-fn take_from_inventory(g: &mut Game, from: FormId, item: FormId, count: i32) -> i32 {
+///
+/// When `per_unit_on_add` is true (collection errands), `OnAdd` fires once per
+/// transferred unit so any quest, mod, or DLC counter maintained in an item's
+/// `OnAdd` block advances for every unit even when taken as a stack (`[design]`).
+fn take_from_inventory(g: &mut Game, from: FormId, item: FormId, count: i32, per_unit_on_add: bool) -> i32 {
     let player = FormId::PLAYER_REF;
     let moved = g.world.transfer(from, player, item, count).unwrap_or(0);
-    // Each Camp Searchlight tag advances the quest counter, even in a single stack.
-    let acquisitions = if g.data.by_edid("IrradiatedNCRDogtag") == Some(item) { moved } else { moved.min(1) };
+    let acquisitions = if per_unit_on_add { moved } else { moved.min(1) };
     for _ in 0..acquisitions {
         g.item_event(player, item, fnv_game::game::event::ON_ADD, Some(fnv_script::vm::Value::Ref(player.0)));
     }
@@ -6547,7 +6562,7 @@ fn run_errand(p: &mut Pilot, h: &mut Hands) -> bool {
             let taken = h.game(|g| {
                 let take = worth_taking(g, body);
                 take.into_iter().filter_map(|(item, count)| {
-                    let moved = take_from_inventory(g, body, item, count);
+                    let moved = take_from_inventory(g, body, item, count, false);
                     (moved > 0).then(|| format!("{moved} {}", g.data.name(item)))
                 }).collect::<Vec<_>>()
             });
@@ -6567,7 +6582,7 @@ fn run_errand(p: &mut Pilot, h: &mut Hands) -> bool {
                 } else {
                     1
                 };
-                let moved = if lying || left == 0 { 0 } else { take_from_inventory(g, from, item, left) };
+                let moved = if lying || left == 0 { 0 } else { take_from_inventory(g, from, item, left, collection) };
                 (g.data.name(item), left, moved)
             }).unwrap_or_default();
             if left == 0 {
@@ -7841,10 +7856,7 @@ fn drive(
             }
         }
         let errors = h.game(|g| runner::apply_given_entries(g, &given)).unwrap_or_default();
-        if p.campaign {
-            let inventory = h.sim.world.inventory_mut(FormId::PLAYER_REF).ok();
-            p.collection_stock = inventory.map_or_else(CollectionStock::default, |inv| CollectionStock::new(inv.iter()));
-        }
+        p.init_collection_stock(&mut h.sim.world);
         // A chain played in Hardcore (its top-level `hardcore`, as the headless run's
         // SimConfig takes it): turned on as a player turns it on. Left off, Boulder City's
         // Hardcore chain played a normal game (round 13 [observed]).
@@ -8138,10 +8150,7 @@ fn drive(
         p.guest_waited = true;
     }
     check_ai_due(p, &mut h, false);
-    if p.campaign {
-        let inventory = h.sim.world.peek(FormId::PLAYER_REF).and_then(|state| state.inventory.as_ref());
-        p.collection_stock.reconcile(inventory);
-    }
+    p.reconcile_collection_stock(&h.sim.world);
     // Steps that take no time follow one another within the frame.
     for _ in 0..64 {
         if p.i >= p.actions.len() {

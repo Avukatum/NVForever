@@ -9,7 +9,7 @@ const BODY: FormId = FormId(0x802);
 const CONTAINER: FormId = FormId(0x803);
 const QUEST: FormId = FormId(0x804);
 const QUEST_SCRIPT: FormId = FormId(0x808);
-const DOGTAG: &str = "IrradiatedNCRDogtag";
+const COLLECTIBLE: &str = "ModCollectionToken";
 const CELL: FormId = FormId(0x805);
 const PLAYER: FormId = FormId::PLAYER_REF;
 
@@ -104,7 +104,7 @@ fn loot_plugin() -> fnv_esm::Plugin {
         b"MISC",
         ITEM,
         &[
-            sub(*b"EDID", [DOGTAG.as_bytes(), &[0]].concat()),
+            sub(*b"EDID", [COLLECTIBLE.as_bytes(), &[0]].concat()),
             sub(*b"SCRI", SCRIPT.0.to_le_bytes()),
             sub(*b"DATA", [0; 8]),
         ],
@@ -269,12 +269,83 @@ fn ten_distinct_dogtag_acquisitions_advance_the_quest_counter_through_both_loot_
 }
 
 #[test]
+fn generic_collection_errand_fires_on_add_once_per_unit_in_stack() {
+    with_loot_hands(|hands| {
+        hands.game(|g| g.world.add_item(CONTAINER, ITEM, 3).unwrap());
+        let mut pilot = Pilot::new(vec![], None, false);
+        pilot.collection_left = 3;
+        let place = Place { space: Space::Interior(CELL.0), pos: [0.0; 3] };
+        pilot.errand = Some((
+            Errand::Take { from: CONTAINER, item: ITEM, collection: true, lying: false },
+            walk_to(place, None, NEAR_TARGET, 0.0, place.pos),
+            0.0,
+            1,
+        ));
+        assert!(run_errand(&mut pilot, hands));
+        hands.game(|g| {
+            assert_eq!(g.world.item_count(PLAYER, ITEM).unwrap(), 3);
+            assert_eq!(g.world.item_count(CONTAINER, ITEM).unwrap(), 0);
+            assert_eq!(runner::quest_field(g, "VMS43", "var.DogTagCollected").unwrap(), json!(3.0));
+            let runs = g.events.iter().filter(|e| {
+                matches!(&e.kind, EventKind::BlockRun { block, on: Some(PLAYER), .. } if block == "OnAdd")
+            }).count();
+            assert_eq!(runs, 3, "collection errand must fire OnAdd once per transferred unit");
+        }).unwrap();
+    });
+}
+
+#[test]
+fn single_chain_initializes_and_reconciles_collection_stock_against_given_inventory() {
+    with_loot_hands(|hands| {
+        // Simulate given-state inventory containing 2 units at chain start in a single-chain run (campaign = false).
+        hands.game(|g| g.world.add_item(PLAYER, ITEM, 2).unwrap());
+        let mut single = Pilot::new(vec![], None, false);
+        single.init_collection_stock(&mut hands.sim.world);
+        single.collection_left = 1;
+        // Given-state items must NOT be claimed as newly collected in single-chain runs.
+        assert_eq!(single.claim_collection(ITEM, 2), 1);
+        // Acquiring 1 new unit satisfies the step.
+        hands.game(|g| g.world.add_item(PLAYER, ITEM, 1).unwrap());
+        assert_eq!(single.claim_collection(ITEM, 3), 0);
+
+        // After handing over 2 units (leaving 1), reconcile lowers credited stock to 1 so a
+        // subsequent newly acquired unit satisfies the next collection step.
+        hands.game(|g| g.world.remove_item(PLAYER, ITEM, 2).unwrap());
+        single.reconcile_collection_stock(&hands.sim.world);
+        single.collection_left = 1;
+        assert_eq!(single.claim_collection(ITEM, 1), 1);
+        hands.game(|g| g.world.add_item(PLAYER, ITEM, 1).unwrap());
+        assert_eq!(single.claim_collection(ITEM, 2), 0);
+    });
+
+    // Also verify end-to-end step() + errand with given-state inventory in a collection run.
+    with_loot_hands(|hands| {
+        hands.game(|g| g.world.add_item(PLAYER, ITEM, 2).unwrap());
+        hands.game(|g| g.world.add_item(CONTAINER, ITEM, 2).unwrap());
+        let mut pilot = Pilot::new(vec![], None, true);
+        pilot.init_collection_stock(&mut hands.sim.world);
+        pilot.actions.push(Action::AddItem { to: "player".into(), item: COLLECTIBLE.into(), count: 1 });
+
+        assert_eq!(step(&mut pilot, hands), None);
+        assert!(matches!(pilot.errand, Some((Errand::Take { from: CONTAINER, collection: true, .. }, ..))));
+
+        pilot.errand.as_mut().unwrap().3 = 1;
+        assert!(run_errand(&mut pilot, hands));
+        assert_eq!(step(&mut pilot, hands), Some(None));
+        hands.game(|g| {
+            assert_eq!(g.world.item_count(PLAYER, ITEM).unwrap(), 3);
+            assert_eq!(g.world.item_count(CONTAINER, ITEM).unwrap(), 1);
+        }).unwrap();
+    });
+}
+
+#[test]
 fn mid_walk_pickup_reduces_the_transfer_and_any_fallback_grant() {
     for (available, expected_transfer) in [(5, 2), (1, 1)] {
         with_loot_hands(|hands| {
             hands.game(|g| g.world.add_item(CONTAINER, ITEM, available).unwrap());
             let mut pilot = Pilot::new(vec![], None, true);
-            pilot.actions.push(Action::AddItem { to: "player".into(), item: DOGTAG.into(), count: 3 });
+            pilot.actions.push(Action::AddItem { to: "player".into(), item: COLLECTIBLE.into(), count: 3 });
             assert_eq!(step(&mut pilot, hands), None);
             assert!(matches!(pilot.errand, Some((Errand::Take { from: CONTAINER, .. }, ..))));
 
