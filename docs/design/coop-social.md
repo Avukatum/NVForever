@@ -109,10 +109,15 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
   reaches the host's world as hits.
 - [design] A guest runs none of the host world's scripts, so a script's blast (a
   `PlaceAtMe` of an explosion, which has no cause) exists only in the host's game. The
-  host shares it like any other. [observed] The Boomers' artillery at Nellis is such a
-  blast: the field's script spawns an effect activator, whose own object script places the
-  explosion record once its animation ends (read from FalloutNV.esm by editor id, issue
-  #6189). The shell's flight is not part of this item.
+  host shares it like any other. [observed: FalloutNV.esm] The Boomers' artillery at Nellis is such a
+  blast: the field's script (`NellisArtilleryScript`, SCPT 0x000FF29C) places the effect
+  activator `FXNellisArtilleryStrike01` (ACTI 0x0016657C), and the script written for that
+  activator (`FXNellisArtilleryStrikeScript`, SCPT 0x0016657D) places the explosion record
+  `NellisArtilleryExplosion` (EXPL 0x001011C3) with a `PlaceAtMe`, so the blast has no
+  cause actor. Read with the project's own tool: `fnvtool esm inventory
+  <Data folder>/FalloutNV.esm` for the EditorIDs and FormIDs, then `fnvtool script decompile --schema
+  schemas/fnv <Data folder> FalloutNV.esm --form 0x000FF29C` and `--form 0x0016657D` for
+  which records each script places (issue #6189). The shell's flight is not part of this item.
 - Authority: the host sends every blast its own simulation makes (its player's, its NPCs'
   and its scripts'). A guest sends
   only the blasts its own player caused. The host checks a guest's blast (the position
