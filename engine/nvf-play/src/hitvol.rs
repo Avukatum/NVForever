@@ -314,9 +314,10 @@ pub struct CoopHitPose {
     pub crouched: bool,
 }
 
-/// The stand-in's volume and part capsules carried to its hit pose ([`CoopHitPoses`]): moved by
-/// the distance its drawn feet are from `pose.feet`, and shortened towards its feet when it
-/// crouches.
+/// The stand-in's volume and part capsules carried to its hit pose ([`CoopHitPoses`]): moved
+/// by the distance its drawn feet are from `pose.feet`. Only the volume (from the standing
+/// bind-pose bounds) is shortened when it crouches: the part capsules come from the
+/// animated bones, and the puppet already plays the sneak, so they are not scaled again.
 pub fn lead_shape(volume: HitVolume, caps: &mut [PartCapsule], pose: CoopHitPose) -> HitVolume {
     let by: [f32; 3] = std::array::from_fn(|k| pose.feet[k] - volume.feet[k]);
     let scale = if pose.crouched { fnv_phys::character::CROUCH_HEIGHT_SCALE } else { 1.0 };
@@ -325,7 +326,6 @@ pub fn lead_shape(volume: HitVolume, caps: &mut [PartCapsule], pose: CoopHitPose
             for k in 0..3 {
                 end[k] += by[k];
             }
-            end[2] = pose.feet[2] + (end[2] - pose.feet[2]) * scale;
         }
     }
     HitVolume { feet: pose.feet, height: (volume.height * scale).max(2.0 * MIN_RADIUS), ..volume }
@@ -1047,13 +1047,14 @@ mod tests {
     }
 
     #[test]
-    fn lead_shape_carries_and_shortens_part_capsules() {
+    fn lead_shape_carries_part_capsules_and_shortens_only_the_volume() {
         let v = HitVolume { feet: [0.0, 0.0, 0.0], radius: 15.0, height: 128.0, dead: false };
         let mut caps = [PartCapsule { part: 1, a: [0.0, 0.0, 100.0], b: [0.0, 0.0, 60.0], radius: 6.0 }];
         let out = lead_shape(v, &mut caps, CoopHitPose { feet: [40.0, 0.0, 0.0], crouched: true });
         assert_eq!(out.feet, [40.0, 0.0, 0.0]);
         let s = fnv_phys::character::CROUCH_HEIGHT_SCALE;
-        assert!((caps[0].a[0] - 40.0).abs() < 1e-4 && (caps[0].a[2] - 100.0 * s).abs() < 1e-3 && (caps[0].b[2] - 60.0 * s).abs() < 1e-3, "{caps:?}");
+        assert!((out.height - 128.0 * s).abs() < 1e-3);
+        assert!((caps[0].a[0] - 40.0).abs() < 1e-4 && (caps[0].a[2] - 100.0).abs() < 1e-3 && (caps[0].b[2] - 60.0).abs() < 1e-3, "{caps:?}");
     }
 
     #[test]

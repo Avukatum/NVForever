@@ -1530,13 +1530,19 @@ impl Peer {
     /// its velocity (from the two newest states, level only) for the time since the state
     /// came, at most [`HIT_LEAD_MAX`]. The drawn puppet is smoothed behind the guest, and a
     /// hit volume left there met a runner 35 to 60 units behind where it was.
-    fn hit_feet(&self, now: f32) -> Option<[f32; 3]> {
+    fn hit_feet(&self, now: f32, place: Place) -> Option<[f32; 3]> {
         let &(tn, newest) = self.samples.back()?;
+        // The newest state may already be in the next place while the stand-in is still in the
+        // delayed one: then it is left where it is drawn.
+        if newest.place != place {
+            return None;
+        }
         // The latest earlier state at least a gap before the newest.
         let before = self.samples.iter().rev().skip(1).find(|(t, _)| tn - *t >= MIN_GAP);
         let Some(&(tp, prev)) = before else { return Some(newest.feet) };
         let gap = tn - tp;
-        if prev.place != newest.place || gap > HIT_LEAD_GAP_MAX || newest.has(flag::DOWN) || self.lost {
+        let step = (0..3).map(|k| (newest.feet[k] - prev.feet[k]).powi(2)).sum::<f32>().sqrt();
+        if prev.place != newest.place || gap > HIT_LEAD_GAP_MAX || step > HIT_LEAD_TELEPORT || newest.has(flag::DOWN) || self.lost {
             return Some(newest.feet);
         }
         let mut vel = [(newest.feet[0] - prev.feet[0]) / gap, (newest.feet[1] - prev.feet[1]) / gap];
@@ -1557,6 +1563,11 @@ const HIT_LEAD_MAX: f32 = 0.15;
 /// The fastest the carried-on position moves (units a second) [design: above a sprint, so a
 /// glitched pair of states cannot throw the hit position across the cell].
 const HIT_LEAD_SPEED_MAX: f32 = 450.0;
+
+/// A step between the two states longer than this (units) in one place is a teleport, not
+/// a run: nothing is carried on from it [design: a sprint over the longest gap, 0.5 s, is
+/// 225 units].
+const HIT_LEAD_TELEPORT: f32 = 300.0;
 
 /// States further apart than this (seconds) give no velocity [design: a stall, not a run].
 const HIT_LEAD_GAP_MAX: f32 = 0.5;
@@ -2680,7 +2691,7 @@ fn stand_ins(
         };
         // The place it is met and hit at is the guest's own, carried on from its newest
         // state, not the smoothed place its puppet is drawn at (`Peer::hit_feet`).
-        let hit_feet = p.hit_feet(now).unwrap_or(feet);
+        let hit_feet = p.hit_feet(now, place).unwrap_or(feet);
         if let Ok(s) = sim.world.get(r) {
             s.pos = hit_feet;
             s.rot = [0.0, 0.0, yaw];
@@ -4667,13 +4678,13 @@ mod tests {
         }
         let now = 1.04;
         let drawn = p.pose(now - DELAY).unwrap().1[0];
-        let hit = p.hit_feet(now).unwrap()[0];
+        let hit = p.hit_feet(now, Place::Exterior(0xA001)).unwrap()[0];
         // The guest, by its own velocity, is at 400 * 1.04.
         assert!((hit - 416.0).abs() < 1.0, "hit {hit}");
         assert!(hit - drawn > 35.0, "the drawn pose trails the hit position by {} units", hit - drawn);
         // A guest that stopped: the newest two states agree, so nothing is carried on.
         p.samples.push_back((1.05, at(400.0)));
-        assert!((p.hit_feet(1.1).unwrap()[0] - 400.0).abs() < 1e-3);
+        assert!((p.hit_feet(1.1, Place::Exterior(0xA001)).unwrap()[0] - 400.0).abs() < 1e-3);
     }
 
     /// The lead is capped, never thrown across places, never past a down or a lost link.
@@ -4684,26 +4695,29 @@ mod tests {
         p.samples.push_back((0.0, at(0.0)));
         p.samples.push_back((0.05, at(20.0)));
         // A second later and no state: no more than HIT_LEAD_MAX of 400 units a second.
-        let x = p.hit_feet(1.05).unwrap()[0];
+        let x = p.hit_feet(1.05, Place::Exterior(0xA001)).unwrap()[0];
         assert!((x - (20.0 + 400.0 * HIT_LEAD_MAX)).abs() < 1e-2, "{x}");
         // A glitched pair is held to the top speed.
         let mut jump = Peer::default();
         jump.samples.push_back((0.0, at(0.0)));
         jump.samples.push_back((0.05, at(5000.0)));
-        assert!(jump.hit_feet(0.2).unwrap()[0] <= 5000.0 + HIT_LEAD_SPEED_MAX * HIT_LEAD_MAX + 1e-2);
+        assert_eq!(jump.hit_feet(0.2, Place::Exterior(0xA001)).unwrap()[0], 5000.0, "a teleport is not carried on");
         let mut moved = Peer::default();
         moved.samples.push_back((0.0, at(0.0)));
         moved.samples.push_back((0.05, PlayerState::at(Place::Interior(7), [20.0, 0.0, 0.0], 0.0)));
-        assert_eq!(moved.hit_feet(0.2).unwrap()[0], 20.0);
+        // The delayed place is still the old one: left where it is drawn.
+        assert_eq!(moved.hit_feet(0.2, Place::Exterior(0xA001)), None);
+        // Once the stand-in is in the new place, the newest state's feet, no lead across it.
+        assert_eq!(moved.hit_feet(0.2, Place::Interior(7)).unwrap()[0], 20.0);
         let mut down = Peer::default();
         down.samples.push_back((0.0, at(0.0)));
         down.samples.push_back((0.05, PlayerState { flags: flag::DOWN, ..at(20.0) }));
-        assert_eq!(down.hit_feet(0.2).unwrap()[0], 20.0);
+        assert_eq!(down.hit_feet(0.2, Place::Exterior(0xA001)).unwrap()[0], 20.0);
         let mut lost = Peer::default();
         lost.samples.push_back((0.0, at(0.0)));
         lost.samples.push_back((0.05, at(20.0)));
         lost.lost = true;
-        assert_eq!(lost.hit_feet(0.2).unwrap()[0], 20.0);
+        assert_eq!(lost.hit_feet(0.2, Place::Exterior(0xA001)).unwrap()[0], 20.0);
     }
 
     /// The puppets whose players have their Pip-Boy up are the ones whose arms are raised:
