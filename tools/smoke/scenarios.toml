@@ -1969,16 +1969,20 @@ expect = [
 
 [[scenario]]
 name = "third-person-motion-settings"
-source = "#6510, owner 2026-12-07 (engine/nvforever/src/settings.rs, crates/nvf-settings-layout/src/lib.rs; docs/settings-reference.md, NVF Features › Visual Only): Third-person body motion turned on on the settings page takes effect in play; Body lean set to 200% and Head follows the view set to While moving on the page are taken"
+source = "#6510, owner 2026-12-07 (engine/nvforever/src/settings.rs, crates/nvf-settings-layout/src/lib.rs; docs/settings-reference.md, NVF Features › Visual Only): Third-person body motion turned on on the settings page takes effect in play; Body lean set to 200% and Head follows the view set to While moving on the page are taken; the main switch turned off again mid-run in third person is taken too"
 areas = ["player-body", "settings"]
 paths = ["engine/nvforever/src/settings.rs", "crates/nvf-settings-layout/src/lib.rs", "engine/nvforever/src/third_motion.rs", "engine/nvforever/src/player_body.rs"]
-env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "3:5", NVF_PLAY_TEST_SETTINGS = "4:third-person-motion,4.3:third-person-lean=1,4.6:third-person-head-look=While moving", NVF_PLAY_TEST_CONTROL = "6:view", NVF_PLAY_TEST_MOVE = "8:1:0,11:0:0" }
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "3:5,13:14", NVF_PLAY_TEST_SETTINGS = "4:third-person-motion,4.3:third-person-lean=1,4.6:third-person-head-look=While moving,13.4:third-person-motion", NVF_PLAY_TEST_CONTROL = "6:view", NVF_PLAY_TEST_MOVE = "8:1:0,17:0:0" }
 args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
-run_seconds = 14
+run_seconds = 19
 order = [[
   "third-person motion: off",
   "settings: third-person-motion on",
   "third-person motion: on",
+], [
+  { text = "third-person motion: on", label = "the motion is on in play first" },
+  { text = "settings: third-person-motion off", label = "the main switch is turned off on the page mid-run in third person" },
+  { text = "third-person motion: off", label = "play takes the switch turned off while the player keeps running" },
 ]]
 expect = [
   { text = "settings: third-person-motion on", label = "the main switch is turned on on the page" },

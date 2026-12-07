@@ -4851,6 +4851,9 @@ fn drive_body(
     let own_body = state.first_person_body;
     let talk = state.talk;
     let seat_look = std::mem::take(&mut seat.look);
+    // A footfall since the body was last posed is used this frame or dropped, never kept
+    // through furniture, death or a missing body to arrive after.
+    let third_step = std::mem::take(&mut state.motion.third_step);
     let Some(body) = state.body.as_mut() else {
         player.body_eye = None;
         view.pivot = None;
@@ -5039,7 +5042,7 @@ fn drive_body(
         view.pivot = eye.map(|e| [o.pos[0], o.pos[1], e.z + 5.0 + lift]);
         m.head.pivot_reset();
         // The third-person body motion stands aside on furniture (lying down too) and fades.
-        m.third.update(&state.third_motion, &ThirdMotionInput { dt, heading: player.heading, pitch: player.pitch, ..default() });
+        m.third.update(&state.third_motion, &ThirdMotionInput { dt, heading: player.heading, pitch: player.pitch, footstep: third_step, ..default() });
         anim.ready = false;
         anim.muzzle = None;
         anim.casing = None;
@@ -5324,7 +5327,7 @@ fn drive_body(
             diagonal_allowed: !m.falling && frame.dirs.is_some_and(|[(along, ahead), (_, aside)]| along == Dir::Forward && ahead >= aside),
             // Detached, with the weapon away, the body already turns to the way it goes.
             holstered_free: control.orbit.free && m.hands.phase == WeaponPhase::Holstered,
-            footstep: std::mem::take(&mut m.third_step),
+            footstep: third_step,
         },
     );
     let body_motion = if third_view { body_motion } else { ThirdMotionPose::NONE };

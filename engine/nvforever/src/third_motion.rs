@@ -44,7 +44,7 @@
 //!   a negative yaw, and [`ThirdMotionPose::neck_pitch`] has `Player::pitch`'s sign.
 
 use bevy::math::{Quat, Vec2, Vec3};
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{PI, TAU};
 
 /// Game units per second in one motion unit: the player's run over 20, so a full run is
 /// 20 motion units and leans the body about 6° at the default strength [design; the run is
@@ -84,9 +84,12 @@ const RATE_SECONDS: f32 = 0.125;
 const AIMING_SWAY: f32 = 0.7;
 const AIM_SECONDS: f32 = 0.2;
 const MAX_SWAY: f32 = 15.0;
-/// A change of heading or pitch over this (radians) in one frame is a jump (a teleport, a
-/// snap of the view), not a turn.
-const VIEW_JUMP: f32 = FRAC_PI_2;
+/// A frame whose heading or pitch changes faster than this (radians/s) is a jump (a
+/// teleport, a snap of the view), not a turn: a rate, so the rule is the same at any frame
+/// rate. 12π rad/s is 2160°/s, well above any mouse turn (whose sway `MAX_SWAY` caps
+/// anyway) and well below a one-frame snap [design]. Placements reset the motion anyway
+/// (`ThirdMotion::reset`).
+const SNAP_RATE: f32 = 12.0 * PI;
 /// Head bob: seconds from a footstep's dip to the rise, the bob's smoothing (seconds), its
 /// size (units per motion unit of speed) and the most (units).
 const BOB_RISE_AFTER: f32 = 0.2;
@@ -296,11 +299,11 @@ impl ThirdMotion {
         let (mut yaw_rate, mut pitch_rate) = (0.0, 0.0);
         if let Some((h, p)) = self.last {
             let dh = angle_diff(i.heading, h);
-            if dh.abs() <= VIEW_JUMP {
+            if dh.abs() / dt <= SNAP_RATE {
                 yaw_rate = dh.to_degrees() / dt;
             }
             let dp = i.pitch - p;
-            if dp.abs() <= VIEW_JUMP {
+            if dp.abs() / dt <= SNAP_RATE {
                 pitch_rate = dp.to_degrees() / dt;
             }
         }
@@ -424,9 +427,16 @@ impl ThirdMotion {
     }
 
     /// Snap to rest (a teleport, a load): the smoothed motion starts again from still; the
-    /// fade and the peaks carry on.
+    /// fade, the peaks and the head's and chest's weights in following the view carry on, so
+    /// the head keeps the view's pitch through a door instead of starting level.
     pub fn reset(&mut self) {
-        *self = ThirdMotion { gain: self.gain, peaks: self.peaks, ..ThirdMotion::default() };
+        *self = ThirdMotion {
+            gain: self.gain,
+            peaks: self.peaks,
+            head_weight: self.head_weight,
+            chest_weight: self.chest_weight,
+            ..ThirdMotion::default()
+        };
     }
 
     /// The last update's effects, signed (`ThirdMotionReadout`).
@@ -631,7 +641,7 @@ mod tests {
         let aimed = sway(true);
         assert!((aimed.neck_yaw / free.neck_yaw - AIMING_SWAY).abs() < 1e-3, "{aimed:?} {free:?}");
 
-        // A heading jump of over 90° in one frame is no turn.
+        // A heading change faster than SNAP_RATE in one frame is no turn.
         let (mut m, mut i) = (ThirdMotion::default(), input());
         run(&mut m, &on(), &mut i, 1.0);
         i.heading += 2.0;
@@ -644,6 +654,38 @@ mod tests {
         i.heading = -PI + 0.01;
         let pose = m.update(&on(), &i);
         assert!(pose.neck_yaw < 0.0 && pose.neck_yaw.to_degrees() > -1.0, "{pose:?}");
+    }
+
+    #[test]
+    fn the_snap_rule_is_the_same_at_any_frame_rate() {
+        let sway = |fps: f32, degrees: f32, seconds: f32| {
+            let (mut m, mut i) = (ThirdMotion::default(), input());
+            run(&mut m, &on(), &mut i, 1.0);
+            run_turning(&mut m, &on(), &mut i, seconds, fps, degrees.to_radians() / seconds, 0.0).neck_yaw
+        };
+        // 120° over 0.1 s (1200°/s, a turn): the same sway at 30 and 60 fps.
+        let (at30, at60) = (sway(30.0, 120.0, 0.1), sway(60.0, 120.0, 0.1));
+        assert!(at60 < -1f32.to_radians() && (at30 - at60).abs() < 1e-3, "{at30} {at60}");
+        // 120° in one frame at 60 fps (7200°/s): a snap, no sway.
+        assert_eq!(sway(60.0, 120.0, 1.0 / 60.0), 0.0);
+        // 120° over 0.25 s (480°/s, a turn): the same sway, even in one frame at 4 fps.
+        let at60 = sway(60.0, 120.0, 0.25);
+        assert!(at60 < -1f32.to_radians(), "{at60}");
+        for fps in [4.0, 20.0] {
+            let at = sway(fps, 120.0, 0.25);
+            assert!((at - at60).abs() < 1e-3, "{fps}: {at} {at60}");
+        }
+    }
+
+    #[test]
+    fn a_reset_keeps_the_head_on_the_views_pitch() {
+        let s = ThirdMotionSettings { head_look: HeadLook::Always, ..on() };
+        let (mut m, mut i) = (ThirdMotion::default(), ThirdMotionInput { pitch: 0.5, weapon_out: false, ..input() });
+        let before = run(&mut m, &s, &mut i, 3.0).neck_pitch;
+        assert!(before > 0.2, "{before}");
+        m.reset();
+        let after = m.update(&s, &i).neck_pitch;
+        assert!((after - before).abs() < 1e-3, "{before} {after}");
     }
 
     #[test]

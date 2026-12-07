@@ -513,7 +513,10 @@ fn register_third_motion(app: &mut App) {
                 set: |w, v| motion_mut(w).third_motion.interior_drop = v,
                 min: 0.0,
                 step: 1.0 / 16.0,
-                shown: Some(|v| format!("{:.0} units", v * 16.0)),
+                shown: Some(|v| match (v * 16.0).round() as i32 {
+                    1 => "1 unit".to_owned(),
+                    n => format!("{n} units"),
+                }),
             },
         ),
     ] {
