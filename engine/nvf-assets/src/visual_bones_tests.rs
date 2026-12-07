@@ -8,7 +8,6 @@ use crate::{
     bone_overrides::{BoneOverridePlugin, BoneOverrideSystems, BoneOverrides},
     model::ModelSink,
     nif_spawn::TextureSource,
-    texture::TextureUsage,
 };
 use bevy::{
     mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes},
@@ -247,9 +246,6 @@ impl ModelSink for FixtureAssets {
     fn data(&self) -> &GameData {
         unreachable!("fixture decodes bytes in memory")
     }
-    fn reload_texture(&mut self, _: &(String, TextureUsage)) -> Option<Handle<Image>> {
-        None
-    }
     fn mesh(&mut self, mesh: Mesh) -> Handle<Mesh> {
         self.meshes.add(mesh)
     }
@@ -309,8 +305,6 @@ fn cape_with(
         materials: Vec::new(),
         meshes: Vec::new(),
         hidden_shapes: Vec::new(),
-        hidden_indices: Vec::new(),
-        allow_partial_skin: false,
         by_ancestor: false,
         no_shadow: false,
     };

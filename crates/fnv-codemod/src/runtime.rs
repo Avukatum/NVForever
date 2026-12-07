@@ -982,7 +982,7 @@ impl Host {
             .get_func(&mut store, "on-config-changed")
             .map(|f| f.typed(&store))
             .transpose()?;
-        let mod_index = start.identity.index;
+        let mod_index = identity.index;
         let game_loaded = instance
             .get_func(&mut store, "on-game-loaded")
             .map(|f| f.typed::<(), ()>(&store))

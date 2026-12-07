@@ -127,6 +127,7 @@ fn script_app(launch: Launch, script: ScriptState) -> App {
     .add_message::<crate::ItemUsed>()
     .add_message::<crate::furniture::UseFurniture>()
     .add_message::<crate::terminal::OpenTerminal>()
+    .add_message::<crate::lockpick::OpenLockpick>()
     .add_message::<crate::save::LoadRefused>();
 
     let mut phys = app.world_mut().resource_mut::<PhysState>();

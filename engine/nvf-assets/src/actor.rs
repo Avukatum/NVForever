@@ -1549,7 +1549,7 @@ pub fn spawn_parts(commands: &mut Commands, skel: &PreparedSkeleton, parts: &[Pa
             if s.name.as_ref().is_some_and(|n| u.hidden_shapes.iter().any(|h| h.eq_ignore_ascii_case(n))) {
                 continue;
             }
-            let binding = skin_attachment.bind(commands, skel, &nodes, &u.part, s, u.allow_partial_skin && !s.cap);
+            let binding = skin_attachment.bind(commands, skel, &nodes, &u.part, s, false);
             // Caps are spawned with no triangles (`PartShape::cap`); a cap that cannot
             // bind all its joints is left out.
             if s.cap && binding.is_none() {

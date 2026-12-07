@@ -61,8 +61,7 @@ fn run_schedule(home: &Path) {
 name = "Telemetry Save"
 version = "0.1.0"
 api = "0.1"
-runtime = "script-host"
-scripts = ["main.lua"]
+component = "mod.wasm"
 authors = ["Fixture"]
 license = "MIT"
 description = "Records a marker only during BeforeSave."
@@ -71,19 +70,89 @@ function-prefix = "TelemetrySave_"
 "#,
     )
     .unwrap();
-    fs::write(
-        guest.join("main.lua"),
+    let wasm = wat::parse_str(
         r#"
-function on_init()
-    events.subscribe("before-save")
-end
-function on_event(kind)
-    assert(kind == "before-save")
-    storage.set("before-save", "ran")
-end
-"#,
+        (component
+          (import "nvforever:api/types@0.1.0" (instance $types
+            (type $code (enum "not-found" "wrong-type" "not-loaded" "invalid-arg" "denied" "wrong-stage" "failed"))
+            (export "error-code" (type $error-code (eq $code)))
+            (type $err (record (field "code" $error-code) (field "message" string)))
+            (export "error" (type (eq $err)))))
+          (alias export $types "error" (type $error))
+          (import "nvforever:api/storage@0.1.0" (instance $storage
+            (export "set" (func (param "key" string) (param "data" (list u8)) (result (result (error $error)))))))
+          (import "nvforever:api/events@0.1.0" (instance $events
+            (type $kind-t (enum
+              "game-loaded" "new-game" "before-save" "cell-attached" "cell-detached"
+              "load-3d" "unload-3d" "equip" "unequip" "item-added" "item-removed"
+              "hit" "death" "activate" "combat-start" "combat-end" "quest-stage"
+              "menu-open" "menu-close" "message-box-answer" "tick"))
+            (export "kind" (type $kind (eq $kind-t)))
+            (type $filter-t (record (field "kind" $kind) (field "subject" (option u32)) (field "form" (option u32))))
+            (export "filter" (type $filter (eq $filter-t)))
+            (export "subscribe" (func (param "f" $filter) (result (result (error $error)))))
+            (type $equip-t (record (field "actor" u32) (field "item" u32)))
+            (export "equip-info" (type $equip (eq $equip-t)))
+            (type $item-t (record (field "holder" u32) (field "item" u32) (field "count" s32) (field "from" (option u32))))
+            (export "item-info" (type $item (eq $item-t)))
+            (type $hit-t (record
+              (field "target" u32) (field "attacker" (option u32)) (field "weapon" (option u32))
+              (field "projectile" (option u32)) (field "damage" f32) (field "body-part" (option string))
+              (field "critical" bool) (field "sneak" bool)))
+            (export "hit-info" (type $hit (eq $hit-t)))
+            (type $death-t (record (field "actor" u32) (field "killer" (option u32))))
+            (export "death-info" (type $death (eq $death-t)))
+            (type $act-t (record (field "target" u32) (field "by" u32)))
+            (export "activate-info" (type $act (eq $act-t)))
+            (type $event-t (variant
+              (case "game-loaded") (case "new-game") (case "before-save")
+              (case "cell" (tuple $kind u32))
+              (case "load-3d" u32) (case "unload-3d" u32)
+              (case "equip" $equip) (case "unequip" $equip)
+              (case "item" $item) (case "hit" $hit) (case "death" $death) (case "activate" $act)
+              (case "combat" (tuple $kind u32 (option u32)))
+              (case "quest-stage" (tuple u32 u16))
+              (case "menu" (tuple $kind string))
+              (case "message-box-answer" (tuple u32 u32))
+              (case "tick" f32)))
+            (export "event" (type (eq $event-t)))))
+          (alias export $events "event" (type $event))
+          (core module $mem
+            (memory (export "memory") 1)
+            (data (i32.const 16) "before-save")
+            (data (i32.const 32) "ran")
+            (func (export "realloc") (param i32 i32 i32 i32) (result i32) i32.const 256))
+          (core instance $abi (instantiate $mem))
+          (alias core export $abi "memory" (core memory $memory))
+          (alias core export $abi "realloc" (core func $realloc))
+          (core func $subscribe (canon lower (func $events "subscribe") (memory $memory) (realloc $realloc)))
+          (core func $set (canon lower (func $storage "set") (memory $memory) (realloc $realloc)))
+          (core module $guest
+            (import "abi" "memory" (memory 1))
+            (import "abi" "subscribe" (func $subscribe (param i32 i32 i32 i32 i32 i32)))
+            (import "abi" "set" (func $set (param i32 i32 i32 i32 i32)))
+            (func (export "init") (result i32)
+              i32.const 2 i32.const 0 i32.const 0 i32.const 0 i32.const 0 i32.const 64 call $subscribe
+              i32.const 64 i32.load8_u if unreachable end
+              i32.const 0)
+            (func (export "shutdown"))
+            (func (export "on_event")
+              (param $tag i32) (param i32) (param i32) (param i32) (param i32) (param i32) (param i32)
+              (param i32) (param f32) (param i32) (param i32) (param i32) (param i32) (param i32)
+              local.get $tag i32.const 2 i32.ne if unreachable end
+              i32.const 16 i32.const 11 i32.const 32 i32.const 3 i32.const 64 call $set
+              i32.const 64 i32.load8_u if unreachable end))
+          (core instance $host (export "memory" (memory $memory)) (export "subscribe" (func $subscribe)) (export "set" (func $set)))
+          (core instance $instance (instantiate $guest (with "abi" (instance $host))))
+          (func (export "init") (result (result (error string)))
+            (canon lift (core func $instance "init") (memory $memory)))
+          (func (export "on-shutdown") (canon lift (core func $instance "shutdown")))
+          (func (export "on-event") (param "e" $event)
+            (canon lift (core func $instance "on_event") (memory $memory) (realloc $realloc))))
+        "#,
     )
     .unwrap();
+    fs::write(guest.join("mod.wasm"), wasm).unwrap();
     let launch = Launch::discover(
         Some(&home),
         Arc::new(fnv_vfs::Vfs::open(&data, &[]).unwrap()),

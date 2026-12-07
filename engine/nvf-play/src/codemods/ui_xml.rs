@@ -3,7 +3,6 @@
 use fnv_codemod::UiXml;
 use fnv_ui::{
     tree::prefab_path,
-    uio::Decision,
     xml::{self, Doc, Node},
     Source,
 };
@@ -142,16 +141,6 @@ impl<S: Source> Source for MenuSource<S> {
 
     fn allows_uio_prefab_edits(&self, path: &str) -> bool {
         !package_path(&fnv_vfs::normalize(path)) && self.base.allows_uio_prefab_edits(path)
-    }
-
-    fn warm_menu_documents(&mut self, roots: Vec<String>, decisions: &[Decision]) {
-        // The base prewarmer has no overlay, so it must not resolve these paths.
-        let base_decisions: Vec<_> = decisions
-            .iter()
-            .filter(|decision| !package_path(&prefab_path(&decision.entry.include)))
-            .cloned()
-            .collect();
-        self.base.warm_menu_documents(roots, &base_decisions);
     }
 
     fn is_loose(&self, path: &str) -> bool {
