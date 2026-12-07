@@ -187,6 +187,7 @@ mod social;
 mod story;
 mod syncing;
 mod tables;
+mod matches;
 pub(crate) mod voice;
 
 pub use connect::set_load_order;
@@ -600,7 +601,7 @@ impl Plugin for CoopPlugin {
                     lobby,
                     send,
                     take_events,
-                    (social::pump, voice::pump).chain(),
+                    (social::pump, voice::pump, matches::near, matches::mirror_extra).chain(),
                     share_doors,
                     social_mates,
                     share_npcs,

@@ -296,6 +296,8 @@ pub const SECTIONS: &[Section] = &[
             "controls:bind:Ping",
             "controls:bind:Emote",
             "controls:bind:Voice: Push to Talk",
+            "controls:bind:Accept",
+            "controls:bind:Decline",
             "controls:bind:Toggle Visual Preset",
             "controls:bind:Console",
             "controls:bind:Screenshot",
