@@ -33073,11 +33073,11 @@ run_seconds = 38
 expect = [
   { re = 'tiles: StatsMenu Status CND from tiles: .*hardcore on', min = 1, label = "the three buttons shown" },
   { text = "tiles: StatsMenu Sub(3) on its tiles", count = 1, label = "H2O's button" },
-  { re = 'tiles: StatsMenu Status H2O from tiles: .*rads 6[5-9]\d,', min = 1, label = "its meter's value on the root [hypothesis]" },
+  { re = 'tiles: StatsMenu Status H2O from tiles: .*rads \d+, hardcore on \(needs 6[5-9]\d 8[5-9]\d 2[5-9]\d\),', min = 1, label = "the three needs for the root's user11 to user13, the rads kept apart (#6524)" },
   { text = "tiles: StatsMenu Sub(4) on its tiles", count = 1, label = "FOD's button" },
-  { re = 'tiles: StatsMenu Status FOD from tiles: .*rads 8[5-9]\d,', min = 1, label = "its value" },
+  { re = 'tiles: StatsMenu Status FOD from tiles: .*hardcore on \(needs 6[5-9]\d 8[5-9]\d 2[5-9]\d\),', min = 1, label = "its value" },
   { text = "tiles: StatsMenu Sub(5) on its tiles", count = 1, label = "SLP's button" },
-  { re = 'tiles: StatsMenu Status SLP from tiles: .*rads 2[5-9]\d,', min = 1, label = "its value" },
+  { re = 'tiles: StatsMenu Status SLP from tiles: .*hardcore on \(needs 6[5-9]\d 8[5-9]\d 2[5-9]\d\),', min = 1, label = "its value" },
   { text = "StatsMenu drawn by hand", count = 0, label = "the file has every name these pages need" },
 ]
 
