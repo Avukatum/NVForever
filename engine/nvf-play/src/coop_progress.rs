@@ -418,6 +418,13 @@ impl SharedSaves {
         due
     }
 
+    /// The game is about to load a save: a held save of a kind for which `loading` is true
+    /// is dropped, not flushed (the load reads that very file, and flushing would write this
+    /// game's own state into it first).
+    pub fn forget_loading(&mut self, loading: impl Fn(SaveKind) -> bool) {
+        self.waiting.retain(|k| !loading(*k));
+    }
+
     /// A followed save was asked for, to be written at `path`.
     pub fn following(&mut self, path: PathBuf) {
         self.following.push(path);
@@ -1183,9 +1190,18 @@ fn follow_saves(world: &mut World) {
 /// The game quits or loads: the saves still held by the window are written now, before
 /// the writer threads are waited for (`save::flush_on_exit`).
 fn follow_on_exit(world: &mut World) {
-    if !world.resource::<Messages<AppExit>>().is_empty() || !world.resource::<Messages<LoadRequest>>().is_empty() {
-        follow(world, true);
+    let quitting = !world.resource::<Messages<AppExit>>().is_empty();
+    let loads: Vec<PathBuf> = world.resource::<Messages<LoadRequest>>().iter_current_update_messages().map(|l| l.path.clone()).collect();
+    if !quitting && loads.is_empty() {
+        return;
     }
+    // A held save that is the very file being loaded is not written: it would put this
+    // game's state into the save about to be read.
+    if !quitting && world.contains_resource::<CoopProgress>() && world.contains_resource::<SaveConfig>() {
+        let cfg = world.resource::<SaveConfig>().clone();
+        world.resource_mut::<CoopProgress>().saves.forget_loading(|k| cfg.path_of(&follow_request(k, &cfg).name).is_ok_and(|p| loads.contains(&p)));
+    }
+    follow(world, true);
 }
 
 fn follow(world: &mut World, flush: bool) {
@@ -1444,6 +1460,24 @@ mod tests {
         assert!(s.due(4.0, false, || 1).is_empty());
         assert_eq!(s.due(4.1, true, || 1), [SaveKind::Quick], "flush ignores the window");
         assert!(s.waiting.is_empty());
+    }
+
+    #[test]
+    fn a_held_quicksave_is_not_written_over_the_save_being_loaded() {
+        // The guest presses QuickLoad within the window of a host quicksave: the held
+        // quicksave must not be flushed into the very file being loaded.
+        let mut s = SharedSaves::default();
+        s.heard_save(SaveKind::Quick);
+        s.due(0.0, false, || 1);
+        s.heard_save(SaveKind::Quick);
+        s.heard_save(SaveKind::Manual);
+        s.forget_loading(|k| k == SaveKind::Quick);
+        assert_eq!(s.due(4.0, true, || 1), [SaveKind::Manual], "only the quicksave is dropped");
+        assert!(s.waiting.is_empty());
+        // Loading some other save still flushes the held quicksave.
+        s.heard_save(SaveKind::Quick);
+        s.forget_loading(|k| k == SaveKind::Auto);
+        assert_eq!(s.due(4.1, true, || 1), [SaveKind::Quick]);
     }
 
     #[test]
