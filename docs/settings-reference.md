@@ -665,9 +665,10 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   that image into the window and shows it, so the render thread no longer waits for a free
   window image between frames: 304 to 318 frames a second in the strip with the graphics
   card's work unchanged, and 152 to 264 in Goodsprings, on the reference machine at 1080p.
-  The copy is bit for bit, so the picture is unchanged. The trade is up to one frame more
-  input delay. It is off while Frame generation or Latency reduction is on, and its rows
-  grey then. Desktop only. Not in the original.
+  The copy is bit for bit, so the picture is unchanged. It is off by default (experimental);
+  when it is on, the trade is up to one frame more input delay. It is off while Frame
+  generation or Latency reduction is on, and its rows grey then. Desktop only. Not in the
+  original.
 - Command-line switches: none (`NVF_TEST_DEFERRED_PRESENT` is a test aid)
 - More: docs/spec-notes/deferred-present.md
 - Registered in `engine/nvforever/src/settings.rs`, `engine/nvforever/src/deferred_present.rs`

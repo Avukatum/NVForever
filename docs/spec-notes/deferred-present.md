@@ -63,8 +63,9 @@ the same frame after the copy change (`target/bench/window-on-2.png`, `window-of
   the window is deferred, so the aid and its row are not built into the Android game.
 - A frame from before a resize or format change is dropped rather than scaled or flashed;
   the window keeps its last image until the next frame.
-- Up to one frame of added input delay is the trade [design: the owner accepted it,
-  default on, 2026-12-03].
+- Up to one frame of added input delay is the trade [design: the owner, 2026-12-06: the row
+  ships experimental and off by default, so the delay is the player's choice when they turn
+  it on].
 
 ## 5. Review and open points
 

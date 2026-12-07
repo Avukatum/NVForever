@@ -7,9 +7,10 @@
 //! pixels the render target holds.
 //!
 //! The settings row Deferred present (Display › Frame Generation and Latency) switches it,
-//! on by default [design: the owner, 2026-12-03]; the render app reads the row every frame, so
-//! it switches live. The test aid `NVF_TEST_DEFERRED_PRESENT=1`/`=0` wins over the row, so A/B
-//! runs differ only in it.
+//! off by default [design: the owner, 2026-12-06: an experimental row, so the frame of input
+//! delay is the player's choice]; the render app reads the row every frame, so it switches
+//! live. The test aid `NVF_TEST_DEFERRED_PRESENT=1`/`=0` wins over the row, so A/B runs differ
+//! only in it.
 //!
 //! One window, one frame in flight. Off while frame generation owns the window's present
 //! (its presenter copies generated frames into the same stand-ins) and while latency
@@ -25,16 +26,12 @@ use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 use std::sync::mpsc;
 
 /// The settings row `deferred-present` (`settings.rs`): the render app's extraction reads it
-/// every frame, so the row switches the presenter live.
-#[derive(Resource)]
+/// every frame, so the row switches the presenter live. Off at the start (the owner's
+/// 2026-12-06 decision: an experimental row, so the frame of input delay is the player's
+/// choice), which `bool`'s own default gives.
+#[derive(Resource, Default)]
 pub struct DeferredPresent {
     pub on: bool,
-}
-
-impl Default for DeferredPresent {
-    fn default() -> Self {
-        Self { on: true }
-    }
 }
 
 /// What the render app should do this frame, less the modes that own the window's present.
@@ -99,7 +96,7 @@ fn extract(
     frame_gen: Extract<Option<Res<crate::frame_gen::FrameGeneration>>>,
     mut wanted: ResMut<Wanted>,
 ) {
-    let row_on = row.as_ref().is_none_or(|row| row.on);
+    let row_on = row.as_ref().is_some_and(|row| row.on);
     let latency_on = latency.as_ref().is_some_and(|latency| latency.active());
     wanted.frame_gen = frame_gen.as_ref().is_some_and(|frame_gen| frame_gen.kind != crate::frame_gen::FrameGenKind::Off);
     wanted.on = wanted.forced.unwrap_or(row_on) && !latency_on;
