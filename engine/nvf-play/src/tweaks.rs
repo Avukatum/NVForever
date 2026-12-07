@@ -2537,9 +2537,9 @@ fn objectives_on_arrival(
         .objectives
         .iter()
         .filter(|(_, o)| o.displayed && !o.completed)
-        .filter_map(|(i, _)| rt.game.objective_text(fnv_sim::FormId(q), *i).map(|t| rt.game.expand_codes(&t)))
-        .filter(|t| !t.trim().is_empty())
-        .map(|t| crate::script_events::Objective { quest: q, text: t.trim().to_string(), completed: false })
+        .filter_map(|(i, _)| rt.game.objective_text(fnv_sim::FormId(q), *i).map(|t| (*i, rt.game.expand_codes(&t))))
+        .filter(|(_, t)| !t.trim().is_empty())
+        .map(|(index, t)| crate::script_events::Objective { quest: q, index, text: t.trim().to_string(), completed: false })
         .collect();
     if !list.is_empty() {
         last.1 = now;
