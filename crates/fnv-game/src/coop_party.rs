@@ -674,13 +674,13 @@ impl Game<'_> {
     /// This game's player asks to talk to `actor` and the host runs the talk: the request
     /// goes out and nothing opens until the answer. Called from the conversation's start in
     /// a guest with party mode on.
-    pub(crate) fn party_ask_open(&mut self, actor: FormId) -> Result<FormId, String> {
+    pub(crate) fn party_ask_open(&mut self, actor: FormId) -> Result<(FormId, Option<u32>), String> {
         if self.party.opening.is_some() || self.party.guest.is_some() {
             return Err("a conversation is waiting for the host".into());
         }
         self.party.opening = Some((actor, self.time));
         self.party.out.push(Request::Open { actor });
-        Ok(FormId(0))
+        Ok((FormId(0), None))
     }
 
     /// The host answered. A guest that waited to open takes the conversation up; one in a
