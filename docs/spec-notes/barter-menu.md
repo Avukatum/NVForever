@@ -926,3 +926,11 @@ unchanged, and physical-phone acceptance remains open.
 [design] The crate-level barter quote uses `BarterPriceInput { vendor: u32,
 item: u32, buying: bool, base: f64 }`, returning
 `BarterPriceOutput { caps: f64 }` in the inclusive range 0–u32::MAX.
+
+### Tiled BarterMenu without filter arrows
+
+**[design]** Tiled `BarterMenu` admits a tree with any of its four filter arrows
+(`BM_Items_LeftFilterArrow`, `BM_Items_RightFilterArrow`, `BM_Container_LeftFilterArrow`,
+`BM_Container_RightFilterArrow`) absent or unloaded, matching `ContainerMenu`. Authored
+arrows retain their pointer click and category bindings; the titles, list and scroll
+controls, purses, item card, and Accept and Exit buttons remain required.
