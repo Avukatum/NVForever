@@ -83,7 +83,7 @@ struct Memory {
     owned: HashMap<Entity, Handle<NifMaterial>>,
     /// Shapes whose `AlphaMode::Opaque` was promoted to `AlphaMode::Blend` by a runtime
     /// `SetMaterialPropertyValue` alpha edit (`id == 7`, `< 1.0`) so raising alpha back to
-    /// `>= 1.0` restores `AlphaMode::Opaque` [design, #6760].
+    /// `>= 1.0` restores `AlphaMode::Opaque` [hypothesis, #6760].
     alpha_promoted_opaque: HashSet<Entity>,
     attachment_materials: HashMap<Entity, [f32; 9]>,
     attachment_alpha: HashMap<Entity, [f32; 2]>,
@@ -328,7 +328,7 @@ fn material_table(data: &GameData, model: &str) -> HashMap<String, [f32; 9]> {
 /// colour the script itself set is drawn at once. When a script writes material alpha
 /// (`changed == 7`) below `1.0` onto an `AlphaMode::Opaque` shape, promote it to
 /// `AlphaMode::Blend` and record `promoted_opaque` so resetting alpha to `>= 1.0` restores
-/// `AlphaMode::Opaque` without altering pre-existing `Mask`/`Blend` modes [design, #6760].
+/// `AlphaMode::Opaque` without altering pre-existing `Mask`/`Blend` modes [hypothesis, #6760].
 fn set_material(m: &mut NifMaterial, v: &[f32; 9], changed: usize, promoted_opaque: &mut bool) {
     nvf_assets::authored::set_legacy_specular_tint(m, Color::linear_rgb(v[0], v[1], v[2]), changed < 3);
     m.base.emissive = LinearRgba::rgb(v[3] * v[8], v[4] * v[8], v[5] * v[8]);
@@ -349,10 +349,24 @@ fn set_material(m: &mut NifMaterial, v: &[f32; 9], changed: usize, promoted_opaq
     }
 }
 
+/// Exact inverse of `nvf_assets::nif_spawn::gloss_roughness` (`r = (2 / (gloss + 2))^(1/4)`),
+/// recovering the Blinn-Phong glossiness from a perceptual roughness made by
+/// `gloss_roughness` (clamped sensibly for degenerate inputs).
+fn roughness_gloss(roughness: f32) -> f32 {
+    if !roughness.is_finite() || roughness >= 1.0 {
+        return 0.0;
+    }
+    let r = roughness.max(0.05);
+    (2.0 / r.powi(4) - 2.0).clamp(0.0, 1000.0)
+}
+
 /// Read fallback `NiMaterialProperty` values `[spec r,g,b, emis r,g,b, gloss, alpha, mult]`
 /// from a drawn shape entity's persistent `NifMaterial` when the shape is an equipped
 /// biped/first-person mesh not present in the actor's base `MODL` file or `AttachModel`
-/// table [design, #6760]. Returns `None` for non-mesh bone/transform nodes.
+/// table [design, #6760]. Prefers the legacy look (`extension.legacy`) so PBR-set shapes
+/// (#2981) keep their legacy specular tint and glossiness rather than reading the set's
+/// `base` values, inverting roughness via [`roughness_gloss`]. Returns `None` for non-mesh
+/// bone/transform nodes.
 fn live_material_values(
     e: Entity,
     drawn: &DrawnMaterials,
@@ -363,9 +377,13 @@ fn live_material_values(
     let handle = nvf_assets::nif_surface_blend::source_material(handle, blend)?;
     let persistent = nvf_play::fade::persistent_material(handle, drawing, fading, holed, projected);
     let m = assets.get(persistent)?;
-    let spec = m.base.specular_tint.to_linear();
+    let (spec_color, roughness) = match m.extension.legacy.as_ref() {
+        Some(legacy) => (legacy.scripted_tint.unwrap_or(legacy.specular_tint), legacy.roughness),
+        None => (m.base.specular_tint, m.base.perceptual_roughness),
+    };
+    let spec = spec_color.to_linear();
     let em = m.base.emissive;
-    let gloss = ((1.0 - m.base.perceptual_roughness).clamp(0.0, 1.0) * 100.0).max(1.0);
+    let gloss = roughness_gloss(roughness);
     Some([spec.red, spec.green, spec.blue, em.red, em.green, em.blue, gloss, m.base.base_color.alpha(), 1.0])
 }
 
@@ -2143,6 +2161,117 @@ mod tests {
         assert_eq!(restored.base.alpha_mode, AlphaMode::Opaque);
         assert!((restored.base.base_color.alpha() - 1.0).abs() < 1e-6);
         assert_eq!(assets.get(&shared).unwrap().base.alpha_mode, AlphaMode::Opaque);
+    }
+
+    /// #6760 review: `live_material_values` reads glossiness and specular tint from
+    /// `extension.legacy` when present (preserving PBR-set materials) and inverts
+    /// `gloss_roughness` via the exact inverse `2 / r^4 - 2`, so an alpha-only round trip
+    /// leaves authored glossiness and specular unchanged.
+    #[test]
+    fn live_material_values_round_trip_preserves_glossiness_and_specular_on_legacy_and_pbr_materials() {
+        use nvf_assets::authored::{LegacyLook, AUTHORED_MARK};
+
+        // Exact inverse sanity across representative glossiness values and degenerate bounds.
+        for g in [0.0_f32, 10.0, 25.0, 50.0, 100.0] {
+            let r = nvf_assets::nif_spawn::gloss_roughness(g);
+            assert!((roughness_gloss(r) - g).abs() < 1e-4, "gloss {g} -> r {r}");
+        }
+        assert_eq!(roughness_gloss(1.0), 0.0);
+        assert_eq!(roughness_gloss(f32::NAN), 0.0);
+        assert!(roughness_gloss(0.0).is_finite() && roughness_gloss(0.0) <= 1000.0);
+
+        let vanilla_gloss = 10.0_f32;
+        let vanilla_rough = nvf_assets::nif_spawn::gloss_roughness(vanilla_gloss);
+        let legacy_spec = Color::linear_rgb(0.35, 0.55, 0.75);
+
+        let mut world = World::new();
+        let mut assets = Assets::<NifMaterial>::default();
+
+        // 1. Plain legacy shape (no LegacyLook): roughness from gloss_roughness(10.0).
+        let legacy_handle = assets.add(nvf_assets::nif_material(StandardMaterial {
+            base_color: Color::srgba(1.0, 1.0, 1.0, 1.0),
+            perceptual_roughness: vanilla_rough,
+            specular_tint: legacy_spec,
+            alpha_mode: AlphaMode::Opaque,
+            ..default()
+        }));
+        let legacy_shape = world.spawn((Transform::IDENTITY, MeshMaterial3d(legacy_handle))).id();
+
+        // 2. PBR-set shape: base holds the set's ORM roughness (0.9) and white specular tint,
+        //    while extension.legacy holds the shape's legacy roughness and specular tint.
+        let mut pbr_mat = nvf_assets::nif_material(StandardMaterial {
+            base_color: Color::srgba(1.0, 1.0, 1.0, 1.0),
+            perceptual_roughness: 0.9,
+            specular_tint: Color::WHITE,
+            alpha_mode: AlphaMode::Opaque,
+            ..default()
+        });
+        pbr_mat.extension.emissive_rule.w = AUTHORED_MARK;
+        pbr_mat.extension.legacy = Some(LegacyLook {
+            normal: None,
+            specular: None,
+            roughness: vanilla_rough,
+            reflectance: 2.0,
+            metallic: 0.0,
+            tangents: true,
+            specular_tint: legacy_spec,
+            parallax: Default::default(),
+            scripted_tint: None,
+        });
+        let pbr_handle = assets.add(pbr_mat);
+        let pbr_shape = world.spawn((Transform::IDENTITY, MeshMaterial3d(pbr_handle))).id();
+        world.insert_resource(assets);
+
+        // Both shapes report the exact authored glossiness (10.0) and legacy specular tint.
+        let (mut legacy_vals, mut pbr_vals) = world
+            .run_system_once(move |drawn: DrawnMaterials, assets: Res<Assets<NifMaterial>>| {
+                let lv = live_material_values(legacy_shape, &drawn, Some(&assets)).expect("legacy live");
+                let pv = live_material_values(pbr_shape, &drawn, Some(&assets)).expect("pbr live");
+                (lv, pv)
+            })
+            .unwrap();
+        for vals in [legacy_vals, pbr_vals] {
+            assert!((vals[0] - 0.35).abs() < 1e-6);
+            assert!((vals[1] - 0.55).abs() < 1e-6);
+            assert!((vals[2] - 0.75).abs() < 1e-6);
+            assert!((vals[6] - vanilla_gloss).abs() < 1e-4, "expected gloss {vanilla_gloss}, got {}", vals[6]);
+            assert!((vals[7] - 1.0).abs() < 1e-6);
+        }
+
+        // Alpha-only round trip (trait 7 -> 0.4) leaves glossiness and specular tint unchanged
+        // on both the legacy shape and the PBR-set shape.
+        legacy_vals[7] = 0.4;
+        pbr_vals[7] = 0.4;
+        let mut owned = HashMap::new();
+        let mut made_now = HashMap::new();
+        owned = world
+            .run_system_once(move |drawn: DrawnMaterials, mut assets: ResMut<Assets<NifMaterial>>, mut commands: Commands| {
+                let mut promoted_l = false;
+                mutate_shape_material(legacy_shape, &drawn, Some(&mut assets), &mut owned, &mut made_now, &mut commands, |m| {
+                    set_material(m, &legacy_vals, 7, &mut promoted_l);
+                });
+                let mut promoted_p = false;
+                mutate_shape_material(pbr_shape, &drawn, Some(&mut assets), &mut owned, &mut made_now, &mut commands, |m| {
+                    set_material(m, &pbr_vals, 7, &mut promoted_p);
+                });
+                std::mem::take(&mut owned)
+            })
+            .unwrap();
+
+        let assets = world.resource::<Assets<NifMaterial>>();
+        let edited_legacy = assets.get(owned.get(&legacy_shape).expect("legacy copy")).unwrap();
+        assert!((edited_legacy.base.perceptual_roughness - vanilla_rough).abs() < 1e-6);
+        assert_eq!(edited_legacy.base.specular_tint, legacy_spec);
+        assert!((edited_legacy.base.base_color.alpha() - 0.4).abs() < 1e-6);
+
+        let edited_pbr = assets.get(owned.get(&pbr_shape).expect("pbr copy")).unwrap();
+        assert!((edited_pbr.base.perceptual_roughness - 0.9).abs() < 1e-6, "PBR base roughness stays untouched");
+        assert_eq!(edited_pbr.base.specular_tint, Color::WHITE, "PBR base specular tint stays untouched");
+        let kept = edited_pbr.extension.legacy.as_ref().expect("legacy look kept");
+        assert!((kept.roughness - vanilla_rough).abs() < 1e-6, "legacy roughness stays unchanged");
+        assert_eq!(kept.specular_tint, legacy_spec, "legacy specular tint stays unchanged");
+        assert_eq!(kept.scripted_tint, None);
+        assert!((edited_pbr.base.base_color.alpha() - 0.4).abs() < 1e-6);
     }
 
     #[test]
