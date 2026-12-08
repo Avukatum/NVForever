@@ -190,6 +190,10 @@ pub struct App {
     tab: usize,
     /// The Game folder page's NVForever.ini keys as edited ([`IniForm`]).
     ini: IniForm,
+    /// `[Launcher] Scanlines`: the terminal themes' scanlines (docs/design/launcher-themes.md).
+    scanlines: bool,
+    /// The theme id whose look egui has: [`theme::apply`] runs again when it changes.
+    theme_applied: &'static str,
     words: HashMap<&'static str, &'static [&'static str]>,
     lists: HashMap<&'static str, &'static [&'static str]>,
     stored: BTreeMap<String, String>,
@@ -824,6 +828,8 @@ impl App {
             rows: menu.rows,
             tab: 0,
             ini: IniForm::default(),
+            scanlines: true,
+            theme_applied: "classic",
             words: catalog::step_words(),
             lists: catalog::list_choices(),
             stored: BTreeMap::new(),
@@ -1100,6 +1106,8 @@ impl App {
         self.tab = on.and_then(|on| self.tabs.iter().position(|t| *t == on)).unwrap_or(0);
         self.game_edit = Config::from_ini(&self.ini_text).game_dir.map(|p| p.display().to_string()).unwrap_or_default();
         self.ini = IniForm::read(&self.ini_text);
+        theme::set(&ini_get(&self.ini_text, LAUNCHER, "Theme").unwrap_or_default());
+        self.scanlines = ini_get(&self.ini_text, LAUNCHER, "Scanlines").is_none_or(|v| v != "0");
         // None set: the box starts on Steam's usual folder when the game is there; it is
         // stored only by Save (#2938).
         if self.game_edit.is_empty() {
@@ -1357,7 +1365,7 @@ impl App {
 
     /// The Co-op page: what co-op is, how it is turned on, and Play Co-Op.
     fn coop_page(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Co-op");
+        ui.heading(theme::heading_text("Co-op"));
         ui.label(RichText::new(COOP_ABOUT).color(theme::p().weak));
         ui.add_space(8.0);
         let running = self.child.is_some() || self.bench.is_some();
@@ -1525,7 +1533,7 @@ impl App {
         let ttw = self.ttw_benchmark();
         let suites = crate::bench::suites(ttw);
         let busy = self.child.is_some() || self.bench.is_some();
-        ui.heading("Benchmark");
+        ui.heading(theme::heading_text("Benchmark"));
         ui.label(RichText::new(BENCH_ABOUT).color(theme::p().weak));
         ui.add_space(8.0);
         card(ui, |ui| {
@@ -1679,6 +1687,13 @@ impl eframe::App for App {
         };
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title));
         let ctx = &ui.ctx().clone();
+        if self.theme_applied != theme::current().id {
+            theme::apply(ctx);
+            self.theme_applied = theme::current().id;
+        }
+        if self.scanlines && theme::p().scanlines {
+            theme::scanlines(ctx);
+        }
         self.poll_news();
         self.poll_keeps(ctx);
         self.poll_install(ctx);
@@ -1849,7 +1864,10 @@ impl App {
                 ui.vertical(|ui| {
                     ui.add_space(2.0);
                     ui.label(RichText::new("NVForever").font(crate::fonts::title(22.0)).color(theme::p().gold));
-                    ui.label(RichText::new("Launcher").small().color(theme::p().weak));
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Launcher").small().color(theme::p().weak));
+                        self.theme_picker(ui);
+                    });
                 });
                 self.countdown(ui);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1867,6 +1885,49 @@ impl App {
                 });
             });
         });
+    }
+
+    /// The theme dropdown under the title (docs/design/launcher-themes.md): each theme with
+    /// its author in the tooltip, then the scanlines switch. A change shows at once and is
+    /// written to `[Launcher] Theme` / `Scanlines`.
+    fn theme_picker(&mut self, ui: &mut egui::Ui) {
+        let now = theme::current();
+        let mut pick = None;
+        let mut lines = self.scanlines;
+        egui::ComboBox::from_id_salt("theme")
+            .selected_text(RichText::new(now.name).small())
+            .width(130.0)
+            .show_ui(ui, |ui| {
+                for t in theme::THEMES {
+                    if ui.selectable_label(t.id == now.id, t.name).on_hover_text(theme::tooltip(t)).clicked() {
+                        pick = Some(t.id);
+                    }
+                }
+                ui.separator();
+                let offered = theme::p().scanlines;
+                ui.add_enabled(offered, egui::Checkbox::new(&mut lines, "Scanlines"))
+                    .on_hover_text("Faint lines across the window, like an old monitor.")
+                    .on_disabled_hover_text("This theme has no scanlines.");
+            })
+            .response
+            .on_hover_text(theme::tooltip(now));
+        if let Some(id) = pick.filter(|id| *id != now.id) {
+            theme::set(id);
+            self.save_theme_key("Theme", id);
+        }
+        if lines != self.scanlines {
+            self.scanlines = lines;
+            self.save_theme_key("Scanlines", if lines { "1" } else { "0" });
+        }
+    }
+
+    /// Writes one theme key without [`App::after_write`]'s reload, which would drop the
+    /// settings page's unsaved edits; the INI text in memory follows the file.
+    fn save_theme_key(&mut self, key: &str, value: &str) {
+        match self.write_ini(|t| ini_set(&t, LAUNCHER, key, value)) {
+            Ok(()) => self.ini_text = ini_set(&self.ini_text, LAUNCHER, key, value),
+            Err(e) => self.message = Some((format!("The theme was not saved: {e}"), true)),
+        }
     }
 
     /// The site's next-release countdown in the middle of the top bar, as the site's own bar
@@ -2424,13 +2485,14 @@ fn conflict_counts(notes: &[Clash]) -> (usize, usize, usize, usize) {
 }
 
 fn nav_button(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
-    let text = RichText::new(name).font(crate::fonts::title(15.0)).color(if on { theme::p().gold } else { theme::p().text });
+    let text = RichText::new(theme::heading_text(name)).font(crate::fonts::title(15.0)).color(if on { theme::p().gold } else { theme::p().text });
     let b = egui::Button::new(text)
         .min_size(Vec2::new(ui.available_width(), 42.0))
         .fill(if on { theme::p().selected } else { theme::p().button })
         .stroke(Stroke::new(1.0, if on { theme::p().gold_dim } else { theme::p().line }));
     let r = ui.add(b);
     if on {
+        theme::glow(ui.painter(), r.rect);
         let bar = egui::Rect::from_min_size(r.rect.left_top() + Vec2::new(0.0, 8.0), Vec2::new(3.0, r.rect.height() - 16.0));
         ui.painter().rect_filled(bar, CornerRadius::same(1), theme::p().gold);
     }
@@ -2705,7 +2767,7 @@ fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 impl App {
     fn home_page(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("News");
+            ui.heading(theme::heading_text("News"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let on = self.launcher_flag("News", true);
                 if on && !matches!(self.news_state, NewsState::Loading) && ui.small_button("Refresh").clicked() {
@@ -2792,7 +2854,7 @@ impl App {
 
     fn settings_page(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("Settings");
+            ui.heading(theme::heading_text("Settings"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let dirty = !self.edits.is_empty();
                 if ui.add_enabled(dirty, gold_button("Save", dirty)).clicked() {
@@ -2816,7 +2878,11 @@ impl App {
             for (i, t) in self.tab_labels.clone().iter().enumerate() {
                 let on = self.tab == i;
                 let b = egui::Button::new(RichText::new(t).strong().color(if on { theme::p().on_gold } else { theme::p().text })).fill(if on { theme::p().gold } else { Color32::TRANSPARENT }).stroke(Stroke::NONE);
-                if ui.add(b).clicked() {
+                let r = ui.add(b);
+                if on {
+                    theme::glow(ui.painter(), r.rect);
+                }
+                if r.clicked() {
                     self.tab = i;
                 }
             }
@@ -3893,7 +3959,7 @@ impl App {
         let running = self.running();
         let mut switch_to: Option<String> = None;
         ui.horizontal(|ui| {
-            ui.add(egui::Label::new(RichText::new(heading).heading()).truncate()).on_hover_text(help);
+            ui.add(egui::Label::new(RichText::new(theme::heading_text(&heading)).heading()).truncate()).on_hover_text(help);
             ui.add(egui::Label::new(RichText::new("drag to reorder; lower mods win a shared file").small().color(theme::p().weak)).truncate()).on_hover_text(help);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button("…", |ui| {
@@ -8192,7 +8258,7 @@ impl App {
     }
 
     fn game_page(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Game folder");
+        ui.heading(theme::heading_text("Game folder"));
         ui.label(RichText::new("Your Fallout: New Vegas folder, the one holding Data. NVForever only reads it.").small().color(theme::p().weak));
         ui.add_space(8.0);
         card(ui, |ui| {

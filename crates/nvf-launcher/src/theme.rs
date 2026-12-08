@@ -245,7 +245,7 @@ pub fn heading_text(s: &str) -> String {
 }
 
 /// The WCAG contrast ratio of two colours (1 to 21).
-#[cfg(feature = "desktop")]
+#[cfg(all(test, feature = "desktop"))]
 pub fn contrast(a: Color32, b: Color32) -> f32 {
     fn lum(c: Color32) -> f32 {
         let ch = |v: u8| {
