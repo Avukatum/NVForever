@@ -3310,7 +3310,7 @@ mod tests {
         let mut st = ScriptState::over_no_plugins();
         let rt = st.rt.as_mut().unwrap();
         let call = |rt: &mut Runtime, line: &str, repl_mode: bool| {
-            run_call(rt, &ConsoleCall { line: line.into(), selected: None, active_quest: None, repl_mode }).lines
+            run_call(rt, &ConsoleCall { line: line.into(), selected: None, active_quest: None, origin: CommandOrigin::Programmatic, repl_mode }).lines
         };
 
         assert_eq!(call(rt, "frobnicate 3", false), ["Script command \"frobnicate\" not found."]);
