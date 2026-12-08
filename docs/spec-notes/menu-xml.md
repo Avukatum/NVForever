@@ -939,6 +939,15 @@ pages]
   being appended and leaf slot plus `traits_shape` catching removals, so any future tile
   rename, reparent, or sibling reorder MUST call `bump_topology` to invalidate cached
   paths.
+- [observed: Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 +
+  JohnnyGuitarNVSE 528, 2026-12-08, GSDocMitchellHouse, FalloutNV.esm only, isolated
+  staging copy, read-only, `tools/capture/nvse/catalogs/wave4_inventory_row_id29.json`
+  (`w4_p6789_inventory_row_id29`), printed output
+  `PROBE|w4_p6789_inventory_row_id29|vis=1|list=4|row0=29|row1=29|idx0=0`] Opening
+  `InventoryMenu` via `TogglePipBoy 1002` yields `IM_InventoryList/id = 4` and
+  instantiated row tiles `IM_InventoryListTemplateRect:0` and `:1` with built-in tile
+  `id = 29` (even though the stock XML template omits `<id>`) and `listindex = 0` on
+  row 0.
 
 ## 6. Updates
 

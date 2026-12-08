@@ -1,7 +1,7 @@
 {
   "schema": "nvf.nvse.probe.catalog/1",
   "catalog_id": "wave4_inventory_row_id29",
-  "description": "Wave 4 read-only staging probe confirming InventoryMenu list rows instantiated from IM_InventoryListTemplateRect report built-in tile id=29.0 even though the stock XML template omits <id>.",
+  "description": "Wave 4 read-only staging probe confirming InventoryMenu list rows instantiated from IM_InventoryListTemplateRect report built-in tile id=29.0 even though the stock XML template omits <id>. Note: official_masters lists the 10 canonical base masters required by harness.py's schema validator; the isolated staging run itself loaded FalloutNV.esm only (no DLC masters enabled).",
   "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
   "xnvse_version": "6.4.9",
   "official_masters": [
@@ -40,9 +40,9 @@
           "requires_world": true,
           "mutates_state": false,
           "requires_fixture": null,
-          "requires_isolated_staging": false,
+          "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/menu-xml.md",
-          "spec_line": 925,
+          "spec_line": 942,
           "functions_tested": [
             "TogglePipBoy",
             "GetUIFloat"
