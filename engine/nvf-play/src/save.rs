@@ -211,7 +211,7 @@ fn check_body(body: &SaveBody) -> Result<(), String> {
 pub struct LoadRefused(pub String);
 
 /// The save to apply as the game starts (nvforever `--load`).
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub struct PendingLoad {
     pub path: PathBuf,
     pub body: SaveBody,
@@ -228,6 +228,66 @@ impl PendingLoad {
             versions: code_mod_versions,
         });
         (PendingEngine(body.engine, path, order), scripts)
+    }
+}
+
+#[derive(Resource)]
+struct PilotReload;
+
+/// Begin an independent Pilot run in the same app. The caller starts a covered travel
+/// to the save's place; the normal script and engine load stages apply the snapshots.
+pub fn reload_for_pilot(world: &mut World, load: PendingLoad, start: crate::PlayData) -> Result<(), String> {
+    let (engine, scripts) = load.into_parts();
+    world.resource_mut::<ScriptState>().queue_pilot_reload(scripts)?;
+    let mut sim = world.resource_mut::<SimState>();
+    sim.world = fnv_sim::World::new(sim.forms, sim.refs, fnv_sim::SimConfig::default());
+    world.insert_resource(engine);
+    world.insert_resource(PilotReload);
+    world.insert_resource(Location { world: start.world, interior: start.interior });
+    world.insert_resource(crate::player::Player {
+        heading: start.heading_deg.to_radians(),
+        pitch: start.pitch_deg.to_radians(),
+        eye_height: crate::player::EYE_HEIGHT,
+        feet: [start.eye[0], start.eye[1], start.eye[2] - crate::player::EYE_HEIGHT],
+        body_eye: None,
+        body_view: None,
+        placed: None,
+    });
+    world.resource_mut::<Time<Virtual>>().set_relative_speed(1.0);
+    reset::<crate::control::PlayerControl>(world);
+    reset::<crate::control::ControlLocks>(world);
+    reset::<crate::player::MoveIntent>(world);
+    reset::<crate::player::NoClip>(world);
+    reset::<crate::activate::Target>(world);
+    reset::<crate::furniture::PlayerSeat>(world);
+    reset::<crate::pause::Paused>(world);
+    reset::<crate::pause::PlayClock>(world);
+    reset::<crate::menu::ActiveMenu>(world);
+    reset::<crate::terminal::TerminalScreen>(world);
+    reset::<crate::wait::WaitMenu>(world);
+    reset::<crate::combat::CombatStats>(world);
+    reset::<crate::combat::WeaponAnim>(world);
+    reset::<crate::combat::ShotVisuals>(world);
+    reset::<crate::combat::HitFeedback>(world);
+    reset::<crate::combat::PlayerLimbs>(world);
+    reset::<SaveQueue>(world);
+    reset::<SaveLog>(world);
+    reset::<FastTravelLanding>(world);
+    reset::<death_recovery::DeathRecovery>(world);
+    if let Some(old) = world.remove_resource::<crate::combat::Combat>() {
+        let mut fresh = crate::combat::Combat::from_forms(old.forms);
+        fresh.tuning = old.tuning;
+        world.insert_resource(fresh);
+    }
+    world.resource_mut::<crate::softlock::SoftlockWatch>().reset();
+    world.resource_mut::<Messages<crate::loading::TravelRequest>>().clear();
+    world.resource_mut::<Messages<SaveRequest>>().clear();
+    Ok(())
+}
+
+fn reset<T: Resource<Mutability = bevy::ecs::component::Mutable> + Default>(world: &mut World) {
+    if let Some(mut value) = world.get_resource_mut::<T>() {
+        *value = T::default();
     }
 }
 
@@ -523,12 +583,19 @@ fn autosaves(
     cfg: Res<SaveConfig>,
     mut queue: ResMut<SaveQueue>,
     pending: Option<Res<PendingEngine>>,
+    reload: Option<Res<PilotReload>>,
+    mut commands: Commands,
 ) {
     let auto = || SaveRequest { name: fnv_save::AUTO_NAME.into(), kind: SaveKind::Auto };
-    let active = loading.travelling();
+    // The reload uses a covered travel to rebuild the scene. It is a save load
+    // for scripts, including the absence of a travel-triggered SaveGame event.
+    let active = loading.travelling() && reload.is_none();
+    if reload.is_some() && !loading.active() {
+        commands.remove_resource::<PilotReload>();
+    }
     // A loading screen comes up only for travel (the start has none); not while a save
     // is still being put back.
-    if *was && !active && pending.is_none() {
+    if *was && !active && pending.is_none() && reload.is_none() {
         let fast_travel = std::mem::take(&mut fast.0);
         if fast_travel && cfg.autosave_fast_travel {
             info!("save: autosave after fast travel");
