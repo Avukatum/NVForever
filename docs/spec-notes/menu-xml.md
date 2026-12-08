@@ -390,6 +390,17 @@ docs/handoff/ui-tile-tree-tasks.md]: `x` `y` `width` `height` `depth` `alpha` `v
   (`fnv_ui::input::mark_clip_windows`, the private trait `_NVFClipWindow`): today the
   tutorial menu alone, while drawn from tiles. Off, every menu lays out and takes the
   pointer as before. Reading it everywhere is a follow-up, with the other menus' checks.
+  - [observed: FalloutNV.exe 1.4.0.525, 2026-12-08, GSDocMitchellHouse, pure-vanilla
+    FalloutNV.esm + BSAs, xNVSE 6.4.9, JIP LN 57.30, JohnnyGuitar 528, 1280x720 windowed,
+    isolated staging copy, zero third-party mods] Under a `<clipwindow>1</clipwindow>`
+    parent in `hud_main_menu.xml`, an in-bounds child (`IN_BOX`, white) and an
+    out-of-bounds child **without** `<clips>` (`OUT_NOCLIPS`, bright green `(0, 255, 0)`,
+    `1078` non-black text px / `1650` image px) both draw visibly, whereas an identical
+    out-of-bounds child **with** `<clips>1</clips>` (`OUT_CLIPS1`) is clipped (`0` image
+    px). This matches `Vanilla UI Plus (New Vegas)` v9.48
+    (`menus/Main/map_menu.xml:1039-1085`), where `MM_DataTextRect` sets
+    `<clipwindow>1</clipwindow>` and its outboard child `MM_TextScrollbar` omits
+    `<clips>1</clips>` and renders unclipped.
 - [design] `menu` and `hotrect` contribute layout to children but emit no drawing item;
   hotrect input is T8 (§3.2). `rect`, `image`, `text`, `nif`, `radial` and `window` retain
   distinct kinds; producing a layout item does not implement model or radial drawing.
@@ -736,7 +747,15 @@ Shiftclicked, Ref, Input, Hotrect, Wheelmoved pages and "Tutorial: Understanding
   [documented: the menus' key hints, e.g. lockpicking.md §2 "E is Exit"]; LStewieAl's
   Tweaks "extends vanilla XML keybindings" to digits, F1-F12, Caps, Tab and Alt
   [documented], so the unmodded game reads letters. [hypothesis] The tile is the first of
-  that name in the menu, and it must be shown and a target.
+  that name in the menu, and it must be shown and a target — or a `<hotrect>` that omits
+  `<target>` entirely [observed: The Weapon Mod Menu 1.2 (Nexus mod 44515),
+  `menus/prefabs/WMM/WMMTrigger.xml` binds `<_PCButton_E> WMMCancel </_PCButton_E>` and
+  `<_PCButton_X> WMMTrigger </_PCButton_X>` to `<hotrect name="WMMTrigger">` and
+  `<hotrect name="WMMCancel">` which omit `<target>` entirely]. [hypothesis; design]
+  Limiting the omitted-`<target>` fallback to `<hotrect>` reflects that `<hotrect>` tiles
+  exist solely as clickable hit regions (as in `WMMTrigger.xml`), while non-`<hotrect>`
+  (`<image>`/`<text>`) tiles without `<target>` stay rejected pending an original-game
+  probe, and explicit `<target>0</target>` or hidden tiles remain ignored.
 - [documented: Input] The controller's traits `xbuttona` `xbuttonb` `xbuttonx`
   `xbuttony` `xbuttonlt` `xbuttonrt` `xbuttonlb` `xbuttonrb` `xbuttonstart`, and `xup`
   `xdown` `xleft` `xright`, which the arrow keys press too; the stick buttons are
@@ -820,6 +839,20 @@ marked]:
 
 A trait that is not there reads 0 [hypothesis].
 
+When `sibling(name)` names the tile's own case-insensitive name, NVForever searches only
+preceding siblings in reverse child order (so the first tile of that name resolves to
+`None` / `0`, and each later tile resolves to the nearest preceding sibling of the same
+name rather than forming a cycle with the next tile) [hypothesis]. Real mod case:
+`Modern Help Menu 1.0.6` (Nexus mod 94135),
+`Menus/Prefabs/Stentorious/ModernHelpMenu/StartMenu/Main.xml`
+(`HelpMenuCategoryTemplate` and `HelpMenuEntryTemplate`, dynamically instantiated as
+sibling tiles named `Entry` under `WindowEntry/ListBox`, computing `y` and
+`_total_height` from `sibling(Entry)` — without preceding-only resolution, `Entry[0]` and
+`Entry[1]` resolve to each other in a cycle). Vanilla count: `0` vanilla uses across all
+`121` menu XML files in `Fallout - Misc.bsa` (the only vanilla BSA containing `.xml`
+files, verified with `fnvtool bsa list` and `fnvtool bsa extract`), so unmodded vanilla
+XML menus are unaffected.
+
 [design] Named expression sources keep their existing precedence: the first
 descendant in file order, then a menu of that name, then a bare built-in source
 such as `parent` or `me`. `Ui::find_named` indexes the first descendant of each
@@ -891,6 +924,34 @@ pages]
   [ext-format.md §6](ext-format.md). The text follows the current player,
   including through a `copy` expression, and a script setter can still replace
   the expression and write literal text.
+- [design] A script's numeric read of an omitted `visible` trait defaults to `1`
+  on a single complete tile match in an eligible menu, including template clones,
+  and a single script setter can materialize that slot. The lifetime check
+  requires a closable menu to be logically open even when its tiles stay
+  resident (such as Pip-Boy tabs), while `HUDMainMenu` remains eligible
+  throughout the run. Authored `visible` traits take precedence, including for
+  existing-slot reads and writes during a close callback. Bulk setters operate
+  only on existing slots, and template declarations and the three pseudo-tiles
+  have no default.
+- [observed: Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30
+  + JohnnyGuitarNVSE 528, 2026-12-08, `GSDocMitchellHouse`, `FalloutNV.esm` only,
+  isolated staging copy, `tools/capture/nvse/catalogs/wave4_ui_string_omitted_traits.json`;
+  stock XML omission verified via Python BSA inspection of `Fallout - Misc.bsa`
+  `menus\main\hud_main_menu.xml` (`<text name="XPAmount">` authors `<visible>` and omits
+  `<string>`, `<alpha>`, and `<brightness>`) and `menus\main\inventory_menu.xml`
+  (`<image name="IM_ItemIcon">` authors `<visible>` and omits `<filename>`, `<alpha>`,
+  and `<brightness>`): `<text>` omitted `string` `"" -> "probe_txt_1" -> "probe_txt_2"`,
+  `IM_ItemIcon/filename` `SetUIString`/`SetUIStringAlt` updates
+  `"Interface\\Shared\\empty.dds" -> "Interface\\Icons\\Glow_Pipboy_Icons\\Items\\items_caps.dds" -> "Interface\\Icons\\Glow_Pipboy_Icons\\Items\\items_stimpak.dds"`,
+  while omitted `texatlas`, `clicksound`, mismatched kinds, and unknown traits (`bogustrait`)
+  remain `""` (no-op); hypothesis: materializing omitted `<image>` `filename` when initially
+  absent (since `IM_ItemIcon/filename` already held a runtime value when probed), and
+  `SetUIStringEx` sharing the same setter path as `SetUIString` / `SetUIStringAlt`]
+  `SetUIString` / `SetUIStringAlt` (and `SetUIStringEx` [hypothesis]) materialize an
+  omitted `string` trait on `<text>` tiles and an omitted `filename` trait on `<image>`
+  tiles [hypothesis] on a single complete live tile match, while leaving omitted
+  `texatlas`, `clicksound`, mismatched tile kinds, and unknown trait names as no-ops
+  (`#6741`).
 - [documented: deployed plain text, [Barter Categories Icons 0.1.8](https://www.nexusmods.com/newvegas/mods/87508)]
   `BarterCategories/SetVariables.txt` calls `SetUIFloatAlt "ContainerMenu/_BC_CategoryIconSize" iconSize`
   and `SetUIFloatAlt "ContainerMenu/_ActiveCategoryID" defaultCategory`.
@@ -903,6 +964,20 @@ pages]
   Explicit child indices retain each setter's counting rules. The new trait uses the
   ordinary tree write path so expressions that read it can reevaluate. The
   original-game single-setter creation rule remains open (item 4 below).
+- [design: #6345] `Ui` caches resolved trait paths in `crates/fnv-ui/src/tree.rs` with
+  scoped invalidation. The `Fixed` first-match path-cache guard relies on new tiles
+  being appended and leaf slot plus `traits_shape` catching removals, so any future tile
+  rename, reparent, or sibling reorder MUST call `bump_topology` to invalidate cached
+  paths.
+- [observed: Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 +
+  JohnnyGuitarNVSE 528, 2026-12-08, GSDocMitchellHouse, FalloutNV.esm only, isolated
+  staging copy, read-only, `tools/capture/nvse/catalogs/wave4_inventory_row_id29.json`
+  (`w4_p6789_inventory_row_id29`), printed output
+  `PROBE|w4_p6789_inventory_row_id29|vis=1|list=4|row0=29|row1=29|idx0=0`] Opening
+  `InventoryMenu` via `TogglePipBoy 1002` yields `IM_InventoryList/id = 4` and
+  instantiated row tiles `IM_InventoryListTemplateRect:0` and `:1` with built-in tile
+  `id = 29` (even though the stock XML template omits `<id>`) and `listindex = 0` on
+  row 0.
 
 ## 6. Updates
 
