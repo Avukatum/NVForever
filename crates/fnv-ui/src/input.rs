@@ -543,6 +543,12 @@ impl Pointer {
         self.over.filter(|&t| ui.is_live(t))
     }
 
+    /// Whether the current highlight was placed by keyboard/script focus rather than pointer hover
+    /// [design, #6788].
+    pub fn is_keyed(&self) -> bool {
+        self.keyed
+    }
+
     /// Move `mouseover` focus directly onto `tile` (for example when keyboard or script list
     /// navigation changes the selected row outside `<xdown>`/`<xup>`). Returns `true` if the
     /// active tile changed [design: syncing list navigation into `mouseover` focus without
@@ -560,6 +566,23 @@ impl Pointer {
         self.keyed = keyed;
         ui.update();
         true
+    }
+
+    /// Clear `mouseover` focus (for example when a list selection transitions to an empty side).
+    /// Returns `true` if a live tile lost focus [design, #6788].
+    pub fn clear_focus(&mut self, ui: &mut Ui) -> bool {
+        let Some(old) = self.over.take() else {
+            self.keyed = false;
+            return false;
+        };
+        self.keyed = false;
+        if ui.is_live(old) {
+            ui.set_trait(old, "mouseover", Value::Num(0.0));
+            ui.update();
+            true
+        } else {
+            false
+        }
     }
 
     /// Whether a step has work left over from the last: `clicked` pulses to end or the
@@ -583,10 +606,11 @@ impl Pointer {
         }
         let moved = input.at != self.at;
         self.at = input.at;
-        // A key-moved highlight goes when the pointer moves, or when its tile is hidden or
-        // stops being a target (it could then be clicked by a press): the pointer's tile
-        // takes it again [design: the maintainer's review of #957].
-        if moved || self.over.is_some_and(|t| !Self::takes_keys(ui, t)) {
+        // A key-moved highlight goes when the pointer moves, when a physical pointer press
+        // arrives at a cursor position (so clicking blank space or a button never fires at a
+        // keyboard-focused row behind it), or when its tile is hidden or stops being a target:
+        // the pointer's tile takes it again [design: the maintainer's review of #957, #6788].
+        if moved || (input.press && input.at.is_some()) || self.over.is_some_and(|t| !Self::takes_keys(ui, t)) {
             self.keyed = false;
         }
         if !self.keyed {
@@ -1441,5 +1465,30 @@ mod tests {
         ui.unload_tile(row_a);
         assert!(!ptr.focus_tile(&mut ui, row_a, true));
         assert_eq!(ptr.active(&ui), Some(row_b));
+    }
+
+    #[test]
+    fn stationary_pointer_press_on_empty_space_never_clicks_keyed_focus() {
+        let (mut ui, menu) = tree();
+        let ok = id(&ui, "TestMenu/Main/OkButton");
+        let cancel = id(&ui, "TestMenu/Main/CancelButton");
+        let blank = at(5.0, 5.0);
+        let mut p = Pointer::default();
+        // Pointer starts on blank space (5, 5), then keyboard focus moves to Cancel.
+        p.step(&mut ui, &[menu], &blank, &no_measure);
+        assert!(p.focus_tile(&mut ui, cancel, true));
+        assert_eq!(p.over, Some(cancel));
+        assert!(p.is_keyed());
+        // Stationary mouse press on blank space must re-hit-test (5, 5) and click nothing.
+        let r = p.step(&mut ui, &[menu], &Input { press: true, ..blank.clone() }, &no_measure);
+        assert!(r.clicks.is_empty(), "blank click must not activate keyed tile: {:?}", r.clicks);
+        assert_eq!(p.over, None);
+        assert!(!p.is_keyed());
+        // Stationary mouse press while pointer is physically over OkButton clicks OkButton, not keyed Cancel.
+        let over_ok = at(120.0, 115.0);
+        p.step(&mut ui, &[menu], &over_ok, &no_measure);
+        assert!(p.focus_tile(&mut ui, cancel, true));
+        let r = p.step(&mut ui, &[menu], &Input { press: true, ..over_ok }, &no_measure);
+        assert_eq!(r.clicks, [Click { tile: ok, id: Some(1.0), by: By::Pointer, stamp: 0 }]);
     }
 }
