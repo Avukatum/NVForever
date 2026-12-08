@@ -326,9 +326,10 @@ pub(crate) struct Swapped {
     warned: bool,
     /// The buttons last logged as lit.
     lit: Option<String>,
-    /// Glow nodes/meshes whose `NifHidden` was temporarily cleared while raised so
-    /// switching away or lowering restores their original hidden state cleanly [design, #6697].
-    cleared_glow_hidden: std::collections::HashSet<Entity>,
+    /// Glow nodes/meshes whose `NifHidden` was temporarily cleared while raised, mapped to the
+    /// `NifHiddenRevision` observed when cleared so switching away or lowering restores `NifHidden`
+    /// only if no script has written bit 0 since [hypothesis, #6697].
+    cleared_glow_hidden: std::collections::HashMap<Entity, u64>,
     reported: bool,
 }
 
@@ -537,6 +538,13 @@ fn claim_screen(
     }
 }
 
+type PartVisibility<'a> = (
+    &'a mut Visibility,
+    Option<&'a mut BipedShape>,
+    Has<nvf_assets::NifHidden>,
+    Option<&'a crate::nif_mirror::NifHiddenRevision>,
+);
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn show_screen(
     mut commands: Commands,
@@ -546,7 +554,7 @@ pub(crate) fn show_screen(
     mut field: ResMut<StealthField>,
     mut parts: Query<(Entity, &PipBoyPart, &mut MeshMaterial3d<NifMaterial>)>,
     parents: Query<(Option<&ChildOf>, Option<&Name>)>,
-    mut visibility: Query<(&mut Visibility, Option<&mut BipedShape>, Has<nvf_assets::NifHidden>)>,
+    mut visibility: Query<PartVisibility<'_>>,
     mask: Option<Res<FrameBipedMask>>,
     mut materials: ResMut<Assets<NifMaterial>>,
     mut swapped: Local<Swapped>,
@@ -555,7 +563,7 @@ pub(crate) fn show_screen(
     let Some(screen) = screen else { return };
     let model_has_screen = parts.iter().any(|(_, p, _)| *p == PipBoyPart::Screen);
     let mask = mask.as_deref().map_or(0, |mask| mask.0);
-    let eligible = |e| mask == 0 || !visibility.get(e).ok().and_then(|(_, shape, _)| shape).is_some_and(|shape| shape.hidden(mask));
+    let eligible = |e| mask == 0 || !visibility.get(e).ok().and_then(|(_, shape, _, _)| shape).is_some_and(|shape| shape.hidden(mask));
     // [design: this file] Compare Copied.source after resolving any Stealth Boy copy.
     if wear_materials((screen.on_model, eligible), pip.warming.is_none(), &screen.image, &mut parts, &mut field, &mut materials, &mut swapped) {
         pip.invalidate_warm();
@@ -598,11 +606,16 @@ pub(crate) fn show_screen(
             PipBoyPart::ScreenLit => !screen.on_model,
             _ => continue,
         };
-        // [design, #6697] Mods that call `SetNifBlockFlag` on `StatsGlow`/`ItemsGlow`/`DataGlow`
+        // [observed: fnvtool bsa extract + fnvtool nif decode --schema schemas/nif on
+        // Fallout - Meshes.bsa meshes/pipboy3000/pipboyarm.nif and
+        // meshes/pipboy3000/pipboyarmfemale.nif, 2026-12-08: StatsGlow, ItemsGlow, and DataGlow
+        // NiNode flags 0x80010 and NiTriStrips flags 0x8000e all have hidden bit 0 clear].
+        // [hypothesis, #6697] Mods that call `SetNifBlockFlag` on `StatsGlow`/`ItemsGlow`/`DataGlow`
         // while the Pip-Boy is lowered leave `NifHidden` + `Visibility::Hidden` on the parent
         // `NiNode`. Temporarily clear `NifHidden` on the lit page's glow ancestor/mesh while the
-        // Pip-Boy is raised and restore `NifHidden` when switching pages or lowering so bezel
-        // lamps light up cleanly without disturbing unmodded vanilla rigs or other hidden parts.
+        // Pip-Boy is raised and restore `NifHidden` when switching pages or lowering only if no
+        // script wrote bit 0 in the meantime (live original-game `SetNifBlockFlag` verification
+        // pending).
         if let (PipBoyPart::Glow(page), true, true) = (*p, shown, on_arm) {
             let want_name = glow_parent_name(page);
             let mut cur = e;
@@ -611,12 +624,16 @@ pub(crate) fn show_screen(
                 let anc = parent.parent();
                 if let Ok((_, Some(name))) = parents.get(anc) {
                     if name.as_str().eq_ignore_ascii_case(want_name) {
-                        if let Ok((mut av, _, anc_hidden)) = visibility.get_mut(anc) {
+                        if let Ok((mut av, _, anc_hidden, anc_rev)) = visibility.get_mut(anc) {
+                            let rev = anc_rev.map_or(0, |r| r.0);
+                            if swapped.cleared_glow_hidden.get(&anc).is_some_and(|&saved| saved != rev) {
+                                swapped.cleared_glow_hidden.remove(&anc);
+                            }
                             if anc_hidden {
                                 commands.entity(anc).remove::<nvf_assets::NifHidden>();
-                                swapped.cleared_glow_hidden.insert(anc);
+                                swapped.cleared_glow_hidden.insert(anc, rev);
                             }
-                            if swapped.cleared_glow_hidden.contains(&anc) {
+                            if swapped.cleared_glow_hidden.contains_key(&anc) {
                                 keep_unhidden.insert(anc);
                             }
                             av.set_if_neq(Visibility::Inherited);
@@ -628,14 +645,18 @@ pub(crate) fn show_screen(
             }
         }
         let want = if shown { Visibility::Inherited } else { Visibility::Hidden };
-        if let Ok((mut v, shape, nif_hidden)) = visibility.get_mut(e) {
+        if let Ok((mut v, shape, nif_hidden, mesh_rev)) = visibility.get_mut(e) {
+            let rev = mesh_rev.map_or(0, |r| r.0);
+            if swapped.cleared_glow_hidden.get(&e).is_some_and(|&saved| saved != rev) {
+                swapped.cleared_glow_hidden.remove(&e);
+            }
             let unhide_mesh = matches!(*p, PipBoyPart::Glow(_)) && shown && on_arm;
             let keep_nif_hidden = nif_hidden && !unhide_mesh;
             if nif_hidden && !keep_nif_hidden {
                 commands.entity(e).remove::<nvf_assets::NifHidden>();
-                swapped.cleared_glow_hidden.insert(e);
+                swapped.cleared_glow_hidden.insert(e, rev);
             }
-            if unhide_mesh && swapped.cleared_glow_hidden.contains(&e) {
+            if unhide_mesh && swapped.cleared_glow_hidden.contains_key(&e) {
                 keep_unhidden.insert(e);
             }
             let want = if shape.is_some() && keep_nif_hidden { Visibility::Hidden } else { want };
@@ -647,13 +668,17 @@ pub(crate) fn show_screen(
             }
         }
     }
-    swapped.cleared_glow_hidden.retain(|&entity| {
+    swapped.cleared_glow_hidden.retain(|&entity, &mut saved_rev| {
         if keep_unhidden.contains(&entity) {
             return true;
         }
-        if let Ok((mut v, _, _)) = visibility.get_mut(entity) {
-            commands.entity(entity).insert(nvf_assets::NifHidden);
-            v.set_if_neq(Visibility::Hidden);
+        if let Ok((mut v, shape, _, cur_rev)) = visibility.get_mut(entity) {
+            if cur_rev.map_or(0, |r| r.0) == saved_rev {
+                commands.entity(entity).insert(nvf_assets::NifHidden);
+                if !shape.is_some_and(|mut shape| shape.remember_visibility(Visibility::Hidden)) {
+                    v.set_if_neq(Visibility::Hidden);
+                }
+            }
         }
         false
     });
