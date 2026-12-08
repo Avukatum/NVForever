@@ -31,11 +31,15 @@ use std::sync::Arc;
 /// lens `-4`, so projected textures are up to date before the main pass draws them) [design].
 const EXTRA_CAMERA_BASE_ORDER: isize = -10;
 
-/// Gamebryo `NiCamera` (created under the anchor node by JIP LN `AttachExtraCamera`)
-/// looks along local `+X` with `+Y` up and `+Z` right; Bevy `Camera3d` looks along
-/// local `-Z` with `+Y` up and `+X` right. Rotating by `-FRAC_PI_2` around local `+Y`
-/// maps Bevy's `(-Z, +Y, +X)` camera basis onto Gamebryo's `(+X, +Y, +Z)` `NiCamera`
-/// basis [documented: NetImmerse/Gamebryo NiCamera; design].
+/// Align an anchor node's world rotation to Bevy `Camera3d`'s local `(-Z, +Y, +X)`
+/// (forward, up, right) basis by rotating `-FRAC_PI_2` around local `+Y`, mapping
+/// Bevy's camera basis onto the anchor's `(+X, +Y, +Z)` axes [design].
+///
+/// Assumes an extra camera attached under `parentNode` by JIP LN `AttachExtraCamera`
+/// sits at an identity local transform and looks along local `+X` with `+Y` up and
+/// `+Z` right [hypothesis: `docs/spec-notes/jip-last-14.md` documents only that
+/// `AttachExtraCamera` anchors the camera to `parentNode`, and JIP LN's DLL/source
+/// was not consulted].
 fn nif_node_to_camera_rotation(anchor_rotation: Quat) -> Quat {
     anchor_rotation * Quat::from_rotation_y(-FRAC_PI_2)
 }
@@ -1147,7 +1151,7 @@ mod tests {
 
     #[test]
     fn nif_node_to_camera_rotation_aligns_bevy_camera_to_gamebryo_nicamera_basis() {
-        // Identity anchor: Gamebryo NiCamera looks along +X, with +Y up and +Z right.
+        // Identity anchor: hypothesized (+X forward, +Y up, +Z right) camera basis.
         let cam_rot = nif_node_to_camera_rotation(Quat::IDENTITY);
         assert!((cam_rot * Vec3::NEG_Z - Vec3::X).length() < 1e-5, "forward (-Z) must map to +X");
         assert!((cam_rot * Vec3::Y - Vec3::Y).length() < 1e-5, "up (+Y) must map to +Y");
