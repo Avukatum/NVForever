@@ -1920,8 +1920,18 @@ impl Combat {
     }
 
     pub fn sight_fov(&self) -> Option<(FormId, f32)> {
+        self.sight_fov_with(None)
+    }
+
+    /// The weapon in use and its effective Sight FOV (degrees), honoring live
+    /// `SetSightFOV` / `SetWeaponSightFOV` (`DNAM/sight_fov`) overrides when `game` is given
+    /// [documented: GECK Wiki GetWeaponSightFOV / SetWeaponSightFOV (aliases GetSightFOV /
+    /// SetSightFOV); schemas/script/functions.json; design: #6867].
+    /// Unmodded weapons without a runtime override use their ESM `sight_fov` unchanged.
+    pub fn sight_fov_with(&self, game: Option<&fnv_game::Game<'_>>) -> Option<(FormId, f32)> {
         let w = self.weapon.filter(|_| !self.melee)?;
-        let fov = self.player_stats(w)?.sight_fov;
+        let base = self.player_stats(w)?.sight_fov;
+        let fov = game.and_then(|g| g.weapon_sight_fov_override(w)).unwrap_or(base);
         (fov > 0.0).then_some((w, fov))
     }
 
@@ -1945,9 +1955,10 @@ impl Combat {
         Some((model.to_owned(), night_vision))
     }
 
-    /// The gun in use has a scope (weapon-scopes.md §2), including live Has Scope edits.
+    /// The gun in use has a scope (weapon-scopes.md §2), including live Has Scope and
+    /// Sight FOV edits [design, #6867].
     pub fn player_weapon_scoped(&self, game: Option<&fnv_game::Game<'_>>) -> bool {
-        self.sight_fov().is_some_and(|(w, _)| self.player_scope(w, game).is_some())
+        self.sight_fov_with(game).is_some_and(|(w, _)| self.player_scope(w, game).is_some())
     }
 
     /// The PROJ the weapon in use fires with the ammunition loaded, if it fires one.
