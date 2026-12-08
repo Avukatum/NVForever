@@ -1,6 +1,7 @@
 # Launcher themes
 
-Status: design, approved by the owner's session 2026-12-07; not built.
+Status: built (#6749, #6752). Everything here is [design]: no value or behaviour is read from
+the games.
 
 ## Why
 
@@ -72,7 +73,7 @@ switch. Colours only felt like a recolour; background art waits for artists.
 - `apply(ctx)` sets egui's `Visuals` from `p()` (as it does from the constants today) and is
   called again whenever the theme changes.
 
-### Starting colours (the builder tunes them to pass the contrast test)
+### Starting colours [design] (the builder tunes them to pass the contrast test)
 
 The accents are the engine's own in-game UI colour presets, so the launcher matches the
 game's HUD colour choice (`engine/nvf-play/src/interface.rs` `AMBER_RGB`, the
