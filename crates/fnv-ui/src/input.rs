@@ -607,9 +607,10 @@ impl Pointer {
         let moved = input.at != self.at;
         self.at = input.at;
         // A key-moved highlight goes when the pointer moves, when a physical pointer press
-        // arrives at a cursor position (so clicking blank space or a button never fires at a
-        // keyboard-focused row behind it), or when its tile is hidden or stops being a target:
-        // the pointer's tile takes it again [design: the maintainer's review of #957, #6788].
+        // arrives at a cursor position (so clicking blank space or a button re-hit-tests
+        // instead of firing at a keyboard-focused tile behind it [design, #6717, #6788]), or
+        // when its tile is hidden or stops being a target (it could then be clicked by a
+        // press): the pointer's tile takes it again [design: the maintainer's review of #957].
         if moved || (input.press && input.at.is_some()) || self.over.is_some_and(|t| !Self::takes_keys(ui, t)) {
             self.keyed = false;
         }
@@ -1267,6 +1268,36 @@ mod tests {
     }
 
     #[test]
+    fn stationary_pointer_press_on_empty_space_never_clicks_keyed_focus() {
+        let (mut ui, menu) = tree();
+        let ok = id(&ui, "TestMenu/Main/OkButton");
+        let cancel = id(&ui, "TestMenu/Main/CancelButton");
+        let blank = at(5.0, 5.0);
+        let mut p = Pointer::default();
+        // Pointer starts on blank space (5, 5), then keyboard focus moves to Cancel.
+        p.step(&mut ui, &[menu], &blank, &no_measure);
+        assert!(p.focus_tile(&mut ui, cancel, true));
+        assert_eq!(p.over, Some(cancel));
+        assert!(p.keyed);
+        // Stationary mouse press on blank space must re-hit-test (5, 5) and click nothing.
+        let r = p.step(&mut ui, &[menu], &Input { press: true, ..blank }, &no_measure);
+        assert!(r.clicks.is_empty(), "blank click must not activate keyed tile: {:?}", r.clicks);
+        assert_eq!(p.over, None);
+        assert!(!p.keyed);
+        // Stationary mouse press while pointer is physically over OkButton clicks OkButton, not keyed Cancel.
+        let over_ok = at(120.0, 115.0);
+        let down = Input { pads: vec!["xdown".into()], ..over_ok.clone() };
+        p.step(&mut ui, &[menu], &over_ok, &no_measure);
+        p.step(&mut ui, &[menu], &down, &no_measure);
+        assert_eq!(p.over, Some(cancel));
+        assert!(p.keyed);
+        let r = p.step(&mut ui, &[menu], &Input { press: true, ..over_ok }, &no_measure);
+        assert_eq!(r.clicks, [Click { tile: ok, id: Some(1.0), by: By::Pointer, stamp: 0 }]);
+        assert_eq!(p.over, Some(ok));
+        assert!(!p.keyed);
+    }
+
+    #[test]
     fn script_clicks_are_reported_at_the_next_step() {
         let (mut ui, menu) = tree();
         let ok = id(&ui, "TestMenu/Main/OkButton");
@@ -1468,7 +1499,7 @@ mod tests {
     }
 
     #[test]
-    fn stationary_pointer_press_on_empty_space_never_clicks_keyed_focus() {
+    fn stationary_pointer_press_on_empty_space_never_clicks_focus_tile() {
         let (mut ui, menu) = tree();
         let ok = id(&ui, "TestMenu/Main/OkButton");
         let cancel = id(&ui, "TestMenu/Main/CancelButton");
@@ -1480,7 +1511,7 @@ mod tests {
         assert_eq!(p.over, Some(cancel));
         assert!(p.is_keyed());
         // Stationary mouse press on blank space must re-hit-test (5, 5) and click nothing.
-        let r = p.step(&mut ui, &[menu], &Input { press: true, ..blank.clone() }, &no_measure);
+        let r = p.step(&mut ui, &[menu], &Input { press: true, ..blank }, &no_measure);
         assert!(r.clicks.is_empty(), "blank click must not activate keyed tile: {:?}", r.clicks);
         assert_eq!(p.over, None);
         assert!(!p.is_keyed());
