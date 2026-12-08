@@ -661,6 +661,16 @@ pub struct FormChanges {
     /// 3 friend), over the FACT XNAM list.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub faction_reactions: BTreeMap<FormId, BTreeMap<FormId, i64>>,
+    /// SetFactionRank: actor base (or its "Factions" template source) → faction → rank
+    /// (`rank.max(-1)` [design]), overriding the record's SNAM list for newly spawned
+    /// references [documented: `schemas/script/notes.json` `SetFactionRank`] and
+    /// already-placed existing sibling references [documented: `schemas/script/notes.json`
+    /// `SetFactionRank` bugs], including unique non-player actors while `PlayerRef`
+    /// remains per-reference via `extra` precedence [design]
+    /// (`functions::actor::set_faction_rank`). Saved, unlike JIP's session-only
+    /// `SetBaseFactionRank` (`other.jip11.base_ranks`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
+    pub base_faction_ranks: BTreeMap<FormId, BTreeMap<FormId, i8>>,
     /// AddSpell on non-player actor bases: actor base (or its "Actor Effect List"
     /// template source) → spells added in insertion order (`functions::magic::add_spell`).
     /// Saved so sibling and newly spawned references inherit the spell across saves.
@@ -1928,6 +1938,11 @@ pub struct Game<'a> {
     /// A script called a UI function that reads or changes the tree: the engine writes
     /// the HUD every frame from then on.
     pub ui_used: bool,
+    /// A script queried a `DialogMenu` UI path or registered a menu `1009` hook: allows
+    /// `nvf_play::tiles::dialog_menu` to lazily sync `DialogMenu` traits into `ui_tree`
+    /// even when `TileMenus::dialog` is off, with zero work in vanilla conversations.
+    /// Not saved and not carried across `take_session`/`put_session` [design, #6541].
+    dialog_menu_queried: bool,
     /// Keys MenuTapKey pressed (DirectInput scan codes), for the engine to take as one
     /// frame's presses in the open menu.
     pub ui_taps: Vec<u32>,
@@ -3200,6 +3215,7 @@ struct LambdaCapture<'a> {
 }
 
 /// What lasts for the session across a load ([`Game::take_session`]).
+#[derive(Default)]
 pub struct Session {
     handlers: Vec<Handler>,
     /// SetGameMainLoopCallback's callbacks of function scripts without flag 8
@@ -3210,11 +3226,13 @@ pub struct Session {
     main_loop_registrars: std::collections::HashMap<u64, std::sync::Arc<crate::jip_provenance::Registrar>>,
     jip_seq: u64,
     restarted_seen: BTreeSet<String>,
+    drivables_horses: crate::drivables::DrivablesHorses,
     handler_seq: u64,
     /// ppNVSE's instance and item-mod handlers, and the instances to deconstruct.
     pp: crate::nvse_pp::PpSession,
     /// ITR's settings that outlast a load (`crate::nvse_itr1::ItrKept`).
     itr_kept: crate::nvse_itr1::ItrKept,
+    temp_particles: Vec<crate::nvse_itr2::TempParticleRequest>,
     /// The Script Runner files RegisterSRScript added (`crate::script_runner`).
     sr_registered: Vec<String>,
     /// JIP's session settings (ash-pile activators, terminal art).
@@ -3540,6 +3558,7 @@ impl<'a> Game<'a> {
             ui_hud_pending: None,
             ui_hud_item_preview: Default::default(),
             ui_used: false,
+            dialog_menu_queried: false,
             ui_taps: Vec::new(),
             ui_gradients: Default::default(),
             ui_extra: Default::default(),
@@ -5377,6 +5396,11 @@ impl<'a> Game<'a> {
                     }
                 }
                 self.ext.retain(&h.func);
+                if matches!(h.event.as_str(), "onmenuopen" | "onmenuclose" | "menuopen" | "menuclose")
+                    && h.filters.iter().any(|(_, v)| matches!(v, XVal::Num(n) if *n == f64::from(menus::DIALOGUE)))
+                {
+                    self.note_dialog_menu_queried();
+                }
                 self.handler_seq += 1;
                 self.handlers.push(h);
                 XVal::Num(1.0)
@@ -5534,12 +5558,40 @@ impl<'a> Game<'a> {
         Some(block.params.iter().flatten().count())
     }
 
+    /// Whether a script has queried a `DialogMenu` UI path or registered an explicit
+    /// menu `1009` (`DialogMenu`) hook in this run [design, #6541].
+    pub fn dialog_menu_queried(&self) -> bool {
+        self.dialog_menu_queried
+    }
+
+    /// Latch [`Self::dialog_menu_queried`] so vector dialogue mode lazily syncs
+    /// `DialogMenu` traits into `ui_tree` [design, #6541].
+    pub fn note_dialog_menu_queried(&mut self) {
+        self.dialog_menu_queried = true;
+    }
+
+    /// Latch [`Self::dialog_menu_queried`] when `path`'s leading menu segment (before
+    /// `/`, `\`, or `#`, trimming leading separators) equals `"DialogMenu"`
+    /// case-insensitively [design, #6541].
+    pub fn note_ui_path_queried(&mut self, path: &str) {
+        if !self.dialog_menu_queried
+            && path
+                .split(['/', '\\', '#'])
+                .map(str::trim)
+                .find(|s| !s.is_empty())
+                .is_some_and(|menu| menu.eq_ignore_ascii_case("DialogMenu"))
+        {
+            self.dialog_menu_queried = true;
+        }
+    }
+
     /// What lasts for the session across a load (task E3): the SetEventHandler
     /// registrations [documented: they last for the session; SetEventHandlerAlt ones are
     /// flushed on every load] of function scripts with filters that are not arrays (a
     /// lambda or an array belongs to the old game's state, so those go [hypothesis]), and
     /// which scripts saw GetGameRestarted.
     pub fn take_session(&mut self) -> Session {
+        let mut session = Session::default();
         let handlers = self
             .handlers
             .iter()
@@ -5563,6 +5615,7 @@ impl<'a> Game<'a> {
             .collect();
         let (main_loop_registrars, jip_seq) = self.jip.take_main_loop_registrars(&main_loop);
         let pp = self.pp_take_session();
+        session.drivables_horses = std::mem::take(&mut self.other.drivables.horses);
         let sr_registered = self.sr.take_registered();
         let package_overrides: std::collections::HashMap<FormId, crate::package::PackageDef> = self
             .package_overrides
@@ -5597,7 +5650,7 @@ impl<'a> Game<'a> {
             .into_iter()
             .filter(|(id, _)| (id.0 >> 24) != 0xFF)
             .collect();
-        Session { handlers, main_loop, main_loop_registrars, jip_seq, restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), object_effect_overrides, weapon_crit_damage_overrides, drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes }
+        Session { handlers, main_loop, main_loop_registrars, jip_seq, restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), object_effect_overrides, weapon_crit_damage_overrides, drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, ..session }
     }
 
     /// Take over what lasts for the session ([`Game::take_session`]).
@@ -5607,7 +5660,9 @@ impl<'a> Game<'a> {
         self.restarted_seen = s.restarted_seen;
         self.handler_seq = s.handler_seq;
         self.pp_put_session(s.pp);
+        self.other.drivables.horses = s.drivables_horses.for_world(&self.world);
         self.other.itr.kept = s.itr_kept;
+        self.other.itr2.temp_particles = s.temp_particles;
         self.sr.put_registered(s.sr_registered);
         self.jip.kept = s.jip_kept;
         self.dialogue_edits = s.dialogue_edits;
@@ -7398,7 +7453,7 @@ impl<'a> Game<'a> {
         let immediate = def.has(crate::data::info_flag::RUN_IMMEDIATELY);
         self.speech.push(Speech { speaker, target, topic, info, remaining: seconds, say_to, greeting, farewell: false, conversation, earlier_topics: Vec::new(), hello, look: LineLook::Both, response: 0, force_subtitles: false, two_d: false, end_ran: immediate, remote: false, leads_on: false, through });
         if let Some(&first) = def.response_order().first() {
-            self.ask_response_idles(speaker, target, info, first);
+            self.start_spoken_response(speaker, target, Some(topic), info, first);
         }
         let conversation_line = conversation.and(target).map(|target| [speaker, target, topic]);
         if let Some(u) = def.begin {
@@ -7501,12 +7556,12 @@ impl<'a> Game<'a> {
             });
             let at = at.unwrap_or(order.len() - 1);
             if at > s.response {
-                started.push((s.speaker, s.target, s.info, order[at]));
+                started.push((s.speaker, s.target, (!s.remote).then_some(s.topic), s.info, order[at]));
                 self.speech[k].response = at;
             }
         }
-        for (speaker, target, info, response) in started {
-            self.ask_response_idles(speaker, target, info, response);
+        for (speaker, target, topic, info, response) in started {
+            self.start_spoken_response(speaker, target, topic, info, response);
         }
     }
 
@@ -10620,8 +10675,8 @@ impl Host for Exec<'_, '_> {
                 action_ref: self.ctx.action_ref, quest: self.ctx.quest, inst: None, in_condition: false };
             return crate::anims::call_source(self.game, &source_ctx, on, name, args);
         }
-        // GetCurrentDialogue distinguishes an explicit null from an implicit caller.
-        let on = if name == "getcurrentdialogue" {
+        // GetCurrentDialogue and SpawnTempParticle distinguish an explicit null from an implicit caller.
+        let on = if matches!(name, "getcurrentdialogue" | "spawntempparticle") {
             on.map(|v| FormId(v.as_form().unwrap_or(0)))
         } else {
             on.and_then(|v| v.as_form()).map(FormId)
