@@ -1116,6 +1116,13 @@ mod tests {
         // multi-bounce fit, never the display-value sum's decoded one (#5169).
         assert_eq!(ao.matches("nvf_ao_multibounce_linear(").count(), 3, "the lamps, nvf_ibl_diff_ao, nvf_ambient_lin");
         assert!(!ao.contains("nvf_ao_multibounce_display"), "no display-value fit under Physical lighting");
+        // #6215: ALCS lamps can return a negative shadow weight (SHADOW_STRENGTH = 1.1);
+        // Physical linear light clamps every point/spot contribution to >= 0.
+        assert!(!physical_functions.contains("direct_light += light_contrib * shadow; // nvf_physical_"));
+        assert!(!physical_functions.contains("direct_light += nvf_fp_contrib * shadow; // nvf_physical_"));
+        assert!(!ao.contains("direct_light += light_contrib * shadow * select("));
+        assert_eq!(ao.matches("direct_light += light_contrib * max(shadow, 0.0)").count(), 4, "point+spot non-AO and AO paths");
+        assert_eq!(ao.matches("direct_light += nvf_fp_contrib * max(shadow, 0.0)").count(), 2, "first-person point+spot paths");
         // Under physical lighting (#5367) the display-value gate never applies; the pairing
         // does, after the physical hooks.
         assert!(reflection_gate::gate_patched(&ao).is_none(), "display-mode reflection gate does not rewrite physical hooks");
