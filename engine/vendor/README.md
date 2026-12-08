@@ -123,6 +123,14 @@ single slow frame charged to a render system that only writes a buffer
 (`upload_light_probes`, `write_binned_instance_buffers`) can be matched to a new memory
 block. `std` is linked for the clock (wgpu-hal turns the crate's `std` feature off).
 
+Host-coherent system RAM preference for Vulkan `CpuToGpu` staging ([design,
+#5866 / #5940]): `src/vulkan/mod.rs` adds `CpuToGpuCandidates`,
+`cpu_to_gpu_memory_type_candidates`, and `try_allocate_in_order` to rank
+`HOST_VISIBLE | HOST_COHERENT` memory types in tiers (write-combined host RAM,
+cached host RAM, then device-local host-visible fallback) and try candidates in
+order so staging uploads avoid draining device-local BAR VRAM while preserving
+fallback across eligible memory types.
+
 ## bevy_core_pipeline 0.20.1 (MIT OR Apache-2.0, Bevy contributors)
 
 HDR output (docs/design/hdr-output.md). Changes, marked `NVForever HDR output`:
@@ -1572,6 +1580,13 @@ Windows swapchain acquire-fence timeout and diagnostics (marked `NVForever (2026
 - `vulkan::get_unexpected_err`: logs the raw `vk::Result` (`log::error!`) before returning
   `DeviceError::Unexpected` so any remaining unexpected driver error code is preserved in run
   logs.
+
+Budget-eligible heap filtering for Vulkan `CpuToGpu` staging ([design,
+#5866 / #5940]): `src/vulkan/device.rs` (`budgeted_resource_memory_type_bits`,
+`cpu_to_gpu_budget_memory_type_bits`) and `src/vulkan/mod.rs` intersect
+`gpu_allocator::vulkan::cpu_to_gpu_memory_type_candidates` with per-heap
+`VK_EXT_memory_budget` headroom so full device-local heaps do not reject staging
+allocations when host-coherent system RAM still has budget headroom.
 
 ## naga 30.0.1 (MIT OR Apache-2.0, the gfx-rs developers)
 
