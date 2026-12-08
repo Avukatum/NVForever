@@ -874,6 +874,7 @@ pub fn init_prepass_view_bind_group(
     });
 }
 
+// NVForever (#5873): Exact BufferId-keyed cache for prepare_prepass_view_bind_group.
 type PrepassBufferKey = (BufferId, u64, Option<core::num::NonZeroU64>);
 
 /// Per-frame cache key for [`prepare_prepass_view_bind_group`] so steady-state frames

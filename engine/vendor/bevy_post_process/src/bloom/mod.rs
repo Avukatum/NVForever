@@ -137,7 +137,7 @@ pub fn bloom(
     let view_texture_unsampled = view_target.get_unsampled_color_attachment();
     let view_texture_id = view_texture.id();
 
-    // Reuse cached first downsampling bind group (reads from main texture a or b).
+    // NVForever (#5873): Reuse cached first downsampling bind group (reads from main texture a or b).
     let fallback_first_bind_group;
     let downsampling_first_bind_group = match bind_groups
         .downsampling_first_bind_groups
@@ -301,6 +301,7 @@ pub struct BloomTexture {
     // WebGL does not support binding specific mip levels for sampling, fallback to separate textures instead
     #[cfg(all(feature = "webgl", target_arch = "wasm32", not(feature = "webgpu")))]
     texture: Vec<CachedTexture>,
+    // NVForever (#5873): Pre-create and reuse per-mip TextureViews on BloomTexture.
     mip_views: Box<[TextureView]>,
     mip_count: u32,
 }
@@ -312,6 +313,7 @@ impl BloomTexture {
     }
 }
 
+// NVForever (#5873): Cache bloom mip views across frames when underlying TextureId is unchanged.
 fn prepare_bloom_textures(
     mut commands: Commands,
     mut texture_cache: ResMut<TextureCache>,
@@ -440,6 +442,7 @@ fn prepare_bloom_textures(
     }
 }
 
+// NVForever (#5873): Cache bloom bind groups (including both ping-pong first-pass views) by exact IDs.
 #[derive(Component)]
 pub struct BloomBindGroups {
     #[cfg(any(

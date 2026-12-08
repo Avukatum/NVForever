@@ -675,6 +675,7 @@ pub fn prepare_core_3d_depth_textures(
         &Camera3d,
         &Msaa,
     )>,
+    // NVForever (#5873): Reuse Local scratch maps across frames in prepare_core_3d_depth_textures.
     mut render_target_usage: Local<HashMap<Option<NormalizedRenderTarget>, TextureUsages>>,
     mut textures: Local<HashMap<(Option<NormalizedRenderTarget>, Msaa), CachedTexture>>,
 ) {
@@ -768,6 +769,7 @@ pub fn check_msaa(mut deferred_views: Query<&mut Msaa, (With<Camera>, With<Defer
     }
 }
 
+// NVForever (#5873): Reuse Local scratch maps across frames in prepare_prepass_textures.
 #[derive(Default)]
 pub struct PrepassTextureScratch {
     depth_textures1: HashMap<Option<NormalizedRenderTarget>, CachedTexture>,

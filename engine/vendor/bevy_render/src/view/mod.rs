@@ -1445,6 +1445,7 @@ pub fn prepare_view_targets(
     )>,
     view_target_attachments: Res<ViewTargetAttachments>,
     mut main_texture_atomics: Local<HashMap<MainTextureKey, Weak<AtomicUsize>>>,
+    // NVForever (#5873): Reuse Local scratch map across frames in prepare_view_targets.
     mut textures: Local<
         HashMap<
             MainTextureKey,

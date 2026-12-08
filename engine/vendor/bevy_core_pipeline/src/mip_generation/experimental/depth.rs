@@ -601,6 +601,7 @@ impl ViewDepthPyramid {
         )
     }
 
+    // NVForever (#5873): Split view creation so prepare_view_depth_pyramids can reuse existing mip views.
     fn from_cached_texture(
         depth_pyramid: &CachedTexture,
         depth_pyramid_mip_count: u32,
@@ -768,8 +769,8 @@ pub fn prepare_view_depth_pyramids(
             depth_or_array_layers: 1,
         };
         let depth_pyramid_mip_count = depth_pyramid_size.max_mips(TextureDimension::D2);
-        // Always claim from `TextureCache` each frame so the underlying texture
-        // remains marked in use across frames.
+        // NVForever (#5873): Always claim from `TextureCache` each frame so the underlying texture
+        // remains marked in use across frames, then skip recreating mip views when unchanged.
         let depth_pyramid = texture_cache.get(
             &render_device,
             TextureDescriptor {
@@ -809,6 +810,7 @@ pub fn prepare_view_depth_pyramids(
 #[derive(Component, Deref, DerefMut)]
 pub struct ViewDownsampleDepthBindGroup(BindGroup);
 
+// NVForever (#5873): Per-view bind group cache for prepare_downsample_depth_view_bind_groups.
 #[derive(PartialEq, Eq)]
 struct DownsampleDepthBindGroupKey {
     layout_id: BindGroupLayoutId,

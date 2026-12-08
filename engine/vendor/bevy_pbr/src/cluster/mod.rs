@@ -502,6 +502,7 @@ pub fn prepare_clusters_for_cpu_clustering(
         existing_bindings,
     ) in &mut views
     {
+        // NVForever (#5873): Reuse existing ViewClusterBindings in place to avoid per-frame reallocation.
         let mut new_bindings = None;
         let view_clusters_bindings = match existing_bindings {
             Some(bindings) => bindings.into_inner(),
@@ -769,6 +770,7 @@ impl ViewClusterBindings {
                 clusterable_object_index_lists,
                 cluster_offsets_and_counts,
             } => {
+                // NVForever (#5873): Grow storage cluster buffers by power-of-two capacity and write in place.
                 let index_cap = storage_buffer_capacity(clusterable_object_index_lists.len());
                 clusterable_object_index_lists.reserve(index_cap, render_device);
                 if !clusterable_object_index_lists.is_empty()
@@ -864,6 +866,7 @@ impl ViewClusterBuffers {
     }
 }
 
+// NVForever (#5873): Power-of-two capacity rounding for cluster storage buffers.
 #[inline]
 fn storage_buffer_capacity(len: usize) -> usize {
     let min_len = len.max(1);

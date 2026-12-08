@@ -46,6 +46,7 @@ pub(super) fn extract_buffers(
     });
 }
 
+// NVForever (#5873): Prune cached auto-exposure bind groups for inactive/missing-target views.
 fn retain_active_bind_groups<V, T: Component>(
     views: &mut EntityHashMap<V>,
     buffers: &EntityHashMap<AutoExposureBuffer>,
@@ -109,8 +110,8 @@ pub(super) fn prepare_buffers(
 
     // NVForever (#3917): also prune views whose AutoExposure was removed or despawned.
     buffers.buffers.retain(|entity, _| active.contains(*entity));
-    // Prune cached bind groups whenever AutoExposure, its buffer, or ViewTarget is absent
-    // so views skipped by the `auto_exposure` pass query never pin a previous ViewTarget.
+    // NVForever (#5873): Prune cached bind groups whenever AutoExposure, its buffer, or ViewTarget
+    // is absent so views skipped by the `auto_exposure` pass query never pin a previous ViewTarget.
     retain_active_bind_groups(&mut bind_group_cache.views, &buffers.buffers, &active);
 }
 

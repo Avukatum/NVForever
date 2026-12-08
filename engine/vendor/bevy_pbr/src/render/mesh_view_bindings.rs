@@ -22,7 +22,7 @@ use bevy_ecs::{
 };
 use bevy_light::{EnvironmentMapLight, IrradianceVolume};
 use bevy_math::Vec4;
-use bevy_platform::{hash::FixedHasher, sync::Arc};
+use bevy_platform::sync::Arc;
 use bevy_render::{
     camera::ExtractedCamera,
     globals::{GlobalsBuffer, GlobalsUniform},
@@ -112,6 +112,8 @@ bitflags::bitflags! {
         const NVF_RTGI_VOLUME                  = 1 << 20;
         // NVForever skin colour: binding 51 ([`NvfSkinAlbedoBindings`]).
         const NVF_SKIN_ALBEDO                  = 1 << 21;
+        // NVForever patch (#6073), physical aerial perspective LUT: bindings 53-55 ([`NvfAerialLutBindings`]).
+        const NVF_AERIAL_LUT                   = 1 << 22;
     }
 }
 
@@ -167,6 +169,7 @@ pub struct NvfSunVisibilityBindings {
 pub struct NvfAmbientOcclusionBindings {
     pub uniform: Buffer,
     pub texture: TextureView,
+    pub bent_normal: TextureView,
 }
 
 /// NVForever RTGI volume (2026-11-25, engine/vendor/README.md): what a view's mesh view bind
@@ -206,6 +209,15 @@ pub static NVF_RTGI_VIEW_BIND_GROUPS: AtomicU64 = AtomicU64::new(0);
 pub struct NvfSkinAlbedoBindings {
     pub texture: TextureView,
     pub spec: TextureView,
+}
+
+/// NVForever patch (#6073), physical aerial perspective LUT (nvforever `physical_aerial.rs`):
+/// bindings 53 (uniform), 54 (32×16×32 filterable float 3D LUT) and 55 (filtering sampler).
+#[derive(Component, Clone)]
+pub struct NvfAerialLutBindings {
+    pub uniform: Buffer,
+    pub texture: TextureView,
+    pub sampler: Sampler,
 }
 
 impl MeshPipelineViewLayoutKey {
@@ -306,6 +318,10 @@ impl From<MeshPipelineKey> for MeshPipelineViewLayoutKey {
         // NVForever skin colour.
         if value.contains(MeshPipelineKey::NVF_SKIN_ALBEDO) {
             result |= MeshPipelineViewLayoutKey::NVF_SKIN_ALBEDO;
+        }
+        // NVForever patch (#6073), physical aerial perspective LUT.
+        if value.contains(MeshPipelineKey::NVF_AERIAL_LUT) {
+            result |= MeshPipelineViewLayoutKey::NVF_AERIAL_LUT;
         }
 
         result
@@ -695,6 +711,10 @@ fn layout_entries(
                 44,
                 texture_2d(TextureSampleType::Float { filterable: false }),
             ),
+            (
+                56,
+                texture_2d(TextureSampleType::Float { filterable: false }),
+            ),
         ));
     }
     // NVForever RTGI volume ([`NvfRtgiVolumeBindings`]).
@@ -712,6 +732,17 @@ fn layout_entries(
                 52,
                 texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
             ),
+        ));
+    }
+    // NVForever patch (#6073), physical aerial perspective LUT ([`NvfAerialLutBindings`]).
+    if layout_key.contains(MeshPipelineViewLayoutKey::NVF_AERIAL_LUT) {
+        entries = entries.extend_with_indices((
+            (53, uniform_buffer_sized(false, None)),
+            (
+                54,
+                texture_3d(TextureSampleType::Float { filterable: true }),
+            ),
+            (55, sampler(SamplerBindingType::Filtering)),
         ));
     }
 
@@ -843,6 +874,7 @@ impl MeshPipelineViewLayouts {
     }
 }
 
+// NVForever (#5873): Per-view MeshViewBindGroupCache with exact resource-handle keys.
 /// Maximum number of frames an unused [`SmallLru4`] slot may remain cached before
 /// being released. Four frames keeps 100% hit rate for 4-way ping-pong views while
 /// promptly releasing stale `TextureView`/`BindGroup` handles after settings or
@@ -859,12 +891,12 @@ pub struct MeshViewBindGroupCache {
     views: EntityHashMap<CachedMeshViewBindGroups>,
 }
 
-struct SmallLru4<T> {
-    entries: [Option<((u64, u64), u64, u64, T)>; 4],
+struct SmallLru4<K, T> {
+    entries: [Option<(K, u64, u64, T)>; 4],
     tick: u64,
 }
 
-impl<T> Default for SmallLru4<T> {
+impl<K, T> Default for SmallLru4<K, T> {
     fn default() -> Self {
         Self {
             entries: [None, None, None, None],
@@ -873,7 +905,7 @@ impl<T> Default for SmallLru4<T> {
     }
 }
 
-impl<T> SmallLru4<T> {
+impl<K, T> SmallLru4<K, T> {
     fn clear(&mut self) {
         self.entries = [None, None, None, None];
     }
@@ -888,23 +920,25 @@ impl<T> SmallLru4<T> {
         }
     }
 
-    fn get_or_insert_with(
+    fn get_or_try_insert_with(
         &mut self,
-        key: (u64, u64),
         frame: u64,
+        matches: impl Fn(&K) -> bool,
+        make_key: impl FnOnce() -> Option<K>,
         create: impl FnOnce() -> T,
-    ) -> &T {
+    ) -> Option<&T> {
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
         for slot_idx in 0..self.entries.len() {
             if let Some((entry_key, entry_tick, entry_frame, _)) = &mut self.entries[slot_idx]
-                && *entry_key == key
+                && matches(entry_key)
             {
                 *entry_tick = tick;
                 *entry_frame = frame;
-                return &self.entries[slot_idx].as_ref().unwrap().3;
+                return Some(&self.entries[slot_idx].as_ref().unwrap().3);
             }
         }
+        let key = make_key()?;
         let target_idx = self
             .entries
             .iter()
@@ -917,7 +951,116 @@ impl<T> SmallLru4<T> {
                     .map_or(0, |(idx, _)| idx)
             });
         self.entries[target_idx] = Some((key, tick, frame, create()));
-        &self.entries[target_idx].as_ref().unwrap().3
+        Some(&self.entries[target_idx].as_ref().unwrap().3)
+    }
+}
+
+// NVForever (#5873): Exact owned resource-handle key for MeshViewBindGroupCache.
+// Storing cloned Bevy/wgpu handles (already kept alive by the cached BindGroup for at most
+// MESH_VIEW_BG_MAX_IDLE_FRAMES idle frames) prevents freed-address reuse and eliminates hash
+// collisions, while `matches()` checks live `BindGroupEntry` slices with zero allocations on hit.
+enum CachedBindingResource {
+    Buffer {
+        buffer: Buffer,
+        offset: u64,
+        size: Option<core::num::NonZeroU64>,
+    },
+    BufferArray(Vec<(Buffer, u64, Option<core::num::NonZeroU64>)>),
+    Sampler(Sampler),
+    SamplerArray(Vec<Sampler>),
+    TextureView(TextureView),
+    TextureViewArray(Vec<TextureView>),
+}
+
+impl CachedBindingResource {
+    fn from_resource(resource: &BindingResource<'_>) -> Option<Self> {
+        match resource {
+            BindingResource::Buffer(bb) => Some(Self::Buffer {
+                buffer: Buffer::from(bb.buffer.clone()),
+                offset: bb.offset,
+                size: bb.size,
+            }),
+            BindingResource::BufferArray(arr) => Some(Self::BufferArray(
+                arr.iter()
+                    .map(|bb| (Buffer::from(bb.buffer.clone()), bb.offset, bb.size))
+                    .collect(),
+            )),
+            BindingResource::Sampler(s) => Some(Self::Sampler(Sampler::from((*s).clone()))),
+            BindingResource::SamplerArray(arr) => Some(Self::SamplerArray(
+                arr.iter().map(|s| Sampler::from((*s).clone())).collect(),
+            )),
+            BindingResource::TextureView(tv) => {
+                Some(Self::TextureView(TextureView::from((*tv).clone())))
+            }
+            BindingResource::TextureViewArray(arr) => Some(Self::TextureViewArray(
+                arr.iter()
+                    .map(|tv| TextureView::from((*tv).clone()))
+                    .collect(),
+            )),
+            _ => None,
+        }
+    }
+
+    fn matches(&self, resource: &BindingResource<'_>) -> bool {
+        match (self, resource) {
+            (
+                Self::Buffer {
+                    buffer,
+                    offset,
+                    size,
+                },
+                BindingResource::Buffer(bb),
+            ) => &**buffer == bb.buffer && *offset == bb.offset && *size == bb.size,
+            (Self::BufferArray(cached), BindingResource::BufferArray(arr)) => {
+                cached.len() == arr.len()
+                    && cached
+                        .iter()
+                        .zip(*arr)
+                        .all(|((b, o, s), bb)| &**b == bb.buffer && *o == bb.offset && *s == bb.size)
+            }
+            (Self::Sampler(s), BindingResource::Sampler(r)) => &**s == *r,
+            (Self::SamplerArray(cached), BindingResource::SamplerArray(arr)) => {
+                cached.len() == arr.len() && cached.iter().zip(*arr).all(|(a, b)| &**a == *b)
+            }
+            (Self::TextureView(tv), BindingResource::TextureView(r)) => &**tv == *r,
+            (Self::TextureViewArray(cached), BindingResource::TextureViewArray(arr)) => {
+                cached.len() == arr.len() && cached.iter().zip(*arr).all(|(a, b)| &**a == *b)
+            }
+            _ => false,
+        }
+    }
+}
+
+struct MeshViewBindGroupKey {
+    layout_id: BindGroupLayoutId,
+    entries: Vec<(u32, CachedBindingResource)>,
+}
+
+impl MeshViewBindGroupKey {
+    fn from_entries(layout_id: BindGroupLayoutId, entries: &[BindGroupEntry<'_>]) -> Option<Self> {
+        let mut owned = Vec::with_capacity(entries.len());
+        for entry in entries {
+            owned.push((
+                entry.binding,
+                CachedBindingResource::from_resource(&entry.resource)?,
+            ));
+        }
+        Some(Self {
+            layout_id,
+            entries: owned,
+        })
+    }
+
+    fn matches(&self, layout_id: BindGroupLayoutId, entries: &[BindGroupEntry<'_>]) -> bool {
+        self.layout_id == layout_id
+            && self.entries.len() == entries.len()
+            && self
+                .entries
+                .iter()
+                .zip(entries)
+                .all(|((binding, res), entry)| {
+                    *binding == entry.binding && res.matches(&entry.resource)
+                })
     }
 }
 
@@ -925,86 +1068,11 @@ struct CachedMeshViewBindGroups {
     last_frame: u64,
     target_size: Option<bevy_math::UVec2>,
     main_layout_id: BindGroupLayoutId,
-    main: SmallLru4<BindGroup>,
+    main: SmallLru4<MeshViewBindGroupKey, BindGroup>,
     binding_array_layout_id: BindGroupLayoutId,
-    binding_array: SmallLru4<BindGroup>,
+    binding_array: SmallLru4<MeshViewBindGroupKey, BindGroup>,
     empty_layout_id: BindGroupLayoutId,
     empty: BindGroup,
-}
-
-fn hash_mesh_view_entries(
-    layout_id: BindGroupLayoutId,
-    entries: &[BindGroupEntry<'_>],
-) -> Option<(u64, u64)> {
-    use core::hash::{BuildHasher, Hash, Hasher};
-
-    struct Fnv1a64(u64);
-    impl Hasher for Fnv1a64 {
-        fn finish(&self) -> u64 {
-            self.0
-        }
-        fn write(&mut self, bytes: &[u8]) {
-            for &b in bytes {
-                self.0 ^= u64::from(b);
-                self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
-            }
-        }
-    }
-
-    let mut h1 = FixedHasher.build_hasher();
-    let mut h2 = Fnv1a64(0xcbf2_9ce4_8422_2325);
-    macro_rules! feed {
-        ($val:expr) => {{
-            Hash::hash(&($val), &mut h1);
-            Hash::hash(&($val), &mut h2);
-        }};
-    }
-    feed!(layout_id);
-    feed!(entries.len());
-    for entry in entries {
-        feed!(entry.binding);
-        match &entry.resource {
-            BindingResource::Buffer(bb) => {
-                feed!(0u8);
-                feed!(bb.buffer);
-                feed!(bb.offset);
-                feed!(bb.size);
-            }
-            BindingResource::BufferArray(arr) => {
-                feed!(1u8);
-                feed!(arr.len());
-                for bb in *arr {
-                    feed!(bb.buffer);
-                    feed!(bb.offset);
-                    feed!(bb.size);
-                }
-            }
-            BindingResource::Sampler(s) => {
-                feed!(2u8);
-                feed!(s);
-            }
-            BindingResource::SamplerArray(arr) => {
-                feed!(3u8);
-                feed!(arr.len());
-                for s in *arr {
-                    feed!(s);
-                }
-            }
-            BindingResource::TextureView(tv) => {
-                feed!(4u8);
-                feed!(tv);
-            }
-            BindingResource::TextureViewArray(arr) => {
-                feed!(5u8);
-                feed!(arr.len());
-                for tv in *arr {
-                    feed!(tv);
-                }
-            }
-            _ => return None,
-        }
-    }
-    Some((h1.finish(), h2.finish()))
 }
 
 #[derive(Component)]
@@ -1053,6 +1121,8 @@ pub fn prepare_mesh_view_bind_groups(
             Option<&NvfRtgiVolumeBindings>,
             // NVForever skin colour.
             Option<&NvfSkinAlbedoBindings>,
+            // NVForever patch (#6073), physical aerial perspective LUT.
+            Option<&NvfAerialLutBindings>,
         ),
         Has<ExtractedAtmosphere>,
         (
@@ -1136,6 +1206,7 @@ pub fn prepare_mesh_view_bind_groups(
                 nvf_ambient_occlusion,
                 nvf_rtgi_volume,
                 nvf_skin_albedo,
+                nvf_aerial_lut, // NVForever patch (#6073)
             ),
             has_atmosphere,
             (
@@ -1355,8 +1426,11 @@ pub fn prepare_mesh_view_bind_groups(
             // `MeshPipelineKey::NVF_AMBIENT_OCCLUSION`.
             if let Some(ao) = nvf_ambient_occlusion {
                 layout_key |= MeshPipelineViewLayoutKey::NVF_AMBIENT_OCCLUSION;
-                entries = entries
-                    .extend_with_indices(((43, ao.uniform.as_entire_binding()), (44, &ao.texture)));
+                entries = entries.extend_with_indices((
+                    (43, ao.uniform.as_entire_binding()),
+                    (44, &ao.texture),
+                    (56, &ao.bent_normal),
+                ));
             }
 
             // NVForever RTGI volume: present exactly when `check_views_need_specialization`
@@ -1377,6 +1451,16 @@ pub fn prepare_mesh_view_bind_groups(
             if let Some(skin) = nvf_skin_albedo {
                 layout_key |= MeshPipelineViewLayoutKey::NVF_SKIN_ALBEDO;
                 entries = entries.extend_with_indices(((51, &skin.texture), (52, &skin.spec)));
+            }
+
+            // NVForever patch (#6073), physical aerial perspective LUT: bindings 53-55.
+            if let Some(aerial) = nvf_aerial_lut {
+                layout_key |= MeshPipelineViewLayoutKey::NVF_AERIAL_LUT;
+                entries = entries.extend_with_indices((
+                    (53, aerial.uniform.as_entire_binding()),
+                    (54, &aerial.texture),
+                    (55, &aerial.sampler),
+                ));
             }
 
             let environment_map_bind_group_entries =
@@ -1486,11 +1570,9 @@ pub fn prepare_mesh_view_bind_groups(
             let binding_array_layout =
                 pipeline_cache.get_bind_group_layout(&layout.binding_array_layout);
             let empty_layout = pipeline_cache.get_bind_group_layout(&layout.empty_layout);
+            // NVForever (#5873): Reuse per-view bind groups via exact resource-handle cache keys.
             let main_layout_id = main_layout.id();
             let binding_array_layout_id = binding_array_layout.id();
-            let main_key = hash_mesh_view_entries(main_layout_id, &entries);
-            let binding_array_key =
-                hash_mesh_view_entries(binding_array_layout_id, &entries_binding_array);
             let empty_layout_id = empty_layout.id();
             let target_size = camera.and_then(|c| c.physical_target_size);
 
@@ -1510,40 +1592,55 @@ pub fn prepare_mesh_view_bind_groups(
                         cached.binding_array.clear();
                         cached.binding_array_layout_id = binding_array_layout_id;
                     }
-                    let main = match main_key {
-                        Some(key) => cached
-                            .main
-                            .get_or_insert_with(key, frame, || {
+                    let main = cached
+                        .main
+                        .get_or_try_insert_with(
+                            frame,
+                            |key| key.matches(main_layout_id, &entries),
+                            || MeshViewBindGroupKey::from_entries(main_layout_id, &entries),
+                            || {
                                 render_device.create_bind_group(
                                     "mesh_view_bind_group",
                                     &main_layout,
                                     &entries,
                                 )
-                            })
-                            .clone(),
-                        None => render_device.create_bind_group(
-                            "mesh_view_bind_group",
-                            &main_layout,
-                            &entries,
-                        ),
-                    };
-                    let binding_array = match binding_array_key {
-                        Some(key) => cached
-                            .binding_array
-                            .get_or_insert_with(key, frame, || {
+                            },
+                        )
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            render_device.create_bind_group(
+                                "mesh_view_bind_group",
+                                &main_layout,
+                                &entries,
+                            )
+                        });
+                    let binding_array = cached
+                        .binding_array
+                        .get_or_try_insert_with(
+                            frame,
+                            |key| key.matches(binding_array_layout_id, &entries_binding_array),
+                            || {
+                                MeshViewBindGroupKey::from_entries(
+                                    binding_array_layout_id,
+                                    &entries_binding_array,
+                                )
+                            },
+                            || {
                                 render_device.create_bind_group(
                                     "mesh_view_bind_group_binding_array",
                                     &binding_array_layout,
                                     &entries_binding_array,
                                 )
-                            })
-                            .clone(),
-                        None => render_device.create_bind_group(
-                            "mesh_view_bind_group_binding_array",
-                            &binding_array_layout,
-                            &entries_binding_array,
-                        ),
-                    };
+                            },
+                        )
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            render_device.create_bind_group(
+                                "mesh_view_bind_group_binding_array",
+                                &binding_array_layout,
+                                &entries_binding_array,
+                            )
+                        });
                     if cached.empty_layout_id != empty_layout_id {
                         cached.empty = render_device.create_bind_group(
                             "mesh_view_bind_group_empty",
@@ -1559,40 +1656,56 @@ pub fn prepare_mesh_view_bind_groups(
                     (main, binding_array, cached.empty.clone())
                 }
                 None => {
-                    let mut main_lru = SmallLru4::default();
-                    let main = match main_key {
-                        Some(key) => main_lru
-                            .get_or_insert_with(key, frame, || {
+                    let mut main_lru = SmallLru4::<MeshViewBindGroupKey, BindGroup>::default();
+                    let main = main_lru
+                        .get_or_try_insert_with(
+                            frame,
+                            |key| key.matches(main_layout_id, &entries),
+                            || MeshViewBindGroupKey::from_entries(main_layout_id, &entries),
+                            || {
                                 render_device.create_bind_group(
                                     "mesh_view_bind_group",
                                     &main_layout,
                                     &entries,
                                 )
-                            })
-                            .clone(),
-                        None => render_device.create_bind_group(
-                            "mesh_view_bind_group",
-                            &main_layout,
-                            &entries,
-                        ),
-                    };
-                    let mut binding_array_lru = SmallLru4::default();
-                    let binding_array = match binding_array_key {
-                        Some(key) => binding_array_lru
-                            .get_or_insert_with(key, frame, || {
+                            },
+                        )
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            render_device.create_bind_group(
+                                "mesh_view_bind_group",
+                                &main_layout,
+                                &entries,
+                            )
+                        });
+                    let mut binding_array_lru =
+                        SmallLru4::<MeshViewBindGroupKey, BindGroup>::default();
+                    let binding_array = binding_array_lru
+                        .get_or_try_insert_with(
+                            frame,
+                            |key| key.matches(binding_array_layout_id, &entries_binding_array),
+                            || {
+                                MeshViewBindGroupKey::from_entries(
+                                    binding_array_layout_id,
+                                    &entries_binding_array,
+                                )
+                            },
+                            || {
                                 render_device.create_bind_group(
                                     "mesh_view_bind_group_binding_array",
                                     &binding_array_layout,
                                     &entries_binding_array,
                                 )
-                            })
-                            .clone(),
-                        None => render_device.create_bind_group(
-                            "mesh_view_bind_group_binding_array",
-                            &binding_array_layout,
-                            &entries_binding_array,
-                        ),
-                    };
+                            },
+                        )
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            render_device.create_bind_group(
+                                "mesh_view_bind_group_binding_array",
+                                &binding_array_layout,
+                                &entries_binding_array,
+                            )
+                        });
                     let empty = render_device.create_bind_group(
                         "mesh_view_bind_group_empty",
                         &empty_layout,
@@ -1642,23 +1755,31 @@ pub fn prepare_mesh_view_bind_groups(
     bind_group_cache.views.retain(|_, cached| cached.last_frame == frame);
 }
 
+// NVForever (#5873): Unit tests for SmallLru4 exact-key caching and stale-slot prevention.
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn small_lru4_hits_4_way_ping_pong_evicts_lru_and_prunes_stale_slots() {
-        let mut cache = SmallLru4::<u32>::default();
+        let mut cache = SmallLru4::<(u64, u64), u32>::default();
         let mut builds = 0u32;
         let keys = [(1, 1), (2, 2), (3, 3), (4, 4)];
         let mut frame = 1u64;
 
         // Warm all 4 slots (e.g. 2x sun visibility ping-pong * 2x depth prepass double buffer).
         for (i, &k) in keys.iter().enumerate() {
-            let val = *cache.get_or_insert_with(k, frame, || {
-                builds += 1;
-                (i as u32) + 10
-            });
+            let val = *cache
+                .get_or_try_insert_with(
+                    frame,
+                    |entry| *entry == k,
+                    || Some(k),
+                    || {
+                        builds += 1;
+                        (i as u32) + 10
+                    },
+                )
+                .unwrap();
             assert_eq!(val, (i as u32) + 10);
             frame += 1;
         }
@@ -1667,10 +1788,17 @@ mod tests {
         // Repeatedly cycling across all 4 keys hits 100% with zero rebuilds even while pruning every frame.
         for _ in 0..8 {
             for (i, &k) in keys.iter().enumerate() {
-                let val = *cache.get_or_insert_with(k, frame, || {
-                    builds += 1;
-                    999
-                });
+                let val = *cache
+                    .get_or_try_insert_with(
+                        frame,
+                        |entry| *entry == k,
+                        || Some(k),
+                        || {
+                            builds += 1;
+                            999
+                        },
+                    )
+                    .unwrap();
                 assert_eq!(val, (i as u32) + 10);
                 cache.prune_stale(frame, MESH_VIEW_BG_MAX_IDLE_FRAMES);
                 frame += 1;
@@ -1681,10 +1809,17 @@ mod tests {
         // After switching to a new single key (e.g. toggling a setting / shadow target),
         // unused slots expire once idle > MESH_VIEW_BG_MAX_IDLE_FRAMES.
         for _ in 0..=(MESH_VIEW_BG_MAX_IDLE_FRAMES + 1) {
-            let _ = *cache.get_or_insert_with((9, 9), frame, || {
-                builds += 1;
-                90
-            });
+            let _ = *cache
+                .get_or_try_insert_with(
+                    frame,
+                    |entry| *entry == (9, 9),
+                    || Some((9, 9)),
+                    || {
+                        builds += 1;
+                        90
+                    },
+                )
+                .unwrap();
             cache.prune_stale(frame, MESH_VIEW_BG_MAX_IDLE_FRAMES);
             frame += 1;
         }
@@ -1694,5 +1829,77 @@ mod tests {
         // Clearing drops all cached entries (used on viewport resize / layout change).
         cache.clear();
         assert!(cache.entries.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn distinct_resource_handles_never_hit_same_cache_slot() {
+        // Models owned Arc-backed wgpu handles stored inside MeshViewBindGroupKey:
+        // retaining a clone keeps the old allocation alive while cached so a reallocated
+        // resource can never reuse its identity, and exact equality prevents collisions.
+        #[derive(Clone)]
+        struct FakeHandle(Arc<u8>);
+        impl PartialEq for FakeHandle {
+            fn eq(&self, other: &Self) -> bool {
+                Arc::ptr_eq(&self.0, &other.0)
+            }
+        }
+
+        let mut cache = SmallLru4::<(u32, FakeHandle, u64), u32>::default();
+        let mut builds = 0u32;
+
+        let buf_a = FakeHandle(Arc::new(42));
+        let weak_a = Arc::downgrade(&buf_a.0);
+        let v1 = *cache
+            .get_or_try_insert_with(
+                1,
+                |(layout, h, off)| *layout == 1 && h == &buf_a && *off == 0,
+                || Some((1, buf_a.clone(), 0)),
+                || {
+                    builds += 1;
+                    100
+                },
+            )
+            .unwrap();
+        assert_eq!(v1, 100);
+        assert_eq!(builds, 1);
+
+        // Caller drops its original buffer and allocates a new buffer with identical contents.
+        // Because the cache retains a live clone of `buf_a`, `buf_a` stays alive (address
+        // cannot be reused) and `buf_b` is guaranteed to miss and allocate a fresh bind group.
+        drop(buf_a);
+        assert!(weak_a.upgrade().is_some());
+        let buf_b = FakeHandle(Arc::new(42));
+        let v2 = *cache
+            .get_or_try_insert_with(
+                2,
+                |(layout, h, off)| *layout == 1 && h == &buf_b && *off == 0,
+                || Some((1, buf_b.clone(), 0)),
+                || {
+                    builds += 1;
+                    200
+                },
+            )
+            .unwrap();
+        assert_eq!(v2, 200);
+        assert_eq!(builds, 2);
+
+        // Same buffer handle with a different offset must also miss.
+        let v3 = *cache
+            .get_or_try_insert_with(
+                3,
+                |(layout, h, off)| *layout == 1 && h == &buf_b && *off == 256,
+                || Some((1, buf_b.clone(), 256)),
+                || {
+                    builds += 1;
+                    300
+                },
+            )
+            .unwrap();
+        assert_eq!(v3, 300);
+        assert_eq!(builds, 3);
+
+        // Once stale slots are pruned past MESH_VIEW_BG_MAX_IDLE_FRAMES, the old handle is released.
+        cache.prune_stale(1 + MESH_VIEW_BG_MAX_IDLE_FRAMES + 1, MESH_VIEW_BG_MAX_IDLE_FRAMES);
+        assert!(weak_a.upgrade().is_none());
     }
 }

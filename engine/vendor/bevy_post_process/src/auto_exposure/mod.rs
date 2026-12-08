@@ -46,6 +46,7 @@ struct AutoExposureResources {
     histogram: Buffer,
 }
 
+// NVForever (#5873): Exact ID-keyed 2-slot ping-pong bind group cache for auto_exposure.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct AutoExposureBaseKey {
     layout: BindGroupLayoutId,
@@ -245,6 +246,7 @@ fn auto_exposure(
         .views
         .retain(|entity, _| auto_exposure_buffers.buffers.contains_key(entity));
 
+    // NVForever (#5873): Reuse cached auto_exposure bind group across ping-pong ViewTarget views.
     let layout = pipeline_cache.get_bind_group_layout(&pipeline.histogram_layout);
     let base_key = AutoExposureBaseKey {
         layout: layout.id(),
