@@ -467,11 +467,15 @@ impl TargetPicker<'_,'_,'_>{
         // GetCrosshairRef: what is in activation reach; GetCrosshairRefEx: at any range.
         let now = hit.as_ref().and_then(|h| h.form_id).map(FormId);
         // Use the event's collision reference, even when the prompt picker below
-        // promotes a different reference. Avoid formatting on steady frames.
+        // promotes a different reference. Avoid formatting on steady frames while
+        // still tracking `activation_prompt_shown` for `GetIsActivationPromptShown`.
+        let desc = now.and_then(|id| describe(sim, play.index, id.0));
+        let prompt_shown = desc.is_some();
         let figures = now.filter(|_| now != rt.game.senses.crosshair_ref).and_then(|id| {
-            let (_, action) = describe(sim, play.index, id.0)?;
+            let (_, action) = desc?;
             crate::reticle::item_figures(sim, id.0, &action)
         });
+        rt.game.senses.activation_prompt_shown = Some(prompt_shown);
         rt.game.set_crosshair_ref_with_item_figures(now, figures.as_ref());
         rt.game.senses.crosshair_far = far_ref.map(FormId);
     }

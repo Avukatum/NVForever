@@ -468,3 +468,47 @@ fn crosshair_callback_uses_raw_item_when_the_prompt_picker_prefers_a_nearer_box(
     assert!(crate::tiles::settle_hud_for_test(app.world_mut(), false));
     assert_hud_figures(&mut app, "1", "1");
 }
+
+#[test]
+fn activation_prompt_shown_tracks_interactive_and_non_interactive_crosshair_targets() {
+    const STATIC_WALL: u32 = 0x999;
+    let mut app = scene(&[]);
+    let sim = app.world().resource::<SimState>();
+    let mut forms = FormStore {
+        bases: sim.forms.bases.clone(),
+        sigs: sim.forms.sigs.clone(),
+        ..Default::default()
+    };
+    let mut refs = RefTable::default();
+    for (&id, placed) in sim.refs.refs.iter() {
+        refs.refs.insert(id, placed.clone());
+    }
+    forms.sigs.insert(FormId(STATIC_WALL), *b"STAT");
+    refs.refs.insert(FormId(STATIC_WALL), placed(STATIC_WALL, STATIC_WALL, CELL_EXT));
+    let forms = Box::leak(Box::new(forms));
+    let refs = Box::leak(Box::new(refs));
+    app.insert_resource(SimState { forms, refs, world: World::new(forms, refs, SimConfig::default()) });
+    app.insert_resource(ScriptState::over_no_plugins());
+    app.insert_resource(State::new(PlayState::Playing));
+
+    // Interactive container target reports 1 on first frame and stays 1 on steady frames.
+    set_ray_target(&mut app, None, Some(CHEST_REF));
+    app.update();
+    assert_eq!(query(&mut app, "SetFunctionValue (GetIsActivationPromptShown)"), XVal::Num(1.0));
+    app.update();
+    assert_eq!(query(&mut app, "SetFunctionValue (GetIsActivationPromptShown)"), XVal::Num(1.0));
+
+    // Looking away clears GetIsActivationPromptShown.
+    set_ray_target(&mut app, Some(CHEST_REF), None);
+    app.update();
+    assert_eq!(query(&mut app, "SetFunctionValue (GetIsActivationPromptShown)"), XVal::Num(0.0));
+
+    // Non-interactive STAT reference within reach populates GetCrosshairRef but reports 0
+    // for GetIsActivationPromptShown on both first and steady frames.
+    set_ray_target(&mut app, None, Some(STATIC_WALL));
+    app.update();
+    assert_eq!(query(&mut app, "SetFunctionValue (GetCrosshairRef == 0x999)"), XVal::Num(1.0));
+    assert_eq!(query(&mut app, "SetFunctionValue (GetIsActivationPromptShown)"), XVal::Num(0.0));
+    app.update();
+    assert_eq!(query(&mut app, "SetFunctionValue (GetIsActivationPromptShown)"), XVal::Num(0.0));
+}
