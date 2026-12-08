@@ -83,21 +83,21 @@ pub struct SmallState {
     pub tile_scripts: Vec<(String, XVal)>,
     pub frame_loops: Vec<FrameLoop>,
     pub typewriters: Vec<Typewriter>,
-    /// Session-only in-memory shims for Smooth True Ironsights values
-    /// (`GetSmoothIronsightsValue` / `GSIV`, `SetSmoothIronsightsValue` / `SSIV`),
-    /// keyed by non-negative integer index. `SetSmoothIronsightsValue` (`index value`)
-    /// and alias `GSIV` (`index`) are [observed: plain-text NVSE UDFs read directly as
-    /// UTF-8 text — Animated Location Discovery v1.7 (Nexus Mods `#94822`,
+    /// Session-only in-memory shims for `GetSmoothIronsightsValue` / `GSIV` and
+    /// `SetSmoothIronsightsValue` / `SSIV`, keyed by non-negative integer index.
+    /// `SetSmoothIronsightsValue` (`index value`) and alias `GSIV` (`index`) are
+    /// [observed: plain-text NVSE UDFs read directly as UTF-8 text — Animated Location
+    /// Discovery v1.7 (Nexus Mods `#94822`,
     /// <https://www.nexusmods.com/newvegas/mods/94822>,
     /// `NVSE\user_defined_functions\ALD\PlayAnim.gek`) and Animated Moments v1.3.3
     /// (Nexus Mods `#92752`, <https://www.nexusmods.com/newvegas/mods/92752>,
     /// `NVSE\user_defined_functions\AnimatedMoments\PlayAnim.gek`); plain-text `.gek`
     /// UDFs only (no compiled `SCDA` opcode matching used, `command_opcodes.json`
-    /// unchanged, no script lines copied, and Smooth True Ironsights' DLL and source
-    /// were not consulted)]. Symmetric `GetSmoothIronsightsValue` and `SSIV` (neither
-    /// invoked in those UDFs) are [hypothesis]. Session-only in-memory map, `0.0`
-    /// default when unset, and setter returning `1` (leaving unmodded sessions
-    /// unchanged) are [design] (NVForever's own session-only shim; #6753).
+    /// unchanged, no script lines copied, and no plugin DLL or source was consulted)].
+    /// Symmetric `GetSmoothIronsightsValue` and `SSIV` (neither invoked in those UDFs)
+    /// are [hypothesis]. Session-only in-memory map, `0.0` default when unset, and
+    /// setter returning `1` (leaving unmodded sessions unchanged) are [design]
+    /// (NVForever's own session-only shim; #6753).
     pub smooth_ironsights_values: HashMap<i32, f64>,
     /// SetFOVRatio's `current fov` and `strength`, for the engine's aiming field of view
     /// (follow-up: the engine does not read it yet).
@@ -934,7 +934,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 })
             }
         }
-        // ---- Smooth True Ironsights shims ----
+        // ---- Smooth-ironsights value shims ----
         // `SetSmoothIronsightsValue` (`index value`) and alias `GSIV` (`index`) are
         // [observed: plain-text NVSE UDFs read directly as UTF-8 text — Animated Location
         // Discovery v1.7 (Nexus Mods `#94822`,
@@ -943,11 +943,11 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // (Nexus Mods `#92752`, <https://www.nexusmods.com/newvegas/mods/92752>,
         // `NVSE\user_defined_functions\AnimatedMoments\PlayAnim.gek`); plain-text `.gek`
         // UDFs only (no compiled `SCDA` opcode matching used, `command_opcodes.json`
-        // unchanged, no script lines copied, and Smooth True Ironsights' DLL and source
-        // were not consulted)]. Symmetric `GetSmoothIronsightsValue` and `SSIV` (neither
-        // invoked in those UDFs) are [hypothesis]. Session-only in-memory map, `0.0`
-        // default when unset, and setter returning `1` (leaving unmodded sessions
-        // unchanged) are [design] (NVForever's own session-only shim; #6753).
+        // unchanged, no script lines copied, and no plugin DLL or source was consulted)].
+        // Symmetric `GetSmoothIronsightsValue` and `SSIV` (neither invoked in those UDFs)
+        // are [hypothesis]. Session-only in-memory map, `0.0` default when unset, and
+        // setter returning `1` (leaving unmodded sessions unchanged) are [design]
+        // (NVForever's own session-only shim; #6753).
         "getsmoothironsightsvalue" => {
             let Some(idx) = smooth_ironsights_index(args) else {
                 return Some(Ok(zero));
