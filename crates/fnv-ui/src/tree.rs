@@ -2853,12 +2853,44 @@ impl Ui {
                 *deps = (*deps).max(tile.children_changed);
                 Value::Num(tile.children.len() as f64)
             }
-            // A trait not there reads 0 [hypothesis].
+            // A trait not there reads 0 [hypothesis], except omitted built-in
+            // visibility/opacity/brightness traits on real UI tiles (excluding
+            // `screen`, `strings`, and `globals`), per tile kind:
+            // - `<text>`: `alpha=255`, `brightness=255` [observed: Fallout: New Vegas
+            //   1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 + JohnnyGuitarNVSE
+            //   528, 2026-12-08, GSDocMitchellHouse, FalloutNV.esm only, isolated staging
+            //   copy, read-only, tools/capture/nvse/catalogs/wave4_ui_trait_defaults.json:
+            //   HUDMainMenu/XPMeter/XPAmount alpha=255, brightness=255], `visible=1` [design]
+            // - `<menu>`: `alpha=255`, `visible=1`, `brightness` missing (-999 -> 0)
+            //   [observed: same catalog: HUDMainMenu alpha=255, brightness=-999, visible=1]
+            // - `<rect>`: `visible=1`, `alpha`/`brightness` missing (-999 -> 0)
+            //   [observed: same catalog: HitPoints/XPMeter/RadiationMeter alpha=-999,
+            //   brightness=-999; IM_MainRect/IM_HeadlineRect visible=1]
+            // - `<image>`: `alpha=255`, `brightness=255`, `visible=1` [hypothesis: drawable
+            //   tile parity with `<text>` pending live `<image>` omitted-trait probe]
+            // - `screen`/`strings`/`globals`: all missing (-999 -> 0) [observed: same catalog]
+            // Keeps `red`/`green`/`blue` at 0 for `<systemcolor>` inheritance (#6742).
             None => {
                 let tile = self.tile(t);
                 Self::record_dep(&mut struct_deps, StructDep::MissingTrait { tile: t, seen_traits: tile.traits_shape });
                 if *src == Src::Strings && name.starts_with('&') && expr::PLAYER_TEXT_CODES.contains(&name) {
                     Value::Str(name.into())
+                } else if ![self.screen, self.strings, self.globals].contains(&Some(t)) {
+                    let kind = tile.kind.as_str();
+                    let is_alpha_255 = name.eq_ignore_ascii_case("alpha")
+                        && (kind.eq_ignore_ascii_case("text")
+                            || kind.eq_ignore_ascii_case("menu")
+                            || kind.eq_ignore_ascii_case("image"));
+                    let is_brightness_255 = name.eq_ignore_ascii_case("brightness")
+                        && (kind.eq_ignore_ascii_case("text")
+                            || kind.eq_ignore_ascii_case("image"));
+                    if is_alpha_255 || is_brightness_255 {
+                        Value::Num(255.0)
+                    } else if name.eq_ignore_ascii_case("visible") {
+                        Value::Num(1.0)
+                    } else {
+                        Value::default()
+                    }
                 } else {
                     Value::default()
                 }
