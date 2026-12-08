@@ -191,7 +191,7 @@ pub struct App {
     /// The Game folder page's NVForever.ini keys as edited ([`IniForm`]).
     ini: IniForm,
     /// `[Launcher] Scanlines`: the terminal themes' scanlines (docs/design/launcher-themes.md).
-    scanlines: bool,
+    scanlines: theme::Scanlines,
     /// The theme id whose look egui has: [`theme::apply`] runs again when it changes.
     theme_applied: &'static str,
     words: HashMap<&'static str, &'static [&'static str]>,
@@ -828,7 +828,7 @@ impl App {
             rows: menu.rows,
             tab: 0,
             ini: IniForm::default(),
-            scanlines: true,
+            scanlines: theme::Scanlines::Strong,
             theme_applied: "classic",
             words: catalog::step_words(),
             lists: catalog::list_choices(),
@@ -1107,7 +1107,7 @@ impl App {
         self.game_edit = Config::from_ini(&self.ini_text).game_dir.map(|p| p.display().to_string()).unwrap_or_default();
         self.ini = IniForm::read(&self.ini_text);
         theme::set(&ini_get(&self.ini_text, LAUNCHER, "Theme").unwrap_or_default());
-        self.scanlines = ini_get(&self.ini_text, LAUNCHER, "Scanlines").is_none_or(|v| v != "0");
+        self.scanlines = theme::Scanlines::from_ini(ini_get(&self.ini_text, LAUNCHER, "Scanlines").as_deref());
         // None set: the box starts on Steam's usual folder when the game is there; it is
         // stored only by Save (#2938).
         if self.game_edit.is_empty() {
@@ -1691,8 +1691,8 @@ impl eframe::App for App {
             theme::apply(ctx);
             self.theme_applied = theme::current().id;
         }
-        if self.scanlines && theme::p().scanlines {
-            theme::scanlines(ctx);
+        if theme::p().scanlines {
+            theme::scanlines(ctx, self.scanlines);
         }
         self.poll_news();
         self.poll_keeps(ctx);
@@ -1905,9 +1905,16 @@ impl App {
                 }
                 ui.separator();
                 let offered = theme::p().scanlines;
-                ui.add_enabled(offered, egui::Checkbox::new(&mut lines, "Scanlines"))
-                    .on_hover_text("Faint lines across the window, like an old monitor.")
-                    .on_disabled_hover_text("This theme has no scanlines.");
+                ui.add_enabled_ui(offered, |ui| {
+                    ui.label(RichText::new("Scanlines").small().color(theme::p().weak))
+                        .on_disabled_hover_text("This theme has no scanlines.");
+                    ui.horizontal(|ui| {
+                        for l in theme::Scanlines::ALL {
+                            ui.radio_value(&mut lines, l, l.label())
+                                .on_hover_text("Lines across the window, like an old monitor. Text stays as readable.");
+                        }
+                    });
+                });
             })
             .response
             .on_hover_text(theme::tooltip(now));
@@ -1917,7 +1924,7 @@ impl App {
         }
         if lines != self.scanlines {
             self.scanlines = lines;
-            self.save_theme_key("Scanlines", if lines { "1" } else { "0" });
+            self.save_theme_key("Scanlines", lines.ini());
         }
     }
 

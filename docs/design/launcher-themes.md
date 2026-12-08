@@ -13,7 +13,7 @@ picked from a small dropdown, bring the feel of the game's own menus: a warm amb
 
 - Three themes: **Classic** (today's look, the default), **Mojave amber**, **Phosphor green**.
 - A dropdown in the top bar's upper left, under the "NVForever" title, that switches the
-  theme live (no restart), with a **Scanlines** tick box in the same dropdown.
+  theme live (no restart), with a **Scanlines** choice (Off, Subtle, Strong) in the same dropdown.
 - Each theme carries its author and, where it has one, the game it is inspired by, shown in
   the entry's tooltip: "Inspired by Fallout: New Vegas. Theme by Original None (Discord)".
   Later themes get their own credit the same way.
@@ -110,14 +110,14 @@ game's HUD colour choice (`engine/nvf-play/src/interface.rs` `AMBER_RGB`, the
   small `ComboBox` showing the theme's name.
 - Each entry's tooltip: "Inspired by <game>. Theme by <author>", or "Theme by NVForever"
   for Classic.
-- Under the entries, a separator and a **Scanlines** tick box. It's greyed in Classic, with
+- Under the entries, a separator and a **Scanlines** choice (Off, Subtle, Strong). It's greyed in Classic, with
   a tooltip saying why.
 - Picking an entry sets `CURRENT`, calls `apply`, and writes the INI.
 
 ### Remembering the choice
 
 - `NVForever.ini` `[Launcher] Theme=<id>` (`classic`, `mojave`, `phosphor`) and
-  `[Launcher] Scanlines=0|1` (default 1). Read with the other `[Launcher]` keys (`IniForm`),
+  `[Launcher] Scanlines=0|1|2` (Off, Subtle, Strong; default 2, Strong). Read with the other `[Launcher]` keys (`IniForm`),
   written through `App::write_ini`.
 - An unknown or missing id means Classic. The launcher never writes into the game folder;
   the INI is in NVForever's home as today.

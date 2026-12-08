@@ -144,7 +144,7 @@ const MOJAVE: Palette = Palette {
     card: rgb(0x1C170F),
     button: rgb(0x251E13),
     text: rgb(0xF5D7A1),
-    weak: rgb(0xB89A6A),
+    weak: rgb(0xC0A270),
     gold_hover: rgb(0xFFC766),
     gold_dim: rgb(0x9A6A22),
     gold_text: rgb(0xD99A3A),
@@ -175,7 +175,7 @@ const PHOSPHOR: Palette = Palette {
     card: rgb(0x0F1A13),
     button: rgb(0x142219),
     text: rgb(0xB8F5C8),
-    weak: rgb(0x6FAE84),
+    weak: rgb(0x76B58A),
     gold_hover: rgb(0x5CFFA3),
     gold_dim: rgb(0x13924C),
     gold_text: rgb(0x2FD775),
@@ -271,13 +271,65 @@ pub fn glow(painter: &egui::Painter, rect: egui::Rect) {
     }
 }
 
-/// Scanlines over the whole window: a faint dark line every 3 points, painted on top and
-/// never taking input.
+/// How strong the scanlines are: `[Launcher] Scanlines=0|1|2`.
 #[cfg(feature = "desktop")]
-pub fn scanlines(ctx: &egui::Context) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scanlines {
+    Off,
+    Subtle,
+    Strong,
+}
+
+#[cfg(feature = "desktop")]
+impl Scanlines {
+    pub const ALL: [Scanlines; 3] = [Scanlines::Off, Scanlines::Subtle, Scanlines::Strong];
+
+    /// The INI's value; missing or unknown means Strong.
+    pub fn from_ini(v: Option<&str>) -> Scanlines {
+        match v.map(str::trim) {
+            Some("0") => Scanlines::Off,
+            Some("1") => Scanlines::Subtle,
+            _ => Scanlines::Strong,
+        }
+    }
+
+    pub fn ini(self) -> &'static str {
+        match self {
+            Scanlines::Off => "0",
+            Scanlines::Subtle => "1",
+            Scanlines::Strong => "2",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Scanlines::Off => "Off",
+            Scanlines::Subtle => "Subtle",
+            Scanlines::Strong => "Strong",
+        }
+    }
+
+    /// The darkness of each line (0-255). A line darkens text and background alike, so the
+    /// contrast between them barely moves (the `scanlines_keep_text_readable` test).
+    pub fn alpha(self) -> u8 {
+        match self {
+            Scanlines::Off => 0,
+            Scanlines::Subtle => 46,
+            Scanlines::Strong => 84,
+        }
+    }
+}
+
+/// Scanlines over the whole window: a dark line every 3 points, painted on top and never
+/// taking input.
+#[cfg(feature = "desktop")]
+pub fn scanlines(ctx: &egui::Context, level: Scanlines) {
+    if level == Scanlines::Off {
+        return;
+    }
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::NULL.with("scanlines")));
     let r = ctx.content_rect();
-    let line = Stroke::new(1.0, Color32::from_black_alpha(46));
+    let line = Stroke::new(1.0, Color32::from_black_alpha(level.alpha()));
     let mut y = r.top() + 1.5;
     while y < r.bottom() {
         painter.hline(r.x_range(), y, line);
@@ -390,6 +442,46 @@ mod tests {
             assert!(contrast(p.text, p.selection) >= 4.5, "{} selection {}", t.id, contrast(p.text, p.selection));
             assert!(p.good != p.bad && p.good != p.gold && p.bad != p.gold, "{}", t.id);
         }
+    }
+
+    #[test]
+    fn scanlines_keep_text_readable() {
+        fn lum(c: Color32) -> f32 {
+            let ch = |v: u8| {
+                let s = v as f32 / 255.0;
+                if s <= 0.039_28 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+        }
+        let dark = |c: Color32, a: u8| {
+            let k = 1.0 - a as f32 / 255.0;
+            Color32::from_rgb((c.r() as f32 * k) as u8, (c.g() as f32 * k) as u8, (c.b() as f32 * k) as u8)
+        };
+        // At a 3-point pitch the eye averages one darkened row with two plain ones.
+        let seen = |c: Color32, a: u8| (2.0 * lum(c) + lum(dark(c, a))) / 3.0;
+        let ratio = |x: f32, y: f32| (x.max(y) + 0.05) / (x.min(y) + 0.05);
+        let a = Scanlines::Strong.alpha();
+        for t in THEMES.iter().filter(|t| t.palette.scanlines) {
+            let p = &t.palette;
+            for bg in [p.bg, p.panel, p.card] {
+                assert!(contrast(dark(p.text, a), dark(bg, a)) >= 4.5, "{} text on a line", t.id);
+                for (name, c) in [("text", p.text), ("weak", p.weak), ("gold_text", p.gold_text)] {
+                    let r = ratio(seen(c, a), seen(bg, a));
+                    assert!(r >= 4.5, "{} {name} under Strong scanlines {r}", t.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scanlines_ini() {
+        for (v, want) in [(Some("0"), Scanlines::Off), (Some("1"), Scanlines::Subtle), (Some("2"), Scanlines::Strong), (None, Scanlines::Strong), (Some("x"), Scanlines::Strong)] {
+            assert_eq!(Scanlines::from_ini(v), want, "{v:?}");
+        }
+        for l in Scanlines::ALL {
+            assert_eq!(Scanlines::from_ini(Some(l.ini())), l);
+        }
+        assert!(Scanlines::Subtle.alpha() < Scanlines::Strong.alpha());
     }
 
     #[test]
