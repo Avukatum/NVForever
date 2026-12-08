@@ -897,8 +897,9 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // Animations, 20 = Scope has NightVision, 21 = Scope from Mod) [observed: gaps4,
         // the 10mm pistol reads 0 on 0–5 and SetWeaponFlag 5 1 reads back 1; documented:
         // WeaponHasFlag / SetWeaponFlag aliases GetWeaponHasFlag / SetWeaponHasFlag,
-        // calling reference weaponRefr or optional weapon baseForm; design, #5680:
-        // bits 8–31 route to DNAM/flags2].
+        // calling reference weaponRefr or optional weapon baseForm; hypothesis: ShowOff
+        // WeaponHasFlag/SetWeaponFlag indices 8..=31 map consecutively to DNAM/flags2
+        // bits 0..=23; gaps4 live observation covers indices 0..=5].
         "weaponhasflag" | "getweaponhasflag" | "setweaponflag" | "setweaponhasflag" => {
             let set = matches!(name, "setweaponflag" | "setweaponhasflag");
             let resolve_weapon = |g: &Game, f: FormId| -> Option<FormId> {
