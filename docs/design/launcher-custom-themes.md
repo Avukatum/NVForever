@@ -1,8 +1,11 @@
 # Player-made launcher themes
 
-Status: planned (#6949), not built. It waits for the maintainer's word on the questions in #6949 and
-for the built-in themes (#6752) to merge. Everything here is [design]: no value or behaviour is read
-from the games. The built-in themes are `docs/design/launcher-themes.md`.
+Status: phase 1 (custom colours, the editor, the way back, the update popup) is built in #6950, on top
+of the built-in themes (#6752); phases 2 and 3 (pictures, the window icon) are planned. The
+maintainer's word on the questions in #6949 is still awaited. Everything here is [design]: no value or
+behaviour is read from the games. The built-in themes are `docs/design/launcher-themes.md`. Code:
+`src/theme.rs` (the palette at run time), `src/readable.rs` (the readability table, Simple mode),
+`src/custom_theme.rs` (files, names, theme.json), `src/app/themes.rs` (the dropdown, editor, popup).
 
 ## Why
 
@@ -79,13 +82,16 @@ Each phase is its own issue and pull request.
   "simple": { "background": "#FF69B4", "accent": "#7A1FA2" },
   "hand_picked": ["text"],
   "palette": { "gold": "#7A1FA2", "bg": "#FF69B4", "...": "every Palette field, #RRGGBB" },
-  "look": { "corner": 4, "upper_headings": false, "glow": false, "scanlines": false }
+  "look": { "corner": 4, "upper_headings": false, "glow": false, "scanlines": false },
+  "passed": true
 }
 ```
 
 - Colours are `#RRGGBB` (eframe has no `serde` feature, so `Color32` is written by hand). `corner` is
   clamped to 0-16. `author` is optional, one line, up to 60 characters.
 - Fields the launcher doesn't know are kept when it saves the file again.
+- `passed` records whether the theme passed the readability table when it was saved (the update popup
+  compares against it).
 - `version` is the launcher's theme-format number. An older file gets the colour slots it lacks from its
   built-in theme, in memory only; the file is rewritten on the player's next Save & Apply.
 
@@ -104,10 +110,12 @@ Each phase is its own issue and pull request.
   built-ins). The 26 text uses of `gold` in `app.rs` (`.color(theme::p().gold)`) and egui's
   hyperlink colour (`theme.rs:372`) read `accent_text`. The built-ins
   look exactly as before.
-- `apply()` also sets egui's own widget colours from the palette (widget text and marks, scrollbar and
-  slider handles, the text cursor, `extreme_bg_color`, `faint_bg_color`). A test lists every `Visuals`
-  colour it sets. A theme with dark text uses egui's light base; one with light text the dark base. Glyph
-  gamma stays 0.75 unless the light-theme screenshot shows a defect.
+- `apply()` (through `style_for`) also sets egui's own widget colours from a custom theme's palette
+  (widget text and marks, combo arrows, slider and scrollbar handles, the text cursor). The built-in
+  themes keep egui's dark marks, so they draw pixel for pixel as #6752 does (compared by screenshot on
+  the Settings and Game folder pages). A test lists every `Visuals` colour it sets. A theme with dark
+  text uses egui's light base; one with light text the dark base. Glyph gamma stays 0.75: the light
+  screenshots show no defect.
 
 ### Readability
 
@@ -121,7 +129,7 @@ Save & Apply confirm and the update popup:
 | `accent_text` on `bg`, `panel`, `card`, `button`, `selected` | 4.5:1 |
 | `gold_text` on `bg`, `panel`, `card` | 4.5:1 |
 | `on_gold` on `gold`, `gold_hover`; `on_bad` on `bad` | 4.5:1 |
-| the big buttons' second line (their ink at `gamma_multiply(0.8)`, `app.rs:2646`) on their fill | 4.5:1 |
+| the big buttons' second line on their fill: drawn at 80% (`gamma_multiply(0.8)`) where that keeps 4.5:1, else at full strength (`readable::sub_line`; the built-ins keep 80%) | 4.5:1 |
 | `bad`, `good`, `loser`, `separator` on `bg`, `panel`, `card` | 4.5:1 |
 | text on the button-picture plate (phase 3) | 4.5:1 |
 | `gold_dim` on `bg`, `panel`, `card`; egui's check and radio marks on button states | 3:1 (warning only) |
@@ -167,7 +175,7 @@ derivation is relative to that base: unchanged inputs give the base palette exac
    range, `B` itself moves in lightness, away from the text side, by the smallest amount that fixes it. The
    picker keeps the player's value; the editor shows the value used, with "adjusted for readability".
 
-Colours the player picked by hand (`hand_picked`) are never derived again; a per-colour ↺ clears the mark.
+Colours the player picked by hand (`hand_picked`) are never derived again; a per-colour **Reset** clears the mark.
 The look switches (corner, capital headings, glow, scanlines) are untouched by Simple mode.
 
 ### The editor
@@ -175,31 +183,31 @@ The look switches (corner, capital headings, glow, scanlines) are untouched by S
 - An egui window inside the launcher, opened by **Customise…** (a new theme, made from the theme in use;
   from a custom theme it keeps the same built-in as base) or **Edit <name>…** (shown while a custom theme is
   in use). The suggested name is "<Built-in> custom", then "… 2".
-- While it is open, the dropdown's theme entries, Customise…, Edit… and the ↺ are greyed (Scanlines stays
+- While it is open, the dropdown's theme entries, Customise…, Edit… and Reset are greyed (Scanlines stays
   live), and every file dropped on the launcher goes to the editor, never to the mod installer. In phase 1
   a dropped picture gets "Pictures come in a later version", anything else "Close the theme editor to
   install mods."
 - Simple / Advanced switch. Going from Advanced to Simple keeps everything: hand-picked colours stay.
   In Simple, a line names hand-picked colours that have become hard to read.
-- Advanced shows each colour with an opaque picker, a hex box, a ↺, and a warning where its pairs fail.
+- Advanced shows each colour with an opaque picker, a hex box, a Reset, and a warning where its pairs fail.
 - **Show** (a toggle), **Save & Apply**, **Revert to <built-in>** (puts back the built-in's colours and
-  look switches, clears the hand-picked marks, keeps pictures, unsaved until Save & Apply), **Rename**,
-  **Delete**, **Open this theme's folder** (for an unsaved theme: "Save the theme to make its folder?").
-- Save & Apply: rename the folder if the name changed, write the theme, then the INI key through
-  `save_theme_key` (no reload). If the INI write fails, the folder gets its old name back. A theme that
+  look switches, clears the hand-picked marks, keeps pictures, unsaved until Save & Apply), **Delete**, **Open this theme's folder** (for an unsaved theme: "Save the theme to make its folder?").
+- **Name** and **Author** boxes at the top; a changed Name renames the theme on Save & Apply.
+- Save & Apply: rename the folder if the name changed, write the theme, then the INI key (no reload). If the INI write fails, the folder gets its old name back. A theme that
   fails the table asks "Text is hard to read. Save anyway?".
 - Closing without saving goes back to the last saved look.
 - A standing line: "Launcher updates can change how custom themes look."
 - The editor draws in the base built-in's colours: a guard swaps `theme::p()` and egui's global style
-  around its `show` call and restores them, also on a panic. The dropdown and its ↺ use the custom theme's
+  around its `show` call and restores them, also on a panic. The dropdown and its Reset use the custom theme's
   colours, and the base's when the custom theme fails the table. Test: a theme with 1:1 text still
   draws the editor and the way back readably.
 
 ### Revert
 
-- A ↺ beside the theme dropdown while a custom theme is in use: "Back to <built-in>". It switches the
+- A small **Reset** button beside the theme dropdown while a custom theme is in use: "Back to <built-in>".
+  (A word, not an arrow: the launcher's fonts have no arrow glyph on every system.) It switches the
   launcher and writes the INI, like picking the built-in in the dropdown.
-- In the editor: Revert to <built-in>, and a ↺ per colour.
+- In the editor: Revert to <built-in>, and a Reset per colour.
 - Deleting the theme in use switches to its built-in and writes the INI first, then frees its pictures
   and closes the editor.
 - By hand: `Theme=classic` in `NVForever.ini` (on the player page).
@@ -210,7 +218,7 @@ When the theme in use (at start or on switching to it) had colour slots filled f
 or fails the table where it passed when last saved, a popup says: "This launcher update changed how
 custom themes are drawn. <Theme> may not look right." Buttons: **Switch to <built-in>** (keeps the custom
 theme), **Open the editor** (switches, then opens it), **Keep it**. It shows once per theme per format
-number, recorded in `NVForever.ini`, so dismissing it never rewrites the theme file.
+number, recorded in `NVForever.ini` (`[Launcher] ThemeUpdateSeen=<folder>@<format>|…`), so dismissing it never rewrites the theme file.
 
 ### Pictures (phases 2 and 3)
 
@@ -244,7 +252,9 @@ number, recorded in `NVForever.ini`, so dismissing it never rewrites the theme f
   theme.json round-trip with unknown and missing fields, INI round-trip for `custom:`, a missing or broken
   theme falls back to Classic, picture limits and rejections, the drop routing.
 - Screenshots of custom themes (dark, light, hot pink, a 1:1 theme) through the screenshot aid
-  (`NVF_LAUNCHER_SHOT`) on a test home, extended to wait for decoded pictures (with a timeout that fails)
+  (`NVF_LAUNCHER_SHOT`) on a test home. The ignored test `write_sample_themes` writes four sample themes
+  (`NVF_THEME_SAMPLES=<home>/themes`), and `NVF_LAUNCHER_OPEN=theme-editor` or `theme-popup` opens the
+  editor (with Show on) or the update popup for the shot. Phase 2 extends the aid extended to wait for decoded pictures (with a timeout that fails)
   and to open the editor and the popup. Test pictures are made by the tests; none are committed.
 - Android untouched: `android()` and its test stay; all new code is behind the `desktop` feature.
 

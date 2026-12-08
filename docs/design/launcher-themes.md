@@ -24,11 +24,11 @@ picked from a small dropdown, bring the feel of the game's own menus: a warm amb
 ## Non-goals
 
 - Background art or textures (needs artists; its own issue). Player-picked pictures are planned in
-  #6949 (`launcher-custom-themes.md`), if the maintainer agrees.
+  #6949 (`launcher-custom-themes.md`, phases 2 and 3).
 - The Android launcher: its colour table (`theme::android()`) stays Classic.
 - In-game menus: the game's UI colour is its own setting (`ui_colour.rs` presets).
 - User-made theme files. Themes are code for now; adding one is a small pull request. Player-made
-  themes are planned in #6949 (`launcher-custom-themes.md`), if the maintainer agrees.
+  themes (colours) are built in #6950 (`launcher-custom-themes.md`, #6949).
 
 ## Anti-goals
 

@@ -2,6 +2,9 @@
 //! site's gold on dark blue; the others bring the feel of the game's menus. The theme in use
 //! is read through [`p`] every frame, so a change shows at once.
 //!
+//! Player-made themes (docs/design/launcher-custom-themes.md) are palettes too: the palette in
+//! use is set at run time ([`set_palette`]), with a preview layer above it ([`set_preview`]).
+//!
 //! **Adding a theme:** add a [`Theme`] to [`THEMES`] with a new `id`, your name as `author`
 //! (and the game it is inspired by, if any), then run `cargo test -p nvf-launcher --lib theme`:
 //! every theme must pass the contrast test. Colour moods only: no art, fonts or text from
@@ -10,7 +13,7 @@
 #[cfg(feature = "desktop")]
 use eframe::egui::{self, Color32, CornerRadius, FontId, Stroke, TextStyle};
 #[cfg(feature = "desktop")]
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 // (Desktop colour, Android field, RGB) from the site's brand and dark-blue palette: Classic's
 // colours. The Android build reads these and has no other theme.
@@ -47,6 +50,11 @@ pub struct Palette {
     pub gold: Color32,
     /// Text on an accent fill.
     pub on_gold: Color32,
+    /// Accent-coloured text and links on the normal surfaces (equal to `gold` in the built-in
+    /// themes; worked out to stay readable in player-made ones).
+    pub accent_text: Color32,
+    /// Text on a red (`bad`) fill, such as "Delete them" (equal to `on_gold` in the built-ins).
+    pub on_bad: Color32,
     pub bg: Color32,
     pub panel: Color32,
     pub card: Color32,
@@ -108,6 +116,8 @@ const fn rgb(v: u32) -> Color32 {
 const CLASSIC: Palette = Palette {
     gold: GOLD,
     on_gold: ON_GOLD,
+    accent_text: GOLD,
+    on_bad: ON_GOLD,
     bg: BG,
     panel: PANEL,
     card: CARD,
@@ -139,6 +149,8 @@ const CLASSIC: Palette = Palette {
 const MOJAVE: Palette = Palette {
     gold: rgb(0xFFB642),
     on_gold: rgb(0x140E04),
+    accent_text: rgb(0xFFB642),
+    on_bad: rgb(0x140E04),
     bg: rgb(0x0B0A07),
     panel: rgb(0x14110B),
     card: rgb(0x1C170F),
@@ -170,6 +182,8 @@ const MOJAVE: Palette = Palette {
 const PHOSPHOR: Palette = Palette {
     gold: rgb(0x1AFF80),
     on_gold: rgb(0x03140A),
+    accent_text: rgb(0x1AFF80),
+    on_bad: rgb(0x03140A),
     bg: rgb(0x050A07),
     panel: rgb(0x0A120D),
     card: rgb(0x0F1A13),
@@ -203,26 +217,267 @@ pub const THEMES: &[Theme] = &[
     Theme { id: "phosphor", name: "Phosphor green", inspired_by: Some("Fallout 3"), author: "Original None (Discord)", palette: PHOSPHOR },
 ];
 
+/// A palette colour by name: the keys of `theme.json` and the labels of the theme editor
+/// (docs/design/launcher-custom-themes.md).
 #[cfg(feature = "desktop")]
-static CURRENT: AtomicUsize = AtomicUsize::new(0);
-
-/// The theme in use.
-#[cfg(feature = "desktop")]
-pub fn current() -> &'static Theme {
-    &THEMES[CURRENT.load(Ordering::Relaxed).min(THEMES.len() - 1)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Field {
+    Gold,
+    OnGold,
+    AccentText,
+    OnBad,
+    Bg,
+    Panel,
+    Card,
+    Button,
+    Text,
+    Weak,
+    GoldHover,
+    GoldDim,
+    GoldText,
+    ButtonHover,
+    ButtonActive,
+    Selected,
+    Selection,
+    Line,
+    Bad,
+    Good,
+    Winner,
+    Loser,
+    Separator,
 }
 
-/// The colours in use.
 #[cfg(feature = "desktop")]
-pub fn p() -> &'static Palette {
-    &current().palette
+impl Field {
+    /// Every colour, in the editor's order.
+    pub const ALL: [Field; 23] = [
+        Field::Bg,
+        Field::Panel,
+        Field::Card,
+        Field::Button,
+        Field::ButtonHover,
+        Field::ButtonActive,
+        Field::Selected,
+        Field::Line,
+        Field::Text,
+        Field::Weak,
+        Field::Gold,
+        Field::GoldHover,
+        Field::GoldDim,
+        Field::GoldText,
+        Field::AccentText,
+        Field::OnGold,
+        Field::OnBad,
+        Field::Selection,
+        Field::Bad,
+        Field::Good,
+        Field::Winner,
+        Field::Loser,
+        Field::Separator,
+    ];
+
+    /// The `theme.json` key (the `Palette` field's name).
+    pub fn key(self) -> &'static str {
+        match self {
+            Field::Gold => "gold",
+            Field::OnGold => "on_gold",
+            Field::AccentText => "accent_text",
+            Field::OnBad => "on_bad",
+            Field::Bg => "bg",
+            Field::Panel => "panel",
+            Field::Card => "card",
+            Field::Button => "button",
+            Field::Text => "text",
+            Field::Weak => "weak",
+            Field::GoldHover => "gold_hover",
+            Field::GoldDim => "gold_dim",
+            Field::GoldText => "gold_text",
+            Field::ButtonHover => "button_hover",
+            Field::ButtonActive => "button_active",
+            Field::Selected => "selected",
+            Field::Selection => "selection",
+            Field::Line => "line",
+            Field::Bad => "bad",
+            Field::Good => "good",
+            Field::Winner => "winner",
+            Field::Loser => "loser",
+            Field::Separator => "separator",
+        }
+    }
+
+    pub fn from_key(k: &str) -> Option<Field> {
+        Field::ALL.into_iter().find(|f| f.key() == k)
+    }
+
+    /// The editor's label, in our own words.
+    pub fn label(self) -> &'static str {
+        match self {
+            Field::Gold => "Accent",
+            Field::OnGold => "Text on accent buttons",
+            Field::AccentText => "Accent text and links",
+            Field::OnBad => "Text on red buttons",
+            Field::Bg => "Background",
+            Field::Panel => "Bars and panels",
+            Field::Card => "Cards",
+            Field::Button => "Buttons",
+            Field::Text => "Text",
+            Field::Weak => "Dim text",
+            Field::GoldHover => "Accent under the pointer",
+            Field::GoldDim => "Dim accent (edges)",
+            Field::GoldText => "Dim headings",
+            Field::ButtonHover => "Buttons under the pointer",
+            Field::ButtonActive => "Pressed buttons",
+            Field::Selected => "The open page",
+            Field::Selection => "Selected text",
+            Field::Line => "Borders",
+            Field::Bad => "Warnings and errors",
+            Field::Good => "Success",
+            Field::Winner => "Winning mod",
+            Field::Loser => "Losing mod",
+            Field::Separator => "Mod list separators",
+        }
+    }
 }
 
-/// Use the theme with this id; an unknown id (the INI's spelling is exact) means Classic.
 #[cfg(feature = "desktop")]
-pub fn set(id: &str) {
-    let i = THEMES.iter().position(|t| t.id == id).unwrap_or(0);
-    CURRENT.store(i, Ordering::Relaxed);
+impl Palette {
+    pub fn get(&self, f: Field) -> Color32 {
+        match f {
+            Field::Gold => self.gold,
+            Field::OnGold => self.on_gold,
+            Field::AccentText => self.accent_text,
+            Field::OnBad => self.on_bad,
+            Field::Bg => self.bg,
+            Field::Panel => self.panel,
+            Field::Card => self.card,
+            Field::Button => self.button,
+            Field::Text => self.text,
+            Field::Weak => self.weak,
+            Field::GoldHover => self.gold_hover,
+            Field::GoldDim => self.gold_dim,
+            Field::GoldText => self.gold_text,
+            Field::ButtonHover => self.button_hover,
+            Field::ButtonActive => self.button_active,
+            Field::Selected => self.selected,
+            Field::Selection => self.selection,
+            Field::Line => self.line,
+            Field::Bad => self.bad,
+            Field::Good => self.good,
+            Field::Winner => self.winner,
+            Field::Loser => self.loser,
+            Field::Separator => self.separator,
+        }
+    }
+
+    pub fn set(&mut self, f: Field, c: Color32) {
+        let slot = match f {
+            Field::Gold => &mut self.gold,
+            Field::OnGold => &mut self.on_gold,
+            Field::AccentText => &mut self.accent_text,
+            Field::OnBad => &mut self.on_bad,
+            Field::Bg => &mut self.bg,
+            Field::Panel => &mut self.panel,
+            Field::Card => &mut self.card,
+            Field::Button => &mut self.button,
+            Field::Text => &mut self.text,
+            Field::Weak => &mut self.weak,
+            Field::GoldHover => &mut self.gold_hover,
+            Field::GoldDim => &mut self.gold_dim,
+            Field::GoldText => &mut self.gold_text,
+            Field::ButtonHover => &mut self.button_hover,
+            Field::ButtonActive => &mut self.button_active,
+            Field::Selected => &mut self.selected,
+            Field::Selection => &mut self.selection,
+            Field::Line => &mut self.line,
+            Field::Bad => &mut self.bad,
+            Field::Good => &mut self.good,
+            Field::Winner => &mut self.winner,
+            Field::Loser => &mut self.loser,
+            Field::Separator => &mut self.separator,
+        };
+        *slot = c;
+    }
+}
+
+/// The built-in theme with this id; an unknown id (the INI's spelling is exact) means Classic.
+#[cfg(feature = "desktop")]
+pub fn builtin(id: &str) -> &'static Theme {
+    THEMES.iter().find(|t| t.id == id).unwrap_or(&THEMES[0])
+}
+
+#[cfg(feature = "desktop")]
+thread_local! {
+    /// The palette in use (the UI thread's; no other thread draws).
+    static ACTIVE: Cell<Palette> = const { Cell::new(CLASSIC) };
+    /// The theme editor's Show: drawn above the palette in use until it is cleared.
+    static PREVIEW: Cell<Option<Palette>> = const { Cell::new(None) };
+    /// Goes up whenever what [`p`] returns changes, so egui's style is set again.
+    static REVISION: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The colours to draw with: the preview's while the theme editor shows one, else the palette
+/// in use.
+#[cfg(feature = "desktop")]
+pub fn p() -> Palette {
+    PREVIEW.with(Cell::get).unwrap_or_else(|| ACTIVE.with(Cell::get))
+}
+
+/// The palette in use, without the preview.
+#[cfg(all(test, feature = "desktop"))]
+pub fn active() -> Palette {
+    ACTIVE.with(Cell::get)
+}
+
+/// Uses `palette` from now on.
+#[cfg(feature = "desktop")]
+pub fn set_palette(palette: Palette) {
+    if ACTIVE.with(|a| a.replace(palette)) != palette {
+        bump();
+    }
+}
+
+/// Shows `palette` above the one in use (the theme editor's Show), or stops showing it.
+#[cfg(feature = "desktop")]
+pub fn set_preview(palette: Option<Palette>) {
+    if PREVIEW.with(|a| a.replace(palette)) != palette {
+        bump();
+    }
+}
+
+#[cfg(feature = "desktop")]
+fn bump() {
+    REVISION.with(|r| r.set(r.get().wrapping_add(1)));
+}
+
+/// Changes whenever [`p`]'s answer does.
+#[cfg(feature = "desktop")]
+pub fn revision() -> u64 {
+    REVISION.with(Cell::get)
+}
+
+/// Runs `f` with `palette` as both [`p`] and egui's style, then puts both back, also when `f`
+/// panics: the theme editor and the way back draw in a built-in theme's colours whatever the
+/// player's theme makes of the rest (docs/design/launcher-custom-themes.md).
+#[cfg(feature = "desktop")]
+pub fn scoped<R>(ctx: &egui::Context, palette: Palette, f: impl FnOnce() -> R) -> R {
+    struct Restore<'a> {
+        ctx: &'a egui::Context,
+        active: Palette,
+        preview: Option<Palette>,
+        style: std::sync::Arc<egui::Style>,
+    }
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            ACTIVE.with(|a| a.set(self.active));
+            PREVIEW.with(|a| a.set(self.preview));
+            self.ctx.set_global_style(self.style.clone());
+        }
+    }
+    let _restore = Restore { ctx, active: ACTIVE.with(Cell::get), preview: PREVIEW.with(Cell::get), style: ctx.global_style() };
+    ACTIVE.with(|a| a.set(palette));
+    PREVIEW.with(|a| a.set(None));
+    ctx.set_global_style(style_for(&ctx.global_style(), &palette));
+    f()
 }
 
 /// The dropdown entry's tooltip: where it comes from and who made it.
@@ -245,7 +500,7 @@ pub fn heading_text(s: &str) -> String {
 }
 
 /// The WCAG contrast ratio of two colours (1 to 21).
-#[cfg(all(test, feature = "desktop"))]
+#[cfg(feature = "desktop")]
 pub fn contrast(a: Color32, b: Color32) -> f32 {
     fn lum(c: Color32) -> f32 {
         let ch = |v: u8| {
@@ -337,11 +592,36 @@ pub fn scanlines(ctx: &egui::Context, level: Scanlines) {
     }
 }
 
+/// Sets egui's style from [`p`]; runs again whenever [`revision`] changes.
 #[cfg(feature = "desktop")]
 pub fn apply(ctx: &egui::Context) {
-    let p = p();
     ctx.set_theme(egui::Theme::Dark);
-    let mut style = (*ctx.global_style()).clone();
+    ctx.set_global_style(style_for(&ctx.global_style(), &p()));
+}
+
+/// Whether the palette's text is the dark one (a light theme).
+#[cfg(feature = "desktop")]
+pub fn dark_text(p: &Palette) -> bool {
+    luminance(p.text) < luminance(p.bg)
+}
+
+/// WCAG relative luminance (0 to 1).
+#[cfg(feature = "desktop")]
+pub fn luminance(c: Color32) -> f32 {
+    let ch = |v: u8| {
+        let s = v as f32 / 255.0;
+        if s <= 0.039_28 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+}
+
+/// `base` with the launcher's fonts, spacing and `p`'s colours. For a player's theme egui's own
+/// parts (widget text, check and radio marks, combo arrows, slider and scrollbar handles, the
+/// text cursor) take the palette too, and a theme with dark text starts from egui's light
+/// visuals; the built-in themes keep egui's dark marks, so they look as they always did.
+#[cfg(feature = "desktop")]
+pub fn style_for(base: &egui::Style, p: &Palette) -> egui::Style {
+    let mut style = base.clone();
     style.text_styles = [
         (TextStyle::Heading, crate::fonts::title(26.0)),
         (TextStyle::Body, FontId::proportional(15.0)),
@@ -356,7 +636,7 @@ pub fn apply(ctx: &egui::Context) {
     // selection. Text boxes keep their own selection.
     style.interaction.selectable_labels = false;
     let v = &mut style.visuals;
-    *v = egui::Visuals::dark();
+    *v = if dark_text(p) { egui::Visuals::light() } else { egui::Visuals::dark() };
     // egui's dark theme thickens every glyph's edges (2c - c^2, about gamma 0.5), which suits
     // light text on dark but leaves the dark text on the gold buttons jagged and heavy. One
     // glyph atlas serves both, so a middle gamma: dark-on-gold edges smooth, light text still
@@ -369,13 +649,17 @@ pub fn apply(ctx: &egui::Context) {
     v.faint_bg_color = p.card;
     v.code_bg_color = p.button;
     v.override_text_color = Some(p.text);
-    v.hyperlink_color = p.gold;
+    v.hyperlink_color = p.accent_text;
     v.selection.bg_fill = p.selection;
     v.selection.stroke = Stroke::new(1.0, p.text);
     v.window_corner_radius = CornerRadius::same(p.corner.saturating_mul(2));
     v.menu_corner_radius = CornerRadius::same(p.corner);
+    let own = !THEMES.iter().any(|t| t.palette == *p);
     for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
         w.corner_radius = CornerRadius::same(p.corner);
+        if own {
+            w.fg_stroke.color = p.text;
+        }
     }
     v.widgets.inactive.weak_bg_fill = p.button;
     v.widgets.inactive.bg_fill = p.button;
@@ -389,7 +673,13 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.open.weak_bg_fill = p.button_active;
     v.widgets.open.bg_stroke = Stroke::new(1.0, p.gold_dim);
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.line);
-    ctx.set_global_style(style);
+    if own {
+        v.text_cursor.stroke = Stroke::new(2.0, p.text);
+        v.widgets.open.bg_fill = p.button_active;
+        v.widgets.noninteractive.weak_bg_fill = p.card;
+        v.widgets.noninteractive.bg_fill = p.card;
+    }
+    style
 }
 
 #[cfg(all(test, feature = "desktop"))]
@@ -420,12 +710,102 @@ mod tests {
     }
 
     #[test]
-    fn set_unknown_is_classic() {
+    fn unknown_is_classic() {
         for (id, want) in [("phosphor", "phosphor"), ("Mojave", "classic"), ("x", "classic"), ("", "classic"), ("mojave", "mojave")] {
-            set(id);
-            assert_eq!(current().id, want, "{id}");
+            assert_eq!(builtin(id).id, want, "{id}");
         }
-        set("classic");
+    }
+
+    #[test]
+    fn new_colours_match_the_old_ones_in_built_ins() {
+        for t in THEMES {
+            assert_eq!(t.palette.accent_text, t.palette.gold, "{}", t.id);
+            assert_eq!(t.palette.on_bad, t.palette.on_gold, "{}", t.id);
+        }
+    }
+
+    #[test]
+    fn fields_round_trip() {
+        let mut p = CLASSIC;
+        for (i, f) in Field::ALL.into_iter().enumerate() {
+            assert_eq!(Field::from_key(f.key()), Some(f));
+            p.set(f, Color32::from_rgb(i as u8, 1, 2));
+            assert_eq!(p.get(f), Color32::from_rgb(i as u8, 1, 2));
+        }
+        let keys: std::collections::BTreeSet<_> = Field::ALL.iter().map(|f| f.key()).collect();
+        assert_eq!(keys.len(), Field::ALL.len());
+    }
+
+    #[test]
+    fn preview_sits_above_the_palette() {
+        set_palette(CLASSIC);
+        let r = revision();
+        set_palette(MOJAVE);
+        assert!(revision() != r);
+        assert_eq!(p(), MOJAVE);
+        set_preview(Some(PHOSPHOR));
+        assert_eq!(p(), PHOSPHOR);
+        assert_eq!(active(), MOJAVE);
+        set_palette(CLASSIC);
+        assert_eq!(p(), PHOSPHOR);
+        set_preview(None);
+        assert_eq!(p(), CLASSIC);
+        let r = revision();
+        set_palette(CLASSIC);
+        assert_eq!(revision(), r, "the same palette again changes nothing");
+    }
+
+    #[test]
+    fn scoped_restores_after_a_panic() {
+        let ctx = egui::Context::default();
+        let mut unreadable = CLASSIC;
+        unreadable.text = unreadable.bg;
+        set_palette(unreadable);
+        apply(&ctx);
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            scoped(&ctx, CLASSIC, || {
+                assert_eq!(p(), CLASSIC);
+                assert_eq!(ctx.global_style().visuals.override_text_color, Some(CLASSIC.text));
+                panic!("drawing failed");
+            })
+        }));
+        assert!(caught.is_err());
+        assert_eq!(p(), unreadable);
+        assert_eq!(ctx.global_style().visuals.override_text_color, Some(unreadable.text));
+        set_palette(CLASSIC);
+    }
+
+    #[test]
+    fn style_takes_every_colour_from_the_palette() {
+        let check = |p: &Palette, own: bool| {
+            let s = style_for(&egui::Style::default(), p);
+            let v = &s.visuals;
+            assert_eq!(v.dark_mode, !dark_text(p));
+            assert_eq!((v.panel_fill, v.window_fill, v.extreme_bg_color, v.faint_bg_color, v.code_bg_color), (p.panel, p.panel, p.bg, p.card, p.button));
+            assert_eq!((v.override_text_color, v.hyperlink_color), (Some(p.text), p.accent_text));
+            assert_eq!((v.selection.bg_fill, v.window_stroke.color), (p.selection, p.line));
+            assert_eq!((v.widgets.inactive.bg_fill, v.widgets.hovered.bg_fill, v.widgets.active.bg_fill), (p.button, p.button_hover, p.button_active));
+            assert_eq!((v.widgets.hovered.bg_stroke.color, v.widgets.active.bg_stroke.color), (p.gold_dim, p.gold));
+            for w in [&v.widgets.inactive, &v.widgets.hovered, &v.widgets.active, &v.widgets.open, &v.widgets.noninteractive] {
+                assert_eq!(w.fg_stroke.color == p.text, own || egui::Visuals::dark().widgets.inactive.fg_stroke.color == p.text);
+            }
+            if own {
+                assert_eq!((v.text_cursor.stroke.color, v.widgets.open.bg_fill, v.widgets.noninteractive.bg_fill), (p.text, p.button_active, p.card));
+            } else {
+                let d = egui::Visuals::dark();
+                assert_eq!((v.text_cursor.stroke, v.widgets.noninteractive.bg_fill), (d.text_cursor.stroke, d.widgets.noninteractive.bg_fill));
+            }
+        };
+        for t in THEMES {
+            check(&t.palette, false);
+        }
+        let mut light = CLASSIC;
+        light.bg = Color32::WHITE;
+        light.text = Color32::BLACK;
+        check(&light, true);
+        let mut pink = MOJAVE;
+        pink.gold = Color32::from_rgb(0xFF, 0x69, 0xB4);
+        check(&pink, true);
     }
 
     #[test]
