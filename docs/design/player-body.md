@@ -656,7 +656,7 @@ the INI stays. At the start and at each change the log says which of the switche
 `advanced-movement-defaults`), and the exit summary whether Weapon Inertia was (`player body
 summary: weapon sway on`). Until 2026-11-16 all were on by default. Third-person body motion
 (§1.4a.5) is off by default too, turned on by `--third-person-motion` or on the page [owner
-2026-12-07].
+2026-12-07, #6536].
 
 ### 1.4a.4 Advanced Movement: Sprint (#3000)
 
@@ -806,7 +806,7 @@ tuned by eye]:
   default) adds a dip at each footfall, the camera's trail of a rise or a fall and its drop
   indoors on top of this [owner 2026-12-07, #6536].
 
-### 1.4a.5 Third-person body motion (owner, 2026-12-07)
+### 1.4a.5 Third-person body motion (owner, 2026-12-07, #6536)
 
 NVF Features › Visual Only, after Camera Motion: the main switch Third-person body motion
 (`third-person-motion`, `--third-person-motion` / `--no-third-person-motion`), off by

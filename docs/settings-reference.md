@@ -2025,7 +2025,7 @@ graphics preset leaves the switch off. Enhanced turns it on.
   looks. The rows below set each part. It changes only how the body and the camera move;
   first person is not touched. Not in the original.
 - Command-line switches: `--third-person-motion`, `--no-third-person-motion`
-- Off by default (owner decision 2026-12-07: NVF Features › Visual Only, after Camera Motion,
+- Off by default (owner decision 2026-12-07, #6536: NVF Features › Visual Only, after Camera Motion,
   off by default).
 - Registered in `engine/nvforever/src/settings.rs`
 
