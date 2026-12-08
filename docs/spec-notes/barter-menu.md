@@ -460,7 +460,9 @@ with JIP on a footlocker; interface units; parts a to g, with their shots in the
   Non-tile elements such as nested templates are skipped. The existing
   writer sets the marker's `visible` trait for equipped items and loaded ammo. A rect's
   nested image follows that visibility and the row text uses the authored padding. BarterMenu
-  requires an `image` because it sets the marker's `filename` directly.
+  requires an `image` because it sets the marker's `filename` directly. This describes the
+  historical image-only rule; see [Tiled BarterMenu rect row markers](#tiled-bartermenu-rect-row-markers)
+  for the current `rect` and `image` admission rule.
 
 What the tile path does with these, and where it differs:
 
@@ -926,3 +928,14 @@ unchanged, and physical-phone acceptance remains open.
 [design] The crate-level barter quote uses `BarterPriceInput { vendor: u32,
 item: u32, buying: bool, base: f64 }`, returning
 `BarterPriceOutput { caps: f64 }` in the inclusive range 0–u32::MAX.
+
+### Tiled BarterMenu rect row markers
+
+**[design]** Tiled `BarterMenu` accepts an `image` or `rect` as the first direct live child
+named `BM_list_template_ItemMarker`, matching the writer's case-insensitive child lookup
+(non-tile elements such as nested templates are skipped). When the marker is a `rect`
+wrapper, its `visible` trait follows `*bartered || shown.equipped` and the row tile receives
+the numeric `_IsBarterSelected` and `_IsEquipped` traits (`0`/`1`) so authored wrapper
+prefabs can select their nested square texture and apply row text padding. Stock `<image>`
+markers retain the existing `visible` and `filename` (`square.dds` / `square_filled.dds`)
+writes without adding row traits.
