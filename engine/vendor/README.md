@@ -123,6 +123,14 @@ single slow frame charged to a render system that only writes a buffer
 (`upload_light_probes`, `write_binned_instance_buffers`) can be matched to a new memory
 block. `std` is linked for the clock (wgpu-hal turns the crate's `std` feature off).
 
+Host-coherent system RAM preference for Vulkan `CpuToGpu` staging ([design,
+#5866 / #5940]): `src/vulkan/mod.rs` adds `CpuToGpuCandidates`,
+`cpu_to_gpu_memory_type_candidates`, and `try_allocate_in_order` to rank
+`HOST_VISIBLE | HOST_COHERENT` memory types in tiers (write-combined host RAM,
+cached host RAM, then device-local host-visible fallback) and try candidates in
+order so staging uploads avoid draining device-local BAR VRAM while preserving
+fallback across eligible memory types.
+
 ## bevy_core_pipeline 0.20.1 (MIT OR Apache-2.0, Bevy contributors)
 
 HDR output (docs/design/hdr-output.md). Changes, marked `NVForever HDR output`:
@@ -455,7 +463,8 @@ shadows, nvforever light_shadows.rs, docs/design/graphics-enhanced.md §3.17), m
   of the same signatures return `max(1 - weight × (1 - shadow), 0)` with the weight from
   bits 24..31 (`nvf_shadow_weight`, `nvf_weigh_shadow`; `nvf_shadow_fade` is the weight held
   to 1). `nvf_fetch_point_shadow_weighed` and `nvf_fetch_spot_shadow_weighed` give the same
-  not held to 0, and `apply_pbr_lighting`'s point and spot loops call those: with a weight
+  not held to 0 (and short-circuit to `1.0` before sampling when `weight <= 0`, #6218), and
+  `apply_pbr_lighting`'s point and spot loops call those: with a weight
   past 1 a place the map shades in full gets less than none of the light, which nvforever's
   display sum takes off the other light there (its edits make Bevy's own sum take
   `max(shadow, 0)`). The weight is applied here, not in `pbr_functions.wesl`, whose
@@ -681,7 +690,11 @@ marked `NVForever sun visibility`, for nvforever's `sun_visibility.rs`:
   the new `DirectionalLightFlags::NVF_OUTDOOR_SUN` (bit 4; `mesh_view_types.wesl`
   `DIRECTIONAL_LIGHT_FLAGS_NVF_OUTDOOR_SUN_BIT`) in the GPU flags of the directional light
   whose render entity has it, so a shader can tell the outdoor sun from other directional
-  lights without assuming an index.
+  lights without assuming an index. The companion component `NvfPrimaryKeyLight` (#6217)
+  sets `DirectionalLightFlags::NVF_PRIMARY_KEY` (bit 5; `mesh_view_types.wesl`
+  `DIRECTIONAL_LIGHT_FLAGS_NVF_PRIMARY_KEY_BIT`) for the scene's primary key directional
+  light (outdoor sun/moon or interior key light, never `ArmsShade` or auxiliary lights), so
+  screen-space contact shadows do not assume directional light index 0.
 - `src/render/mesh_view_bindings.rs`: the render-world view component
   `NvfSunVisibilityBindings` (a uniform buffer, a filterable float 2D texture for the
   clouds, an unfilterable float 2D texture for the terrain shadow-height map and a
@@ -1681,6 +1694,13 @@ Windows swapchain acquire-fence timeout and diagnostics (marked `NVForever (2026
 - `vulkan::get_unexpected_err`: logs the raw `vk::Result` (`log::error!`) before returning
   `DeviceError::Unexpected` so any remaining unexpected driver error code is preserved in run
   logs.
+
+Budget-eligible heap filtering for Vulkan `CpuToGpu` staging ([design,
+#5866 / #5940]): `src/vulkan/device.rs` (`budgeted_resource_memory_type_bits`,
+`cpu_to_gpu_budget_memory_type_bits`) and `src/vulkan/mod.rs` intersect
+`gpu_allocator::vulkan::cpu_to_gpu_memory_type_candidates` with per-heap
+`VK_EXT_memory_budget` headroom so full device-local heaps do not reject staging
+allocations when host-coherent system RAM still has budget headroom.
 
 ## naga 30.0.1 (MIT OR Apache-2.0, the gfx-rs developers)
 
