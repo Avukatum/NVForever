@@ -83,6 +83,11 @@ pub struct SmallState {
     pub tile_scripts: Vec<(String, XVal)>,
     pub frame_loops: Vec<FrameLoop>,
     pub typewriters: Vec<Typewriter>,
+    /// Session-only in-memory shims for ISControl Enabler smooth-ironsights values
+    /// (`GetSmoothIronsightsValue` / `GSIV`, `SetSmoothIronsightsValue` / `SSIV`),
+    /// keyed by non-negative integer index. Unset indices default to `0.0` so unmodded
+    /// sessions remain unchanged; no third-party DLL or source consulted [design, #6753].
+    pub smooth_ironsights_values: HashMap<i32, f64>,
     /// SetFOVRatio's `current fov` and `strength`, for the engine's aiming field of view
     /// (follow-up: the engine does not read it yet).
     pub fov_ratio: Option<(f64, f64)>,
@@ -918,9 +923,38 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 })
             }
         }
+        // ---- ISControl Enabler smooth-ironsights shims ----
+        // Session-only in-memory map for `GetSmoothIronsightsValue` (`GSIV`) and
+        // `SetSmoothIronsightsValue` (`SSIV`), keyed by non-negative integer index.
+        // Unset indices default to 0.0 so unmodded sessions remain unchanged; no
+        // third-party DLL or source consulted [design, #6753].
+        "getsmoothironsightsvalue" => {
+            let Some(idx) = smooth_ironsights_index(args) else {
+                return Some(Ok(zero));
+            };
+            XVal::Num(g.small.smooth_ironsights_values.get(&idx).copied().unwrap_or(0.0))
+        }
+        "setsmoothironsightsvalue" => {
+            let Some(idx) = smooth_ironsights_index(args) else {
+                return Some(Ok(zero));
+            };
+            let Some(val) = args.get(1).and_then(|v| v.num().ok()).filter(|x| x.is_finite()) else {
+                return Some(Ok(zero));
+            };
+            g.small.smooth_ironsights_values.insert(idx, val);
+            yes(true)
+        }
         _ => return None,
     };
     Some(Ok(v))
+}
+
+fn smooth_ironsights_index(args: &[XVal]) -> Option<i32> {
+    let x = args.first()?.num().ok()?;
+    if !x.is_finite() || x < 0.0 || x > f64::from(i32::MAX) {
+        return None;
+    }
+    Some(x as i32)
 }
 
 /// A form in a decoded field: a number or a "0x…" string.
