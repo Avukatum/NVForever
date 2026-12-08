@@ -8,6 +8,8 @@ use crate::theme::{builtin, Field, Palette, THEMES};
 
 /// `[Launcher] ThemeUpdateSeen`: the update popups already shown ([`custom::seen_with`]).
 const SEEN_KEY: &str = "ThemeUpdateSeen";
+/// The most the dropdown's list of themes takes before it scrolls (points).
+const THEME_LIST_HEIGHT: f32 = 200.0;
 /// The editor's standing line.
 const UPDATES_LINE: &str = "Launcher updates can change how custom themes look.";
 
@@ -183,30 +185,26 @@ impl App {
         let combo = egui::ComboBox::from_id_salt("theme")
             .selected_text(RichText::new(shown).small())
             .width(130.0)
+            // Tall enough for the fixed parts: the theme list scrolls on its own, so Scanlines
+            // and Customise… always show however many themes there are.
+            .height(600.0)
             .show_ui(ui, |ui| {
                 ui.add_enabled_ui(!editing, |ui| {
-                    for t in THEMES {
-                        if ui.selectable_label(t.id == in_use, t.name).on_hover_text(theme::tooltip(t)).on_disabled_hover_text("Close the theme editor first.").clicked() {
-                            pick = Some(t.id.to_string());
+                    egui::ScrollArea::vertical().id_salt("theme-list").max_height(THEME_LIST_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
+                        for t in THEMES {
+                            if ui.selectable_label(t.id == in_use, t.name).on_hover_text(theme::tooltip(t)).on_disabled_hover_text("Close the theme editor first.").clicked() {
+                                pick = Some(t.id.to_string());
+                            }
                         }
-                    }
-                    if !customs.is_empty() {
-                        ui.separator();
-                    }
-                    for (id, name, tip) in &customs {
-                        if ui.selectable_label(*id == in_use, name).on_hover_text(tip).on_disabled_hover_text("Close the theme editor first.").clicked() {
-                            pick = Some(id.clone());
+                        if !customs.is_empty() {
+                            ui.separator();
                         }
-                    }
-                    ui.separator();
-                    if ui.selectable_label(false, "Customise…").on_hover_text("Make your own theme from this one: your colours, kept across updates.").clicked() {
-                        customise = true;
-                    }
-                    if let Some((name, _)) = &current {
-                        if ui.selectable_label(false, format!("Edit {name}…")).clicked() {
-                            edit = true;
+                        for (id, name, tip) in &customs {
+                            if ui.selectable_label(*id == in_use, name).on_hover_text(tip).on_disabled_hover_text("Close the theme editor first.").clicked() {
+                                pick = Some(id.clone());
+                            }
                         }
-                    }
+                    });
                 });
                 ui.separator();
                 let offered = theme::p().scanlines;
@@ -217,6 +215,17 @@ impl App {
                             ui.radio_value(&mut lines, l, l.label()).on_hover_text("Lines across the window, like an old monitor. Text stays as readable.");
                         }
                     });
+                });
+                ui.separator();
+                ui.add_enabled_ui(!editing, |ui| {
+                    if ui.selectable_label(false, "Customise…").on_hover_text("Make your own theme from this one: your colours, kept across updates.").on_disabled_hover_text("The theme editor is open.").clicked() {
+                        customise = true;
+                    }
+                    if let Some((name, _)) = &current {
+                        if ui.selectable_label(false, format!("Edit {name}…")).on_disabled_hover_text("The theme editor is open.").clicked() {
+                            edit = true;
+                        }
+                    }
                 });
             });
         let open = combo.inner.is_some();
