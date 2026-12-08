@@ -491,8 +491,8 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         "getbodypartvatstarget" => XVal::Str(String::new()),
         // `EnableImprovedRecipeMenu` (JIP LN): enables improved RecipeMenu behavior for the
         // session and returns 0 [documented: https://geckwiki.com/index.php?title=EnableImprovedRecipeMenu;
-        // observed: batch_five_answers; design, #6766: off by default so vanilla RecipeMenu
-        // behavior is unchanged; no third-party DLL or source consulted].
+        // 0 return recorded in docs/spec-notes/ext-unlisted-rest.md §9; design, #6766: off by
+        // default so vanilla RecipeMenu behavior is unchanged; no third-party DLL or source consulted].
         "enableimprovedrecipemenu" => {
             g.other.unlisted2.improved_recipe_menu = true;
             XVal::Num(0.0)
