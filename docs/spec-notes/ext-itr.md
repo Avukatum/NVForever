@@ -617,6 +617,10 @@ No itr-nvse.dll or C++ source code was consulted for these events.
 - [design] Wait for each queued script-frame command and its reply before starting
   the next console statement. A mixed batch's overlay callbacks see script
   commands that ran on earlier lines.
+- [design] Calling `set_console_open(false)` when a statement closes the console
+  (for example `ConsoleRequest::CloseMenus` or opening lockpick) clears any
+  remaining queued statements in `Console::runs` so trailing commands from that
+  line do not keep executing after the console has closed.
 - [hypothesis] Send the ASCII-lowercase command word with a calling-reference
   prefix removed, the full statement, and the explicit reference, selected
   reference when unprefixed, or reference zero when unavailable. A dotted
