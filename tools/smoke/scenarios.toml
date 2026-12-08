@@ -7016,7 +7016,7 @@ expect = [
 
 [[scenario]]
 name = "quest-messages"
-note = "not shared with house-messages: there its 'Talk to Sunny Smiles' line was never shown on its own (run 2026-10-12); alone it passes"
+note = "not shared with house-messages: there its line for VCG02's objective 3 was never shown on its own (run 2026-10-12); alone it passes"
 source = "CLAUDE.md: after changes to the quest lines at the left (docs/spec-notes/quest-messages.md §7)"
 areas = ["quest-messages", "hud"]
 paths = ["engine/nvf-play/src/quest_messages.rs", "engine/nvf-play/src/script_events.rs"]
@@ -7025,8 +7025,8 @@ args = ["--cell", "GSHouseInterior03", "--play", "--no-voice"]
 run_seconds = 45
 order = [[
   "quest message on screen: Quest added: BACK IN THE SADDLE",
-  { text = "quest message on screen: Talk to Sunny Smiles in the Prospector Saloon." },
-  { text = "quest message on screen: COMPLETED: Talk to Sunny Smiles in the Prospector Saloon. | Meet Sunny Smiles behind the Prospector Saloon." },
+  { re = 'quest message on screen: (?!COMPLETED: )[^|]+ \[quest 0010A214, objective 3\]', label = "VCG02's objective 3 shown" },
+  { re = 'quest message on screen: COMPLETED: [^|]+ \[quest 0010A214, objective 3\] \| (?!COMPLETED: )[^|]+ \[quest 0010A214, objective 5\]', label = "objective 3 completed, objective 5 shown in the same list" },
 ]]
 
 [[scenario]]
@@ -8733,11 +8733,11 @@ args = ["--cell", "BisonSteve01", "--play", "--no-voice"]
 messages = true  # its checks read message boxes: no --no-messages added (smoke/scenarios.py)
 run_seconds = 52
 order = [[
-  { text = "quest message: Talk to Sunny Smiles in the Prospector Saloon.", label = "the line pushed while the terminal is open" },
+  { re = 'quest message: (?!COMPLETED: )[^|]+ \[quest 0010A214, objective 3\]', label = "the line pushed while the terminal is open (VCG02's objective 3)" },
   "terminal: the power button pressed",
-  { text = "quest message on screen: Talk to Sunny Smiles in the Prospector Saloon.", label = "drawn only after the terminal closes" },
+  { re = 'quest message on screen: (?!COMPLETED: )[^|]+ \[quest 0010A214, objective 3\]', label = "drawn only after the terminal closes" },
 ]]
-expect = [{ text = "quest message on screen: Talk to Sunny Smiles in the Prospector Saloon.", count = 1, label = "shown once" }]
+expect = [{ re = 'quest message on screen: (?!COMPLETED: )[^|]+ \[quest 0010A214, objective 3\]', count = 1, label = "shown once" }]
 
 [[scenario]]
 name = "blake-books"
@@ -8812,7 +8812,7 @@ expect = [
 [[scenario]]
 name = "lockpick-scripted-door"
 source = "#6146: a locked door whose OnActivate ends in `Activate` opens the lockpicking menu as pressing E on an unscripted one does (docs/spec-notes/lockpicking.md §4); before, it only said it was locked"
-note = "AerotechOfficeInterior01: door 0x000F81B4 (IndDoorSmAnim01, Easy lock, level 25, no key) has SCPT 0x001777EC, `begin OnActivate player` / `Activate` [observed: fnvtool script decompile; the door of player report R-X2QYUFGT]. The player stands by it with 3 bobby pins and Lockpick 30 and activates it at 12 s"
+note = "AerotechOfficeInterior01: door 0x000F81B4 (IndDoorSmAnim01, Easy lock, level 25, no key) has SCPT 0x001777EC, whose only block runs when the player activates the door and does nothing but pass the activation on to the door's default [observed: fnvtool script decompile; the door of player report R-X2QYUFGT]. The player stands by it with 3 bobby pins and Lockpick 30 and activates it at 12 s"
 areas = ["lockpick"]
 paths = ["engine/nvf-play/src/script_events.rs", "engine/nvf-play/src/lockpick.rs"]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "000F81B4", NVF_PLAY_TEST_GIVE = "0000000A:3", NVF_PLAY_TEST_ACTIVATE = "12", NVF_PLAY_TEST_LOCKPICK = "1:skill:30" }
@@ -28959,8 +28959,8 @@ expect = [
   { re = 'tiles: HUDMainMenu drawn from tiles \(\d+ file tiles, [1-9]\d* code tiles\); hand-built HUD hidden\s*$', label = "the messages, quest notices and subtitles are no longer kept hand-built" },
   "corner message: \"You are now Well Rested!\" for 10 s, icon default",
   "tiles: QuestReminder banner Quest added: BACK IN THE SADDLE",
-  "tiles: QuestReminder 1 objectives: Talk to Sunny Smiles in the Prospector Saloon.",
-  "tiles: QuestReminder 2 objectives: COMPLETED: Talk to Sunny Smiles in the Prospector Saloon. | Meet Sunny Smiles behind the Prospector Saloon.",
+  { re = 'tiles: QuestReminder 1 objectives: (?!COMPLETED: )[^|]+', label = "VCG02's objective 3, open" },
+  { re = 'tiles: QuestReminder 2 objectives: COMPLETED: [^|]+ \| (?!COMPLETED: )[^|]+', label = "objective 3 completed over objective 5" },
   { re = 'script: print "tiles notices 130 2 470 400"', label = "the copies at the original's observed paths: the text *:1 at x 130 depth 2, the bracket *:0 470 wide, the subtitle text at x 400" },
 ]
 manual = "tiles_hud_notices_banner.png: \"Quest added\" over BACK IN THE SADDLE at the left, \"You are now Well Rested!\" beside its icon and bracket at the top left, drawn once (no hand-built copy under them); tiles_hud_notices_objectives.png: the two objectives with a filled and an open square, the message still at the top left; compare with quest-messages' and corner-messages' frames"

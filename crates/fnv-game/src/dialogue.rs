@@ -337,10 +337,10 @@ impl<'a> Game<'a> {
     ///   base form) [documented: Category:Dialogue: "Speaker" acts like GetIsID], unless
     ///   the line has a condition on the subject of its own that names who says it
     ///   (GetIsID, or GetInFaction, GetIsClass, GetIsRace, GetIsVoiceType, IsInList):
-    ///   then that condition decides [hypothesis, #2548: Cottonwood Cove's "Halt!"
+    ///   then that condition decides [hypothesis, #2548: Cottonwood Cove's challenge
     ///   greeting 0x0013AC97 names the AAM explorer and tests the explorers' faction,
     ///   and the three other explorers have force-greet packages of their own on
-    ///   GREETING that would end on "Move along." otherwise; 19 lines of FalloutNV.esm
+    ///   GREETING that would end on a dismissal line otherwise; 19 lines of FalloutNV.esm
     ///   have a fixed speaker and such a group condition without GetIsID]. The wiki has the field act like GetIsID "when dialogue is exported";
     ///   262 lines of FalloutNV.esm name a fixed speaker other than the actor of their
     ///   own GetIsID condition, 167 of them the end slides (fixed speaker a Boomer or
@@ -733,8 +733,8 @@ impl<'a> Game<'a> {
     /// [`Game::start_dialogue`], except that **a greeting with the Goodbye flag opens a
     /// conversation too**: the player is held, as in any conversation, until the line is
     /// over, and the Goodbye flag then ends it [owner statement 2026-10-11, of Sunny
-    /// Smiles's "Hear that up on the ridge…" (INFO 0010A1ED, a Goodbye greeting said by
-    /// her Dialogue package VCG02SunnySmilesDialogueSneakStart): it "needs to lock the
+    /// Smiles's greeting INFO 0010A1ED (a Goodbye greeting said by her Dialogue package
+    /// VCG02SunnySmilesDialogueSneakStart): it "needs to lock the
     /// player into dialogue even though there are no responses from the player";
     /// documented: StartConversation's allowMovement, "Enter 1 to enable movement
     /// during conversation", so by default the player does not move; hypothesis: the
@@ -1541,7 +1541,7 @@ impl<'a> Game<'a> {
     }
 
     /// [`Game::choice_text`] as the menu shows it, its player string codes expanded
-    /// ([`Game::expand_codes`]; FalloutNV.esm's topics read "The name's &PCName;."
+    /// ([`Game::expand_codes`]; FalloutNV.esm's topics carry `&PCName;` in their text
     /// [observed]).
     pub fn shown_choice_text(&self, c: &Choice) -> String {
         self.expand_codes(&self.choice_text(c))
@@ -1572,12 +1572,11 @@ impl<'a> Game<'a> {
 
     /// Whether the player is dim: Intelligence at or below
     /// `iDialogueDummySpeakThisIntOrBelow` (3 in FalloutNV.esm [observed]). A dim player's
-    /// lines show their topic's Dumb Response (DIAL TDUM: "Peace." is "Pizza.", "Where
-    /// should I route the power?" is "Where me send shiny juice?" [observed: the 135
-    /// topics that have one]), and lines flagged Low Intelligence are said to it only, those
+    /// lines show their topic's Dumb Response (DIAL TDUM, a simple-minded rewording of the
+    /// prompt [observed: the 135 topics that have one]), and lines flagged Low Intelligence are said to it only, those
     /// flagged High Intelligence only to a player who is not [observed: the masters' Low
-    /// Intelligence lines carry the acting note "{Dummy}", "realizing the player is not very
-    /// smart", their High Intelligence twins "{Non-Dummy}"]. That the setting is the bound
+    /// Intelligence lines carry an acting note saying the speaker sees the player is dim,
+    /// their High Intelligence twins one saying the opposite]. That the setting is the bound
     /// for all three is a [hypothesis] from its name (dialogue.md §2).
     /// A player whose Intelligence cannot be read (no player record) is not dim.
     pub fn player_dim(&mut self) -> bool {
@@ -2262,10 +2261,10 @@ impl<'a> Game<'a> {
 /// How many of a follow-up line's first responses (in response order) only repeat, word
 /// for word, a response the line before it has just said: they are passed over, so a
 /// sentence is not said twice in a row. In FalloutNV.esm two follow-ups do this: Ranger
-/// Ghost's first greeting (INFO 0015E605) says "You a Courier? …" as its second response
-/// and its follow-up 0015E608, which carries her choices and end script, has that one
-/// response again (with its own voice file); Joana's Goodbye "Follow me, hon." (INFO
-/// 0012589A) leads to a Goodbye line of the same words (001263FA) [observed: `fnvtool
+/// Ghost's first greeting (INFO 0015E605) asks the player a question as its second
+/// response and its follow-up 0015E608, which carries her choices and end script, has
+/// that one response again (with its own voice file); Joana's Goodbye line INFO
+/// 0012589A leads to a Goodbye line of the same words (001263FA) [observed: `fnvtool
 /// dialogue lines --all`, 2026-11-30: of 2,477 follow-up links these are the only two
 /// whose target repeats a response's text]. The other greeting leading to 0015E608
 /// (0015E606, for a sneaking player) does not say the sentence, so 0015E608 keeps it.

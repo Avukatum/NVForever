@@ -1827,7 +1827,7 @@ fn added_topics_follow_ups_and_the_topic_list() {
 }
 
 /// A follow-up whose first responses repeat, word for word, one the line before it said
-/// passes them over (Ranger Ghost's "You a Courier?", INFO 0015E605 → 0015E608): only the
+/// passes them over (Ranger Ghost's question to the player, INFO 0015E605 → 0015E608): only the
 /// rest is said; with nothing left it is said silently, its end script still runs and the
 /// choices come after it.
 #[test]
