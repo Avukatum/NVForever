@@ -2977,12 +2977,22 @@ fn run_line(rt: &mut Runtime, call: &ConsoleCall) -> Result<ConsoleReply, String
         return compiled(g, call, on);
     }
     // Decide before calling any host function so a runtime failure never retries a side effect.
-    let use_compiler = fnv_game::functions::console::call_has_expression(g, line, &func, args)
+    let explicit_compiler = fnv_game::functions::console::call_has_expression(g, line, &func, args)
         || args.iter().any(|a| g.has_console_local(a))
-        || g.data.table.unnumbered.contains_key(&func.to_ascii_lowercase())
-        || g.data.table.by_name(&func).is_none();
-    if use_compiler {
-        return compiled(g, call, on);
+        || g.data.table.unnumbered.contains_key(&func.to_ascii_lowercase());
+    let unknown_command = g.data.table.by_name(&func).is_none();
+    if explicit_compiler || unknown_command {
+        return match compiled(g, call, on) {
+            Err(err)
+                if !explicit_compiler
+                    && err
+                        .strip_prefix("unknown function: ")
+                        .is_some_and(|name| name.eq_ignore_ascii_case(first) || name.eq_ignore_ascii_case(&func)) =>
+            {
+                Err(format!("Script command \"{func}\" not found."))
+            }
+            other => other,
+        };
     }
     let asked = g.toggles.asked.len();
     let called = fnv_game::functions::console::call_words(g, on, &func, args, "console")?;
@@ -3213,6 +3223,24 @@ mod tests {
         assert_eq!(call(rt, "player.GetAV Health"), ["GetActorValue on player >> 70.00"]);
         assert_eq!(call(rt, "r.GetAV Health"), ["r.GetAV Health >> 70"]);
         assert_eq!(call(rt, "player.GetAV Health + x"), ["player.GetAV Health + x >> 80"]);
+    }
+
+    #[test]
+    fn unknown_plain_console_command_reports_script_command_not_found() {
+        let mut st = ScriptState::over_no_plugins();
+        let rt = st.rt.as_mut().unwrap();
+        let call = |rt: &mut Runtime, line: &str, repl_mode: bool| {
+            run_call(rt, &ConsoleCall { line: line.into(), selected: None, active_quest: None, repl_mode }).lines
+        };
+
+        assert_eq!(call(rt, "frobnicate 3", false), ["Script command \"frobnicate\" not found."]);
+        assert_eq!(call(rt, "player.frobnicate 3", false), ["Script command \"frobnicate\" not found."]);
+        assert_eq!(call(rt, "if 1\nfrobnicate\nendif", false), ["unknown function: frobnicate"]);
+        assert_eq!(call(rt, "int x", false), ["int x >> ran"]);
+        assert_eq!(call(rt, "set x to 10", false), ["set x to 10 >> 10"]);
+        assert_eq!(call(rt, "eval x * 2", false), ["x * 2 >> 20"]);
+        assert_eq!(call(rt, "1.5 + 2.5", false), ["1.5 + 2.5 >> 4"]);
+        assert_eq!(call(rt, "let y := 5", true), ["let y := 5 >> 5"]);
     }
 
     #[derive(Default)]
