@@ -134,10 +134,20 @@ jobs:
       # runner's 16 GB, where it was killed), so memory may explain the runner losses as well
       # as a hang [hypothesis].
       - name: Engine tests
-        run: cargo test --release --locked
+        run: cargo test --release --locked --timings
         working-directory: engine
         shell: nice -n 10 bash -e {0}
         timeout-minutes: 55
+      # Cargo's timing report (which unit compiled when, on how many cores): the build is
+      # most of this step, so a slow run can be traced to the crate that grew (#6725).
+      - name: Build timings
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: engine-timings
+          path: engine/target/cargo-timings/cargo-timing.html
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Disk left
         if: always()
         run: df -h /
@@ -166,10 +176,20 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
       # At the engine job's priority and limit, for the same reasons (its comments above).
       - name: Game library tests
-        run: cargo test --release --locked -p nvforever --lib
+        run: cargo test --release --locked -p nvforever --lib --timings
         working-directory: engine
         shell: nice -n 10 bash -e {0}
         timeout-minutes: 55
+      # Cargo's timing report (which unit compiled when, on how many cores): the build is
+      # most of this step, so a slow run can be traced to the crate that grew (#6725).
+      - name: Build timings
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: engine-game-tests-timings
+          path: engine/target/cargo-timings/cargo-timing.html
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Disk left
         if: always()
         run: df -h /

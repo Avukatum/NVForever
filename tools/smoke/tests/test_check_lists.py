@@ -51,7 +51,7 @@ def from_doc(text: str) -> list[str]:
 
 def from_ci(text: str, windows: bool = False) -> list[str]:
     """The check commands of ci.yml's steps, in order: `run:` lines (with their
-    `working-directory`, the Python suites' `-v` dropped) and the cargo-deny action's
+    `working-directory`, the Python suites' `-v` and cargo's `--timings` dropped) and the cargo-deny action's
     `command` (with its `manifest-path`). The jobs whose name starts with `windows` are
     left out, or with `windows` are the only ones read."""
     steps: list[dict[str, str]] = []
@@ -77,7 +77,9 @@ def from_ci(text: str, windows: bool = False) -> list[str]:
             mp = s.get("manifest-path")
             out.append(norm(f"cargo deny {'--manifest-path ' + mp + ' ' if mp else ''}{s.get('command', 'check')}"))
         elif CHECK.match(s.get("run", "")):
-            cmd = re.sub(r"\s-v$", "", s["run"])
+            # `-v` (the Python suites) and `--timings` (cargo's build report, kept as an
+            # artifact) change what is printed, not what is checked.
+            cmd = re.sub(r"\s(-v|--timings)(?=\s|$)", "", s["run"])
             out.append(norm(cmd, s.get("working-directory")))
     return out
 
