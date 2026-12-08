@@ -45,6 +45,7 @@ come from MO2; its code does not. Only this page changes.
 - **Tabs.**
   - Plugins: the load order and backups.
   - Conflicts: which mod wins each file.
+  - Saves.
   - Tools: outside programs the player adds by file picker (a program, a `.sh` file or an
     AppImage), each with its own arguments and starting folder. A path inside the game
     folder is stored relative to it; a path that is gone says "not found" and **Locate…**
