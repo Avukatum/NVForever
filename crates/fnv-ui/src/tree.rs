@@ -2882,15 +2882,16 @@ impl Ui {
             //   1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 + JohnnyGuitarNVSE
             //   528, 2026-12-08, GSDocMitchellHouse, FalloutNV.esm only, isolated staging
             //   copy, read-only, tools/capture/nvse/catalogs/wave4_ui_trait_defaults.json;
-            //   Python BSA inspection of `Fallout - Misc.bsa` `menus\main\hud_main_menu.xml`
+            //   `fnvtool bsa extract` on `Fallout - Misc.bsa` `menus\main\hud_main_menu.xml`
             //   confirms `XPAmount` omits `<alpha>`/`<brightness>` and authors `<visible>`],
             //   `visible=1` [design: matches NVForever's visible-by-default rendering for
             //   unauthored `<text>` tiles]
-            // - `<menu>`: `brightness` missing (-999 -> 0) [observed: same catalog; Python
-            //   BSA inspection confirms `HUDMainMenu` omits `<brightness>` and authors
-            //   `<alpha>`/`<visible>`]; omitted `alpha=255`, `visible=1` [hypothesis]
+            // - `<menu>`: `brightness` missing (-999 -> 0) [observed: same catalog;
+            //   `fnvtool bsa extract` confirms `HUDMainMenu` omits `<brightness>` and
+            //   authors `<alpha>`/`<visible>`]; omitted `alpha` and `visible` stay at 0
+            //   (absent) until a live `<menu>` omitted-trait probe runs
             // - `<rect>`: `visible=1`, `alpha`/`brightness` missing (-999 -> 0)
-            //   [observed: same catalog; Python BSA inspection confirms `HitPoints`,
+            //   [observed: same catalog; `fnvtool bsa extract` confirms `HitPoints`,
             //   `XPMeter`, `RadiationMeter`, and `IM_HeadlineRect` omit all three]
             // - `<image>`: stays at 0 (absent) until an `<image>` omitted-trait probe runs
             // - `screen`/`strings`/`globals`: all missing (-999 -> 0) [observed: same catalog]
@@ -2903,10 +2904,10 @@ impl Ui {
                 } else if ![self.screen, self.strings, self.globals].contains(&Some(t)) {
                     let kind = tile.kind.as_str();
                     let is_alpha_255 = name.eq_ignore_ascii_case("alpha")
-                        && (kind.eq_ignore_ascii_case("text") || kind.eq_ignore_ascii_case("menu"));
+                        && kind.eq_ignore_ascii_case("text");
                     let is_brightness_255 = name.eq_ignore_ascii_case("brightness")
                         && kind.eq_ignore_ascii_case("text");
-                    if kind.eq_ignore_ascii_case("image") {
+                    if kind.eq_ignore_ascii_case("image") || kind.eq_ignore_ascii_case("menu") {
                         Value::default()
                     } else if is_alpha_255 || is_brightness_255 {
                         Value::Num(255.0)

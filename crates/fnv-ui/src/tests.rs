@@ -2669,10 +2669,10 @@ fn omitted_builtin_alpha_brightness_and_visible_read_live_defaults_and_track_wri
     assert_eq!(ui.get_float("TestMenu/probe/user11"), Some(0.0));
     assert_eq!(ui.get_float("TestMenu/probe/user12"), Some(0.0));
     assert_eq!(ui.get_float("TestMenu/probe/user13"), Some(1.0));
-    // <menu>: alpha=255, brightness=0 (missing), visible=1
-    assert_eq!(ui.get_float("TestMenu/probe/user14"), Some(255.0));
+    // <menu>: brightness=0 (missing); omitted alpha and visible stay at 0 (absent) until probed
+    assert_eq!(ui.get_float("TestMenu/probe/user14"), Some(0.0));
     assert_eq!(ui.get_float("TestMenu/probe/user15"), Some(0.0));
-    assert_eq!(ui.get_float("TestMenu/probe/user16"), Some(1.0));
+    assert_eq!(ui.get_float("TestMenu/probe/user16"), Some(0.0));
 
     // Mutating parent traits after initial evaluation must invalidate StructDep::MissingTrait.
     let parent = ui.find_tile("TestMenu/text_host").unwrap();

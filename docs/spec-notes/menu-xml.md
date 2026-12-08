@@ -843,7 +843,7 @@ A trait that is not there reads 0 [hypothesis], except omitted built-in `alpha`,
 `StructDep::MissingTrait` invalidation and keeping `red`/`green`/`blue` at 0 for
 `<systemcolor>` inheritance (#6742). Applying the live `GetUIFloat` observations below
 to XML `<copy>` expression reads (`read_trait`) is [hypothesis]. Stock XML trait
-omissions were verified via Python BSA inspection of `Fallout - Misc.bsa`
+omissions were verified with `fnvtool bsa extract` on `Fallout - Misc.bsa`
 (`menus\main\hud_main_menu.xml`: `XPMeter`, `HitPoints`, and `RadiationMeter` `<rect>`
 tiles omit `<alpha>`, `<brightness>`, and `<visible>`; `XPAmount` `<text>` omits
 `<alpha>` and `<brightness>` and authors `<visible>`; `HUDMainMenu` `<menu>` omits
@@ -858,8 +858,9 @@ tiles omit `<alpha>`, `<brightness>`, and `<visible>`; `XPAmount` `<text>` omits
   omitted-trait default; `1.0` matches NVForever's existing visible-by-default
   rendering for unauthored `<text>` tiles].
 - `<menu>`: `brightness` absent (`-999` -> `0`) [observed: same catalog: `HUDMainMenu`
-  `brightness=-999`]; omitted `alpha=255`, `visible=1` [hypothesis: `HUDMainMenu`
-  authors `<alpha>` and `<visible>` in stock XML].
+  `brightness=-999`]; omitted `alpha` and `visible` stay unchanged at `0` (absent)
+  until a live `<menu>` omitted-trait probe runs (`HUDMainMenu` authors `<alpha>` and
+  `<visible>` in stock XML).
 - `<rect>`: `visible=1`, `alpha`/`brightness` absent (`-999` -> `0`) [observed: same
   catalog: `HitPoints`/`XPMeter`/`RadiationMeter` `alpha=-999`, `brightness=-999`;
   `InventoryMenu/GLOW_BRANCH/IM_MainRect/IM_HeadlineRect` `visible=1`].
