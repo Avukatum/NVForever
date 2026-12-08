@@ -85,8 +85,13 @@ pub struct SmallState {
     pub typewriters: Vec<Typewriter>,
     /// Session-only in-memory shims for ISControl Enabler smooth-ironsights values
     /// (`GetSmoothIronsightsValue` / `GSIV`, `SetSmoothIronsightsValue` / `SSIV`),
-    /// keyed by non-negative integer index. Unset indices default to `0.0` so unmodded
-    /// sessions remain unchanged; no third-party DLL or source consulted [design, #6753].
+    /// keyed by non-negative integer index. Command names, aliases, and
+    /// `(index[, value])` argument forms are [observed: call sites in 1P animation mod
+    /// scripts (Animated Location Discovery and Animated Moments; no script text copied;
+    /// ISControl Enabler DLL and plugin source were NOT consulted)]. Session-only
+    /// in-memory map, default `0.0` return when unset, and setter returning `1`
+    /// (leaving unmodded sessions unchanged) are [design] (NVForever's own session-only
+    /// shim; #6753).
     pub smooth_ironsights_values: HashMap<i32, f64>,
     /// SetFOVRatio's `current fov` and `strength`, for the engine's aiming field of view
     /// (follow-up: the engine does not read it yet).
@@ -924,10 +929,13 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             }
         }
         // ---- ISControl Enabler smooth-ironsights shims ----
-        // Session-only in-memory map for `GetSmoothIronsightsValue` (`GSIV`) and
-        // `SetSmoothIronsightsValue` (`SSIV`), keyed by non-negative integer index.
-        // Unset indices default to 0.0 so unmodded sessions remain unchanged; no
-        // third-party DLL or source consulted [design, #6753].
+        // `GetSmoothIronsightsValue` (alias `GSIV`) and `SetSmoothIronsightsValue`
+        // (alias `SSIV`) names, aliases, and `(index[, value])` argument forms are
+        // [observed: call sites in 1P animation mod scripts (Animated Location Discovery
+        // and Animated Moments; no script text copied; ISControl Enabler DLL and plugin
+        // source were NOT consulted)]. Session-only in-memory map, default 0.0 return
+        // when unset, and setter returning 1 (leaving unmodded sessions unchanged) are
+        // [design] (NVForever's own session-only shim; #6753).
         "getsmoothironsightsvalue" => {
             let Some(idx) = smooth_ironsights_index(args) else {
                 return Some(Ok(zero));
