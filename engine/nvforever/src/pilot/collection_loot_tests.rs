@@ -59,7 +59,7 @@ fn loot_plugin() -> fnv_esm::Plugin {
             [1.34f32.to_le_bytes(), [0; 4], 0x800u32.to_le_bytes()].concat(),
         )],
     );
-    // Synthetic OnAdd: set VMS43.DogTagCollected to VMS43.DogTagCollected + 1.
+    // Synthetic OnAdd script that increments the made-up quest counter by one.
     let statement = |opcode: u16, body: &[u8]| {
         [opcode.to_le_bytes().as_slice(), &(body.len() as u16).to_le_bytes(), body].concat()
     };
@@ -93,12 +93,12 @@ fn loot_plugin() -> fnv_esm::Plugin {
     let quest_script = record(
         b"SCPT",
         QUEST_SCRIPT,
-        &[sub(*b"EDID", b"CounterScript\0"), sub(*b"SCHR", quest_header), sub(*b"SLSD", var), sub(*b"SCVR", b"DogTagCollected\0")],
+        &[sub(*b"EDID", b"CounterScript\0"), sub(*b"SCHR", quest_header), sub(*b"SLSD", var), sub(*b"SCVR", b"Collected\0")],
     );
     let quest = record(
         b"QUST",
         QUEST,
-        &[sub(*b"EDID", b"VMS43\0"), sub(*b"SCRI", QUEST_SCRIPT.0.to_le_bytes()), sub(*b"DATA", [1, 0, 0, 0, 0, 0, 0, 0])],
+        &[sub(*b"EDID", b"CollectQuest\0"), sub(*b"SCRI", QUEST_SCRIPT.0.to_le_bytes()), sub(*b"DATA", [1, 0, 0, 0, 0, 0, 0, 0])],
     );
     let mut item = record(
         b"MISC",
@@ -256,7 +256,7 @@ fn ten_distinct_dogtag_acquisitions_advance_the_quest_counter_through_both_loot_
             let check = |g: &mut Game| {
                 assert_eq!(g.world.item_count(PLAYER, ITEM).unwrap(), n);
                 assert_eq!(g.world.item_count(source, ITEM).unwrap(), 0);
-                assert_eq!(runner::quest_field(g, "VMS43", "var.DogTagCollected").unwrap(), json!(f64::from(n)));
+                assert_eq!(runner::quest_field(g, "CollectQuest", "var.Collected").unwrap(), json!(f64::from(n)));
                 let runs = g.events.iter().filter(|e| {
                     matches!(&e.kind, EventKind::BlockRun { block, on: Some(PLAYER), .. } if block == "OnAdd")
                 }).count();
@@ -285,7 +285,7 @@ fn generic_collection_errand_fires_on_add_once_per_unit_in_stack() {
         hands.game(|g| {
             assert_eq!(g.world.item_count(PLAYER, ITEM).unwrap(), 3);
             assert_eq!(g.world.item_count(CONTAINER, ITEM).unwrap(), 0);
-            assert_eq!(runner::quest_field(g, "VMS43", "var.DogTagCollected").unwrap(), json!(3.0));
+            assert_eq!(runner::quest_field(g, "CollectQuest", "var.Collected").unwrap(), json!(3.0));
             let runs = g.events.iter().filter(|e| {
                 matches!(&e.kind, EventKind::BlockRun { block, on: Some(PLAYER), .. } if block == "OnAdd")
             }).count();
