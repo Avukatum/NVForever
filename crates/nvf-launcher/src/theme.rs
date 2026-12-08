@@ -411,14 +411,22 @@ thread_local! {
     static ACTIVE: Cell<Palette> = const { Cell::new(CLASSIC) };
     /// The theme editor's Show: drawn above the palette in use until it is cleared.
     static PREVIEW: Cell<Option<Palette>> = const { Cell::new(None) };
+    /// [`scoped`]'s palette: drawn above the others while it runs.
+    static SCOPED: Cell<Option<Palette>> = const { Cell::new(None) };
     /// Goes up whenever what [`p`] returns changes, so egui's style is set again.
     static REVISION: Cell<u64> = const { Cell::new(0) };
 }
 
-/// The colours to draw with: the preview's while the theme editor shows one, else the palette
-/// in use.
+/// The colours to draw with: [`scoped`]'s inside it, else the preview's while the theme editor
+/// shows one, else the palette in use.
 #[cfg(feature = "desktop")]
 pub fn p() -> Palette {
+    SCOPED.with(Cell::get).unwrap_or_else(shown)
+}
+
+/// The colours the launcher shows outside [`scoped`]: the preview's, else the palette in use.
+#[cfg(feature = "desktop")]
+pub fn shown() -> Palette {
     PREVIEW.with(Cell::get).unwrap_or_else(|| ACTIVE.with(Cell::get))
 }
 
@@ -457,25 +465,23 @@ pub fn revision() -> u64 {
 
 /// Runs `f` with `palette` as both [`p`] and egui's style, then puts both back, also when `f`
 /// panics: the theme editor and the way back draw in a built-in theme's colours whatever the
-/// player's theme makes of the rest (docs/design/launcher-custom-themes.md).
+/// player's theme makes of the rest (docs/design/launcher-custom-themes.md). The palette sits
+/// in a layer of its own, so a theme switched or previewed inside `f` stays switched.
 #[cfg(feature = "desktop")]
 pub fn scoped<R>(ctx: &egui::Context, palette: Palette, f: impl FnOnce() -> R) -> R {
     struct Restore<'a> {
         ctx: &'a egui::Context,
-        active: Palette,
-        preview: Option<Palette>,
+        scoped: Option<Palette>,
         style: std::sync::Arc<egui::Style>,
     }
     impl Drop for Restore<'_> {
         fn drop(&mut self) {
-            ACTIVE.with(|a| a.set(self.active));
-            PREVIEW.with(|a| a.set(self.preview));
+            SCOPED.with(|a| a.set(self.scoped));
             self.ctx.set_global_style(self.style.clone());
         }
     }
-    let _restore = Restore { ctx, active: ACTIVE.with(Cell::get), preview: PREVIEW.with(Cell::get), style: ctx.global_style() };
-    ACTIVE.with(|a| a.set(palette));
-    PREVIEW.with(|a| a.set(None));
+    let _restore = Restore { ctx, scoped: SCOPED.with(Cell::get), style: ctx.global_style() };
+    SCOPED.with(|a| a.set(Some(palette)));
     ctx.set_global_style(style_for(&ctx.global_style(), &palette));
     f()
 }
@@ -772,6 +778,15 @@ mod tests {
         assert!(caught.is_err());
         assert_eq!(p(), unreadable);
         assert_eq!(ctx.global_style().visuals.override_text_color, Some(unreadable.text));
+        // A switch or a preview made inside stays once it ends.
+        scoped(&ctx, CLASSIC, || {
+            set_palette(MOJAVE);
+            set_preview(Some(PHOSPHOR));
+            assert_eq!(p(), CLASSIC);
+            assert_eq!(shown(), PHOSPHOR);
+        });
+        assert_eq!((p(), active()), (PHOSPHOR, MOJAVE));
+        set_preview(None);
         set_palette(CLASSIC);
     }
 

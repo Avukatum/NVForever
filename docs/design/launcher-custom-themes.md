@@ -6,6 +6,7 @@ maintainer's word on the questions in #6949 is still awaited. Everything here is
 behaviour is read from the games. The built-in themes are `docs/design/launcher-themes.md`. Code:
 `src/theme.rs` (the palette at run time), `src/readable.rs` (the readability table, Simple mode),
 `src/custom_theme.rs` (files, names, theme.json), `src/app/themes.rs` (the dropdown, editor, popup).
+The player page is `docs/launcher-themes.md`.
 
 ## Why
 
@@ -197,9 +198,12 @@ The look switches (corner, capital headings, glow, scanlines) are untouched by S
   fails the table asks "Text is hard to read. Save anyway?".
 - Closing without saving goes back to the last saved look.
 - A standing line: "Launcher updates can change how custom themes look."
-- The editor draws in the base built-in's colours: a guard swaps `theme::p()` and egui's global style
-  around its `show` call and restores them, also on a panic. The dropdown and its Reset use the custom theme's
-  colours, and the base's when the custom theme fails the table. Test: a theme with 1:1 text still
+- The editor draws in the base built-in's colours: a guard (`theme::scoped`) puts that palette in a layer
+  of its own above the others and swaps egui's global style around its `show` call, and restores them,
+  also on a panic; a theme switched inside it stays switched. The dropdown and its Reset use the colours
+  on screen, and the base's whenever those fail the table (a saved theme or the Show preview).
+- Opening the dropdown reads the themes folder again and applies the theme in use from it, so a
+  theme.json edited by hand shows without a restart. Test: a theme with 1:1 text still
   draws the editor and the way back readably.
 
 ### Revert

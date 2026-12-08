@@ -141,9 +141,14 @@ impl App {
 
     /// The theme dropdown under the title: the built-ins, the player's themes, Customise… and
     /// Edit…, then the scanlines switch; beside it the way back while a custom theme is in
-    /// use. Drawn in the built-in's colours when the custom theme fails the table.
+    /// use. Drawn in the built-in's colours whenever the colours on screen fail the table: a
+    /// saved theme or the editor's Show preview.
     pub(super) fn theme_picker(&mut self, ui: &mut egui::Ui) {
-        match self.custom_in_use().filter(|c| readable::fails(&c.palette)).map(|c| c.base().to_owned()) {
+        let fallback = readable::fails(&theme::shown()).then(|| match &self.themes.editor {
+            Some(ed) => *ed.draft.base(),
+            None => self.base_in_use().palette,
+        });
+        match fallback {
             Some(base) => {
                 let ctx = ui.ctx().clone();
                 theme::scoped(&ctx, base, || {
@@ -207,7 +212,8 @@ impl App {
                     });
                 });
                 ui.separator();
-                let offered = theme::p().scanlines;
+                // The theme's own switch, not the fallback colours'.
+                let offered = theme::shown().scanlines;
                 ui.add_enabled_ui(offered, |ui| {
                     ui.label(RichText::new("Scanlines").small().color(theme::p().weak)).on_disabled_hover_text("This theme has no scanlines.");
                     ui.horizontal(|ui| {
@@ -241,8 +247,11 @@ impl App {
                 pick = Some(back.id.to_string());
             }
         }
+        // Opening the dropdown reads the themes folder again, and the theme in use from it, so a
+        // theme.json edited by hand shows without a restart.
         if open && !self.themes.was_open {
             self.rescan_themes(false);
+            self.resolve_theme();
         }
         self.themes.was_open = open;
         if let Some(id) = pick.filter(|id| *id != in_use) {
@@ -315,7 +324,7 @@ impl App {
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(true)
-                .default_width(460.0)
+                .default_width(580.0)
                 .default_height(560.0)
                 .show(ctx, |ui| act = editor_ui(ui, ed, &palette, used_bg));
             if !open {
@@ -610,7 +619,8 @@ fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Col
                     let before = c;
                     colour_button(ui, &mut c);
                     let text = ed.hex.entry(f).or_insert_with(|| custom::hex(before));
-                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(70.0).char_limit(7).font(egui::TextStyle::Monospace));
+                    // A fixed size: a grid cell would squeeze the box below "#RRGGBB".
+                    let r = ui.add_sized([84.0, 22.0], egui::TextEdit::singleline(text).char_limit(7).font(egui::TextStyle::Monospace));
                     if r.changed() {
                         if let Some(parsed) = custom::parse_hex(text) {
                             c = parsed;
