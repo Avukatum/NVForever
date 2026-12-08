@@ -59,7 +59,7 @@ fn shared_hull(poly: ConvexPolyhedron, optimize: bool) -> SharedShape {
 }
 
 fn should_wrap_hull(vertex_count: usize, has_wide_faces: impl FnOnce() -> bool) -> bool {
-    vertex_count <= MAX_HULL_SUPPORT_VERTICES && (vertex_count >= MIN_HULL_SUPPORT_VERTICES || has_wide_faces())
+    vertex_count <= MAX_HULL_SUPPORT_VERTICES && (vertex_count >= MIN_SUPPORT_ONLY_VERTICES || has_wide_faces())
 }
 
 fn has_wide_faces(poly: &ConvexPolyhedron) -> bool {
@@ -223,6 +223,9 @@ struct HullSupport {
 
 // [design] Keep small hulls on the linear scan and bound local plateau work.
 const MIN_HULL_SUPPORT_VERTICES: usize = 17;
+// [design: 2026-12-08 benchmark showed v18 regressed 19.1 -> 27.6 ns with crossover near 32
+// vertices; keep 17 for wide-face hulls that already wrap in Hull]
+const MIN_SUPPORT_ONLY_VERTICES: usize = 32;
 // Each vertex index must fit in u16, including the last vertex at index u16::MAX.
 const MAX_HULL_SUPPORT_VERTICES: usize = u16::MAX as usize + 1;
 const MAX_SUPPORT_PLATEAU: usize = 24;
@@ -581,10 +584,43 @@ mod tests {
     fn hull_wrapping_respects_index_capacity() {
         assert!(!should_wrap_hull(16, || false));
         assert!(should_wrap_hull(16, || true));
-        assert!(should_wrap_hull(17, || false));
+        assert!(!should_wrap_hull(17, || false));
+        assert!(should_wrap_hull(17, || true));
+        assert!(!should_wrap_hull(31, || false));
+        assert!(should_wrap_hull(32, || false));
         assert!(should_wrap_hull(65_536, || false));
         assert!(!should_wrap_hull(65_537, || false));
         assert!(!should_wrap_hull(65_537, || true));
+    }
+
+    #[test]
+    fn support_only_wrapping_boundary_respects_crossover_and_wide_face_threshold() {
+        let mut pts31 = slab(MIN_SUPPORT_ONLY_VERTICES - 3, 0.5, 0.5, 0.0);
+        pts31.extend([Vector::Z * 0.5, -Vector::Z * 0.5]);
+        let poly31 = ConvexPolyhedron::from_convex_hull(&pts31).unwrap();
+        assert_eq!(poly31.points().len(), 31);
+        assert!(!has_wide_faces(&poly31));
+        let shape31 = shared_hull(poly31, true);
+        assert!(shape31.as_shape::<Hull>().is_none());
+        assert!(shape31.as_convex_polyhedron().is_some());
+
+        let mut pts32 = slab(MIN_SUPPORT_ONLY_VERTICES - 2, 0.5, 0.5, 0.0);
+        pts32.extend([Vector::Z * 0.5, -Vector::Z * 0.5]);
+        let poly32 = ConvexPolyhedron::from_convex_hull(&pts32).unwrap();
+        assert_eq!(poly32.points().len(), 32);
+        assert!(!has_wide_faces(&poly32));
+        let shape32 = shared_hull(poly32, true);
+        let hull32 = shape32.as_shape::<Hull>().expect("32-vertex support-only hull must wrap");
+        assert!(matches!(hull32.geometry, HullGeometry::Polyhedron { support: Some(_), .. }));
+
+        let mut pts17 = slab(MIN_HULL_SUPPORT_VERTICES - 1, 2.0, 1.0, 0.0);
+        pts17.push(Vector::Z);
+        let poly17 = ConvexPolyhedron::from_convex_hull(&pts17).unwrap();
+        assert_eq!(poly17.points().len(), 17);
+        assert!(has_wide_faces(&poly17));
+        let shape17 = shared_hull(poly17, true);
+        let hull17 = shape17.as_shape::<Hull>().expect("17-vertex wide-face hull must stay wrapped");
+        assert!(matches!(hull17.geometry, HullGeometry::Polyhedron { support: Some(_), .. }));
     }
 
     #[test]
@@ -614,12 +650,12 @@ mod tests {
             world.bodies[body].translation().x
         }
 
-        // A 17-vertex bipyramid with triangular faces. This was a plain polyhedron
+        // A 32-vertex bipyramid with triangular faces. This was a plain polyhedron
         // before indexed support became available for hulls without wide faces.
-        let mut points = slab(MIN_HULL_SUPPORT_VERTICES - 2, 0.5, 0.5, 0.0);
+        let mut points = slab(MIN_SUPPORT_ONLY_VERTICES - 2, 0.5, 0.5, 0.0);
         points.extend([Vector::Z * 0.5, -Vector::Z * 0.5]);
         let poly = ConvexPolyhedron::from_convex_hull(&points).unwrap();
-        assert_eq!(poly.points().len(), MIN_HULL_SUPPORT_VERTICES);
+        assert_eq!(poly.points().len(), MIN_SUPPORT_ONLY_VERTICES);
         assert!(!has_wide_faces(&poly));
 
         let plain = shared_hull(poly.clone(), false);
