@@ -1337,7 +1337,14 @@ fn runtime_script_runner_and_compile_script_share_hud_bar_owner_scope() {
     g.other.plugin = "other.esp".into();
     assert_eq!(n(run(&mut g, "HudBarExists", &[s("WidgetBar")])), 0.0);
     run(&mut g, "HudBarShowBar", &[s("WidgetBar"), x(0.0)]);
-    // A second runtime script still sees the bar as visible and can destroy it.
+    // Named runtime callers (`query` / `console`) share the runtime 0xFF scope, and empty ""
+    // stays console's match-any wildcard.
+    g.other.plugin = "query".into();
+    assert_eq!(n(run(&mut g, "HudBarGetVisible", &[s("WidgetBar"), x(10.0)])), 1.0);
+    g.other.plugin = "console".into();
+    assert_eq!(n(run(&mut g, "HudBarGetVisible", &[s("WidgetBar"), x(10.0)])), 1.0);
+    g.other.plugin.clear();
+    assert_eq!(n(run(&mut g, "HudBarExists", &[s("WidgetBar")])), 1.0);
     g.other.plugin = "CompileScript HudWidget/ProcessUDF.gek".into();
     assert_eq!(n(run(&mut g, "HudBarGetVisible", &[s("WidgetBar"), x(10.0)])), 1.0);
     run(&mut g, "HudBarDestroy", &[s("WidgetBar")]);

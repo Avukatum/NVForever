@@ -398,22 +398,19 @@ pub struct Bars {
     seq: u32,
 }
 
-/// Normalize a calling script's plugin name to its SUP HUD bar owner scope:
+/// [design] Normalize a calling script's plugin identity to its SUP HUD bar owner scope
+/// using the same runtime-caller rule as `Exec::calling_plugin`
+/// (`crate::game::is_runtime_caller`):
+/// - Empty (`""`) keeps `""` so console lookups match any bar.
+/// - Runtime callers with no plugin of their own (`query`, `console`, `CompileScript`,
+///   `ScriptRunner\...`, and `SR`-owned units via `runtime_caller`) share NVForever's
+///   synthetic runtime `0xFF` owner slot (`"runtime:ff"`) [hypothesis: mirroring SUP NVSE
+///   where runtime scripts execute under mod index `0xFF`].
 /// - ESP/ESM plugins keep their own plugin name (isolated per mod index `0x00..=0xFE`).
-/// - Runtime-compiled scripts (`ScriptRunner\...`, `CompileScript ...`) share the runtime
-///   `0xFF` owner scope (`"runtime:ff"`), matching SUP NVSE where both JIP Script Runner
-///   and `CompileScript` UDFs run under mod index `0xFF` [design].
-/// - Empty (`""`, console/query) keeps `""` so console lookups match any bar.
-fn starts_with_ascii_ci(s: &str, prefix: &str) -> bool {
-    s.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
-}
-
-fn owner_key(plugin: &str) -> &str {
-    if starts_with_ascii_ci(plugin, "scriptrunner\\")
-        || starts_with_ascii_ci(plugin, "scriptrunner/")
-        || plugin.eq_ignore_ascii_case("compilescript")
-        || starts_with_ascii_ci(plugin, "compilescript ")
-    {
+fn owner_key(plugin: &str, runtime_caller: bool) -> &str {
+    if plugin.is_empty() {
+        ""
+    } else if runtime_caller || crate::game::is_runtime_caller(plugin, None) {
         "runtime:ff"
     } else {
         plugin
@@ -422,7 +419,7 @@ fn owner_key(plugin: &str) -> &str {
 
 /// The calling plugin's bar of a name; from the console the first of the name.
 fn find(g: &Game, name: &str) -> Option<usize> {
-    let owner = owner_key(&g.other.plugin);
+    let owner = owner_key(&g.other.plugin, g.other.runtime_caller);
     g.ui_extra.bars.list.iter().position(|b| b.name.eq_ignore_ascii_case(name) && (owner.is_empty() || b.owner.eq_ignore_ascii_case(owner)))
 }
 
@@ -514,7 +511,7 @@ fn apply_fade(g: &mut Game, i: usize) -> bool {
     true
 }
 
-/// A plugin's name by its load-order index, lower case (`0xFF` = runtime scripts).
+/// A plugin's name by its load-order index, lower case (`0xFF` = runtime scripts [hypothesis]).
 fn plugin_at(g: &Game, index: f64) -> Option<String> {
     if index as i64 == 0xFF {
         return Some("runtime:ff".into());
@@ -674,7 +671,7 @@ pub(crate) fn call(g: &mut Game, lname: &str, args: &[XVal]) -> Option<Result<XV
         // not one of 0-5 [hypothesis].
         "hudbarcreate" => {
             let kind = num(args, 3);
-            let owner = owner_key(&g.other.plugin);
+            let owner = owner_key(&g.other.plugin, g.other.runtime_caller);
             if found.is_some_and(|i| g.ui_extra.bars.list[i].owner.eq_ignore_ascii_case(owner)) || !(0.0..=5.0).contains(&kind) {
                 return Some(Ok(zero));
             }
@@ -720,7 +717,7 @@ pub(crate) fn call(g: &mut Game, lname: &str, args: &[XVal]) -> Option<Result<XV
         }
         // The calling plugin's bars [documented: HudBarDestroyAllBars].
         "hudbardestroyallbars" => {
-            let owner = owner_key(&g.other.plugin).to_string();
+            let owner = owner_key(&g.other.plugin, g.other.runtime_caller).to_string();
             let (gone, kept): (Vec<Bar>, Vec<Bar>) = std::mem::take(&mut g.ui_extra.bars.list).into_iter().partition(|b| b.owner.eq_ignore_ascii_case(&owner));
             g.ui_extra.bars.list = kept;
             for b in gone {
@@ -735,7 +732,7 @@ pub(crate) fn call(g: &mut Game, lname: &str, args: &[XVal]) -> Option<Result<XV
         // numbers -1 [hypothesis].
         "hudbargetallbars" => {
             let all = num(args, 0) != 0.0;
-            let owner = owner_key(&g.other.plugin).to_string();
+            let owner = owner_key(&g.other.plugin, g.other.runtime_caller).to_string();
             let bars: Vec<Bar> = g.ui_extra.bars.list.iter().filter(|b| all || b.owner.eq_ignore_ascii_case(&owner)).cloned().collect();
             let list = |g: &mut Game, items: Vec<XVal>| {
                 let entries = items.into_iter().enumerate().map(|(i, v)| (XKey::Num(i as f64), v)).collect();
@@ -1150,5 +1147,33 @@ mod tests {
         b.step_presence(INSTANT, 0.1);
         b.step_presence(NONE, 0.1);
         assert_eq!(b.presence, 1.0, "the instant condition hid it last");
+    }
+
+    #[test]
+    fn owner_key_reuses_is_runtime_caller_and_keeps_empty_console_wildcard() {
+        use crate::game::is_runtime_caller;
+        use fnv_script::UnitOwner;
+
+        // Empty plugin stays "" for console match-any lookup even when runtime_caller is set.
+        assert_eq!(owner_key("", false), "");
+        assert_eq!(owner_key("", true), "");
+
+        // Named runtime callers share "runtime:ff".
+        assert_eq!(owner_key("query", false), "runtime:ff");
+        assert_eq!(owner_key("console", false), "runtime:ff");
+        assert_eq!(owner_key("CompileScript", false), "runtime:ff");
+        assert_eq!(owner_key("CompileScript HudWidget/Handler.gek", false), "runtime:ff");
+        assert_eq!(owner_key("ScriptRunner\\gr_hud.txt", false), "runtime:ff");
+        assert_eq!(owner_key("ScriptRunner/gr_hud.txt", false), "runtime:ff");
+
+        // SR-owned units map to "runtime:ff" via is_runtime_caller even with a custom label.
+        let sr_owner = UnitOwner::Other { sig: "SR".into(), form: 0, ordinal: 0 };
+        let sr_runtime = is_runtime_caller("custom_sr_label", Some(&sr_owner));
+        assert!(sr_runtime);
+        assert_eq!(owner_key("custom_sr_label", sr_runtime), "runtime:ff");
+
+        // Regular ESP/ESM plugins stay isolated.
+        assert_eq!(owner_key("FalloutNV.esm", false), "FalloutNV.esm");
+        assert_eq!(owner_key("MyMod.esp", false), "MyMod.esp");
     }
 }
