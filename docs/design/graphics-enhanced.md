@@ -2432,7 +2432,7 @@ one 1.25 times nearer, `near_set`) in the near one, the rest in the far one, eac
 static cache of its own (the patched bevy_pbr's `HoldLightShadowMaps::far_slots`, a third
 cube binding, 50, in the mesh views (45 at first; 45 and 46 went to the volumetric light, 47 to 49 are for the bounce light of #4442); a light's slot there is 128 + its slot, read in
 `shadow_sampling.wesl` `nvf_point_far`). Sides (`cube_sides`): Performance 512 for all
-(1024 with Shadow resolution 4096), no far texture; Quality 1024 and 512. A light that has to change texture does so in sight of
+(also with Shadow resolution 4096, #6218), no far texture; Quality 1024 and 512. A light that has to change texture does so in sight of
 the camera, two a frame at most, and draws all its faces with every caster in that frame
 (`LampState::reslot`), so its shadow does not leave the picture; its caches follow. Memory
 (logged): the player's living room, 9 lights, 453 MB on Quality (604 MB with all at 1024). Checked: a teleport every 2 s round the Prospector Saloon (24 lights)
