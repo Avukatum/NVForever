@@ -504,7 +504,7 @@ settings-page.md) [design]:
 | Visual Only | `weapon-inertia` | Weapon Inertia | The arms' lag, steps, bob, jump and landing dip, the muzzle tip in the air, the breathing drift, the gun's recoil springs, the weapon's weight in all of it (§1.4a); `--no-weapon-sway`, a saved `weapon-sway` read as it |
 | | `animation-smoothing` | Animation Smoothing | Every first-person clip fade on the settling curve, the draw and holster played by their motion along it, eased starts and slow returns of attacks, reloads and jams, the aim's cross-over, the true iron sights' and the zoom's curve, the loop seams, the Pip-Boy's ease; at Weapon Handling's pace, else at the game's own (the aim at the true iron sights' 0.35 s / 0.3 s), so it changes the look only |
 | | `camera-motion` | Camera Motion | The head bob and the head's lag from the body's acceleration (§1.4a.1), the breathing camera, out of breath (the view's and the gun's breath faster and deeper after running), a blow's jolt of the view and the gun; `--no-head-bob`, a saved `head-bob` read as it |
-| | `third-person-motion` | Third-person body motion | Off by default (`--third-person-motion`, owner 2026-12-07): in third person the body leans, trails, turns into a diagonal run and sways on quick turns, and the camera trails, bobs and sits lower indoors; the rows under it tune each part (§1.4a.5) |
+| | `third-person-motion` | Third-person body motion | Off by default (`--third-person-motion`, owner 2026-12-07, #6536): in third person the body leans, trails, turns into a diagonal run and sways on quick turns, and the camera trails, bobs and sits lower indoors; the rows under it tune each part (§1.4a.5) |
 
 The empty lines are `settings_layout::Section::gap` (`ViewEntry::Gap`), used only here, so
 the other tabs' lines are as they were. Smoke: `advanced-movement-menu` (the tab's lines in
@@ -804,14 +804,14 @@ tuned by eye]:
   third-person pivot's frame-to-frame movement against the head's; smoke
   `head-bob-first-person`, `head-bob-third-person`. Third-person body motion (§1.4a.5, off by
   default) adds a dip at each footfall, the camera's trail of a rise or a fall and its drop
-  indoors on top of this [owner 2026-12-07].
+  indoors on top of this [owner 2026-12-07, #6536].
 
 ### 1.4a.5 Third-person body motion (owner, 2026-12-07)
 
 NVF Features › Visual Only, after Camera Motion: the main switch Third-person body motion
 (`third-person-motion`, `--third-person-motion` / `--no-third-person-motion`), off by
-default [owner 2026-12-07], and under it the rows that tune it, greyed while it is off
-("Needs Third-person Body Motion."). In third person the body moves with the player's own
+default [owner 2026-12-07, #6536], and under it the rows that tune it, greyed while it is off
+("Needs Third-person body motion."). In third person the body moves with the player's own
 motion on top of its clips, and the camera with it. NVForever's own feature: the motion is
 `engine/nvforever/src/third_motion.rs` (headless; every constant named there [design, tuned
 by eye]), the wiring `player_body.rs` [design throughout]:

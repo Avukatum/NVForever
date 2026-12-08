@@ -405,7 +405,7 @@ fn register_picture_rows(app: &mut App) {
 /// The third-person body motion rows (`crate::third_motion::ThirdMotionSettings`, kept in
 /// `PlayerBody::third_motion`): the main switch, the head's list, the diagonal switch, then
 /// the sliders, in NVF Features › Visual Only after Camera Motion; every row but the main
-/// switch greyed while it is off (`nvf_settings_layout::NEEDS`) [design: owner 2026-12-07:
+/// switch greyed while it is off (`nvf_settings_layout::NEEDS`) [design: owner 2026-12-07, #6536:
 /// that place, the main switch off by default]. A strength slider's part 0..1 is 0-200%
 /// (100% the default); Lower camera indoors' is 0-16 units.
 fn register_third_motion(app: &mut App) {

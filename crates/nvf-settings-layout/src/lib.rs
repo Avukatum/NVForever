@@ -142,7 +142,7 @@ pub const NVF_FEATURES_KEYS: [&str; 27] = [
     "weapon-inertia",
     "animation-smoothing",
     "camera-motion",
-    // Third-person body motion, in Visual Only after Camera Motion [owner 2026-12-07].
+    // Third-person body motion, in Visual Only after Camera Motion [owner 2026-12-07, #6536].
     "third-person-motion",
     "third-person-head-look",
     "third-person-diagonal",
@@ -325,7 +325,7 @@ pub const SECTIONS: &[Section] = &[
     // Sprint after Advanced Recoil (#3000).
     section(NVF_FEATURES_TAB, Some("Gameplay"), &["movement-inertia", "weapon-handling", "advanced-recoil", "sprint", "poker-tables", "PipBoyGlance"]),
     // Third-person body motion after Camera Motion: its main switch, the list, the switch,
-    // then the sliders [owner 2026-12-07].
+    // then the sliders [owner 2026-12-07, #6536].
     section(NVF_FEATURES_TAB, Some("Visual Only"), &["weapon-inertia", "animation-smoothing", "camera-motion", "third-person-motion", "third-person-head-look", "third-person-diagonal", "third-person-lean", "third-person-lag", "third-person-turn-sway", "third-person-head-bob", "third-person-interior-drop"]),
     section(NVF_FEATURES_TAB, Some("World Interaction"), &["grass-fire", "light-campfires"]),
     // The Quick Loot menu (docs/design/quick-loot.md) [design, #2933].
@@ -1166,14 +1166,14 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     ("touch-pipboy-dismiss-travel-v1", "touch-pipboy-dismiss-side-v2", "Needs Pip-Boy downward dismissal."),
     ("lockpick-touch-hints", "lockpick-touch", "Needs Touch lockpicking."),
     ("lockpick-touch-size", "lockpick-touch", "Needs Touch lockpicking."),
-    // Third-person body motion's parts apply only with its main switch on [owner 2026-12-07].
-    ("third-person-head-look", "third-person-motion", "Needs Third-person Body Motion."),
-    ("third-person-diagonal", "third-person-motion", "Needs Third-person Body Motion."),
-    ("third-person-lean", "third-person-motion", "Needs Third-person Body Motion."),
-    ("third-person-lag", "third-person-motion", "Needs Third-person Body Motion."),
-    ("third-person-turn-sway", "third-person-motion", "Needs Third-person Body Motion."),
-    ("third-person-head-bob", "third-person-motion", "Needs Third-person Body Motion."),
-    ("third-person-interior-drop", "third-person-motion", "Needs Third-person Body Motion."),
+    // Third-person body motion's parts apply only with its main switch on [owner 2026-12-07, #6536].
+    ("third-person-head-look", "third-person-motion", "Needs Third-person body motion."),
+    ("third-person-diagonal", "third-person-motion", "Needs Third-person body motion."),
+    ("third-person-lean", "third-person-motion", "Needs Third-person body motion."),
+    ("third-person-lag", "third-person-motion", "Needs Third-person body motion."),
+    ("third-person-turn-sway", "third-person-motion", "Needs Third-person body motion."),
+    ("third-person-head-bob", "third-person-motion", "Needs Third-person body motion."),
+    ("third-person-interior-drop", "third-person-motion", "Needs Third-person body motion."),
 ];
 
 /// The Controls tab's rows that are shown only while the input device is a controller

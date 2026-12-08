@@ -67,7 +67,7 @@
 //! does. In third person the camera's pivot is lifted clear of the bed.
 //!
 //! **Third-person body motion** ([`PlayerBody::third_motion`]; `--third-person-motion` and
-//! the settings page's NVF Features › Visual Only rows, off by default: owner 2026-12-07;
+//! the settings page's NVF Features › Visual Only rows, off by default: owner 2026-12-07, #6536;
 //! `third_motion.rs`, docs/design/player-body.md §1.4a.5): in third person the body leans
 //! into its movement, trails it, turns its hips into a diagonal run and sways on quick
 //! turns, and the camera's pivot trails a rise or a fall, bobs with the footfalls and sits
@@ -1663,7 +1663,7 @@ pub struct PlayerBody {
     /// Third-person body motion: in third person the body leans, trails, turns into a
     /// diagonal run and sways on top of its clips, and the camera trails, bobs and sits
     /// lower indoors (`third_motion.rs`; `--third-person-motion`, the settings page's NVF
-    /// Features › Visual Only rows; off by default, owner 2026-12-07).
+    /// Features › Visual Only rows; off by default, owner 2026-12-07, #6536).
     pub third_motion: ThirdMotionSettings,
     /// A minigame's close camera wants the player's own body out of its view: the slot
     /// machine's camera in on the reels (`slots_view.rs`), where the seated body's head

@@ -1937,7 +1937,7 @@ expect = [
 
 [[scenario]]
 name = "third-person-motion"
-source = "#6510, owner 2026-12-07 (engine/nvforever/src/third_motion.rs, player_body.rs; NVF Features › Visual Only): with Third-person body motion on, in third person the body leans into a run (about 6 degrees at a full run, at most 12), turns its legs into a forward-right run (at most 40 degrees), and sways against a quick turn of the view (at most 15)"
+source = "#6510, owner 2026-12-07, #6536 (engine/nvforever/src/third_motion.rs, player_body.rs; NVF Features › Visual Only): with Third-person body motion on, in third person the body leans into a run (about 6 degrees at a full run, at most 12), turns its legs into a forward-right run (at most 40 degrees), and sways against a quick turn of the view (at most 15)"
 note = "the view goes to third person at 3 s; the run is ahead from 5 s, ahead and to the right from 7 s, ahead again from 9.5 s with the view turned 60 degrees right in 0.6 s and back, then a stop; the screenshots are taken mid-lean, mid-diagonal and mid-turn"
 areas = ["player-body"]
 paths = ["engine/nvforever/src/third_motion.rs", "engine/nvforever/src/player_body.rs"]
@@ -1955,21 +1955,21 @@ expect = [
 
 [[scenario]]
 name = "third-person-motion-off"
-source = "#6510, owner 2026-12-07 (engine/nvforever/src/third_motion.rs, player_body.rs): Third-person body motion is off by default; the same third-person run and turns without its switch move nothing"
+source = "#6510, owner 2026-12-07, #6536 (engine/nvforever/src/third_motion.rs, player_body.rs): Third-person body motion is off by default; the same third-person run and turns without its switch move nothing"
 areas = ["player-body"]
 paths = ["engine/nvforever/src/third_motion.rs", "engine/nvforever/src/player_body.rs"]
 env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_CONTROL = "3:view", NVF_PLAY_TEST_LOOK = "4:0:0,10:0:0,10.1:10:0,10.2:20:0,10.3:30:0,10.4:40:0,10.5:50:0,10.6:60:0,11:50:0,11.1:40:0,11.2:30:0,11.3:20:0,11.4:10:0,11.5:0:0", NVF_PLAY_TEST_MOVE = "5:1:0,7:1:1,9.5:1:0,12:0:0" }
 args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
 run_seconds = 15
 expect = [
-  { text = "third-person motion: off", label = "off by default (owner 2026-12-07)" },
+  { text = "third-person motion: off", label = "off by default (owner 2026-12-07, #6536)" },
   { text = "third-person motion summary", count = 0, label = "no frame of motion: the summary is printed only when it was active" },
   { re = 'third-person motion: lean ', count = 0, label = "no debug line: never active" },
 ]
 
 [[scenario]]
 name = "third-person-motion-settings"
-source = "#6510, owner 2026-12-07 (engine/nvforever/src/settings.rs, crates/nvf-settings-layout/src/lib.rs; docs/settings-reference.md, NVF Features › Visual Only): Third-person body motion turned on on the settings page takes effect in play; Body lean set to 200% and Head follows the view set to While moving on the page are taken; the main switch turned off again mid-run in third person is taken too"
+source = "#6510, owner 2026-12-07, #6536 (engine/nvforever/src/settings.rs, crates/nvf-settings-layout/src/lib.rs; docs/settings-reference.md, NVF Features › Visual Only): Third-person body motion turned on on the settings page takes effect in play; Body lean set to 200% and Head follows the view set to While moving on the page are taken; the main switch turned off again mid-run in third person is taken too"
 areas = ["player-body", "settings"]
 paths = ["engine/nvforever/src/settings.rs", "crates/nvf-settings-layout/src/lib.rs", "engine/nvforever/src/third_motion.rs", "engine/nvforever/src/player_body.rs"]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "3:5,13:14", NVF_PLAY_TEST_SETTINGS = "4:third-person-motion,4.3:third-person-lean=1,4.6:third-person-head-look=While moving,13.4:third-person-motion", NVF_PLAY_TEST_CONTROL = "6:view", NVF_PLAY_TEST_MOVE = "8:1:0,17:0:0" }
@@ -2427,7 +2427,7 @@ forbid = [
 [[scenario]]
 name = "advanced-movement-menu"
 source = "owner 2026-11-15 (\"simplify the Advanced Movement menu\"; engine/nvf-play/src/settings_layout.rs, settings_view.rs; docs/design/player-body.md §1.4a.3): the NVF Features tab lists the Global Toggle and Movement Weight (owner 2026-11-15) under Advanced Movement, then an empty line, Gameplay's three switches, an empty line and Visual Only's three, in the owner's order"
-note = "With Sprint (#3000) the tab is 24 lines and Sprint's row: 25; with Light campfires (#4885) 26; with Poker tables and Pip-Boy glance after Sprint (the owner's word, 2026-11-27) 28; with Third-person body motion's eight rows after Camera Motion (owner 2026-12-07, #6510) 36. The window is 11 lines, but `settings_view::drawn_slots` leaves off its last lines while they are an empty line or a heading whose rows would only start in the next window (#2377: a heading is drawn with its first row): line 11 is the Pip-Boy glance row, so lines 1-11 are drawn, ending at it"
+note = "With Sprint (#3000) the tab is 24 lines and Sprint's row: 25; with Light campfires (#4885) 26; with Poker tables and Pip-Boy glance after Sprint (the owner's word, 2026-11-27) 28; with Third-person body motion's eight rows after Camera Motion (owner 2026-12-07, #6536, #6510) 36. The window is 11 lines, but `settings_view::drawn_slots` leaves off its last lines while they are an empty line or a heading whose rows would only start in the next window (#2377: a heading is drawn with its first row): line 11 is the Pip-Boy glance row, so lines 1-11 are drawn, ending at it"
 areas = ["player-body", "settings"]
 paths = ["engine/nvf-play/src/settings_layout.rs", "engine/nvf-play/src/settings_view.rs", "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/player.rs", "engine/nvforever/src/settings.rs"]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:15", NVF_PLAY_TEST_SETTINGS = "11:tab:NVF Features", NVF_PLAY_TEST_PAUSE_MENU = "12:inspect", NVF_PLAY_TEST_SHOTS = "13:advanced_movement_menu.png" }

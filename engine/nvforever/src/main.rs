@@ -1094,7 +1094,7 @@ struct Args {
     /// Third-person body motion: in third person the body leans into its movement, trails
     /// it, turns its hips into a diagonal run and sways on quick turns, the camera trails a
     /// rise or a fall, bobs with the steps and sits lower indoors, and the head follows the
-    /// view (third_motion.rs); off unless given (owner 2026-12-07); a switch of the settings
+    /// view (third_motion.rs); off unless given (owner 2026-12-07, #6536); a switch of the settings
     /// page.
     #[arg(long, requires = "play", conflicts_with = "no_third_person_motion")]
     third_person_motion: bool,

@@ -1,5 +1,5 @@
 //! Third-person body motion (NVF Features › Visual Only, `third-person-motion`, off by
-//! default: owner 2026-12-07) [design; every constant an engineering choice, to be judged
+//! default: owner 2026-12-07, #6536) [design; every constant an engineering choice, to be judged
 //! by eye]. The player's third-person body and the camera behind it move with the player's
 //! own motion, on top of the clips the body plays:
 //!
@@ -30,7 +30,7 @@
 //! Every smoothed value follows its target by `1 - exp(-dt/tau)` a frame, exact for any
 //! split of time into frames, so the motion is the same at any frame rate.
 //!
-//! Conventions [observed: the code]:
+//! Conventions [design]:
 //! - `Player::heading` is a compass heading in radians, 0 north (+Y), π/2 east (+X), so it
 //!   grows turning right (clockwise seen from above); `Player::pitch` is radians, positive
 //!   looking up (`nvf_play::space::look_dir` is `(sin h cos p, cos h cos p, sin p)`).
