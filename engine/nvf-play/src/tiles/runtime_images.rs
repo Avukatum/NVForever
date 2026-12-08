@@ -126,8 +126,8 @@ impl RuntimeImages {
     /// configured orthonormal marker frame without changing generic XML angles.
     /// Converts the marker frame into the XML counter-clockwise `Turn::angle`
     /// convention so Bevy painting (`draw::turned`, rotating by `-turn.angle`)
-    /// applies `-atan2(sin, cos)` [design, #6770; hypothesis: live original-game visual
-    /// comparison pending].
+    /// applies `-atan2(sin, cos)` [design, #6770; observed: menu-xml.md §3.1.4,
+    /// pipboy.md §5.3].
     pub fn set_recipient_axes(&mut self, name: &str, recipient: TileId, cos: f64, sin: f64) -> bool {
         if ![cos,sin].into_iter().all(f64::is_finite) || (cos*cos+sin*sin-1.).abs() > 1e-9 { return false; }
         self.set_recipient_turn(name, recipient, sin.atan2(cos))

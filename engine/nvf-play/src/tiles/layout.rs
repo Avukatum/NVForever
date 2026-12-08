@@ -116,9 +116,9 @@ pub enum Kind {
 /// - `angle`: radians [documented: GECK wiki "Rotation UI directives", `Rotateangle` "sets
 ///   the rotation degree of an element, in radians", its example 1.570796 "Pi/2
 ///   rotation"]; a positive angle turns the tile counter-clockwise on the screen (with y
-///   running down) [observed: pipboy.md §5.3 (`PathLineTemplate` `rotateangle` +0.377 for a
-///   target up and to the right); design, #6770; hypothesis: live original-game visual
-///   comparison pending].
+///   running down) [observed: FalloutNV.exe 1.4.0.525, 2026-12-08, menu-xml.md §3.1.4;
+///   pipboy.md §5.3 (`PathLineTemplate` `rotateangle` +0.377 for a target up and to the
+///   right)].
 /// - `pivot`: the point turned about, in interface units from the tile's own box's top
 ///   left: `rotateaxisx` "relative to X coordinate of an element", `rotateaxisy` the same
 ///   for Y [documented: the wiki page, its example `width` / 2 "the X center of the
