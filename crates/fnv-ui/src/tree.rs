@@ -1857,13 +1857,17 @@ impl Ui {
     /// (`string` on `<text>`, `filename` on `<image>`) named by a path with exactly one
     /// complete tile match under a menu root [observed: Fallout: New Vegas 1.4.0.525
     /// (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 + JohnnyGuitarNVSE 528, 2026-12-08,
-    /// GSDocMitchellHouse, FalloutNV.esm only, isolated staging copy, read-only,
-    /// tools/capture/nvse/catalogs/wave4_ui_string_omitted_traits.json: `<text>` omitted
-    /// `string` writes `"" -> "probe_txt_1" -> "probe_txt_2"`, `IM_ItemIcon/filename`
-    /// `SetUIString`/`SetUIStringAlt` writes succeed starting from
+    /// GSDocMitchellHouse, FalloutNV.esm only, isolated staging copy,
+    /// tools/capture/nvse/catalogs/wave4_ui_string_omitted_traits.json; stock XML
+    /// omission verified via Python BSA inspection of `Fallout - Misc.bsa`
+    /// `menus\main\hud_main_menu.xml` (`XPAmount` omits `<string>`) and
+    /// `menus\main\inventory_menu.xml` (`IM_ItemIcon` omits `<filename>`): `<text>`
+    /// omitted `string` writes `"" -> "probe_txt_1" -> "probe_txt_2"`,
+    /// `IM_ItemIcon/filename` `SetUIString`/`SetUIStringAlt` writes succeed starting from
     /// `"Interface\\Shared\\empty.dds"`, while omitted `texatlas`, `clicksound`,
     /// mismatched kinds, and unknown traits (`bogustrait`) stay `""` (no-op);
-    /// hypothesis: materializing omitted `<image>` `filename` when initially absent].
+    /// hypothesis: materializing omitted `<image>` `filename` when initially absent and
+    /// `SetUIStringEx` sharing the same setter path].
     pub fn missing_builtin_string_trait_target<'a>(&self, path: &'a str, count: Count) -> Option<(TileId, &'a str)> {
         let (tile, name) = self.unique_missing_trait_target(path, count, is_builtin_string_trait)?;
         let kind = self.tile(tile).kind.as_str();
