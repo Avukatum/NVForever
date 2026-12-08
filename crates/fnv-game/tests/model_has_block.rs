@@ -197,3 +197,14 @@ fn swapping_between_weapons_sharing_attach_model_emits_detach_then_reattach() {
         assert!(g.scene.take_attachment_changes().is_empty());
     });
 }
+
+#[test]
+fn non_weapon_reference_with_bare_attach_model_path_returns_zero_and_queues_no_attach() {
+    with_game(|g| {
+        g.scene.set_tree(FIRST, tree("OwnedRoot"));
+        let ret = query(g, "SetFunctionValue (AttachModel OwnedRefA 1 \"opt\\lens.nif\")");
+        assert_eq!(ret, XVal::Num(0.0), "non-weapon reference with bare path must return 0");
+        assert!(g.scene.take_edits().is_empty(), "must queue no SceneEdit::Attach");
+        assert!(g.scene.take_attachment_changes().is_empty(), "must queue no attachment_change");
+    });
+}

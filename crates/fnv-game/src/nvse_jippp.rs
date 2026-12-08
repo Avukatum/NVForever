@@ -117,8 +117,7 @@ impl Game<'_> {
     /// keyed by `replayed_weapon` so shared-NIF weapon swaps refresh cleanly].
     pub(crate) fn sync_equipped_weapon_attachments(&mut self) {
         use crate::nif_blocks::ModelView;
-        let equipped_weapon = crate::functions::items::equipped_weapon(self, FormId::PLAYER_REF)
-            .filter(|&w| w != FormId::PLAYER_REF);
+        let equipped_weapon = crate::functions::items::equipped_weapon(self, FormId::PLAYER_REF);
         let wanted: Vec<(String, String)> = equipped_weapon
             .and_then(|w| self.jippp.nodes.get(&w))
             .map(|list| {

@@ -1212,11 +1212,18 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
             let mode = num(args, 1, 1.0);
             let add = mode as i64 & 1 == 1;
             let spec = text(args, 2);
-            // AttachModel allows omitting `nodeName|` (a bare model path attaches directly
-            // to the object's root node) [documented: GECK Wiki AttachModel].
+            // [hypothesis: bare model path without nodeName| used by base-WEAP attachments;
+            // GECK Wiki AttachModel documents only nodeName|path]. Restrict the bare-path
+            // arm to base WEAP forms so non-weapon references without `nodeName|` preserve
+            // the existing `0` no-op behavior.
             let (target, what) = match spec.split_once('|') {
                 Some(pair) => pair,
-                None if name == "attachmodel" && !spec.trim().is_empty() => ("", spec.trim()),
+                None if name == "attachmodel"
+                    && !spec.trim().is_empty()
+                    && g.data.sig(target_ref).as_ref() == Some(b"WEAP") =>
+                {
+                    ("", spec.trim())
+                }
                 None => return Some(Ok(zero)),
             };
             // JIPPPLN's runtime node lists (`crate::nvse_jippp`) keep every well-formed call.
