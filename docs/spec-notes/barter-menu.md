@@ -934,8 +934,7 @@ item: u32, buying: bool, base: f64 }`, returning
 **[design]** Tiled `BarterMenu` accepts an `image` or `rect` as the first direct live child
 named `BM_list_template_ItemMarker`, matching the writer's case-insensitive child lookup
 (non-tile elements such as nested templates are skipped). When the marker is a `rect`
-wrapper, its `visible` trait follows `*bartered || shown.equipped` and the row tile receives
-the numeric `_IsBarterSelected` and `_IsEquipped` traits (`0`/`1`) so authored wrapper
-prefabs can select their nested square texture and apply row text padding. Stock `<image>`
-markers retain the existing `visible` and `filename` (`square.dds` / `square_filled.dds`)
-writes without adding row traits.
+wrapper, only its `visible` trait is written (`*bartered || shown.equipped`), matching
+`ContainerMenu` (`#5931` / `#5943`) so nested images follow the wrapper's visibility and
+authored row padding stays intact. Stock `<image>` markers retain the existing `visible`
+and `filename` (`square.dds` / `square_filled.dds`) writes.

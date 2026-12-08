@@ -281,11 +281,7 @@ fn write(ui: &mut Ui, s: &Snapshot, st: &mut BarterTiles) {
             }
             if let Some(t) = super::list::child(ui, row.tile, MARK) {
                 ui.set_trait(t, "visible", on(*bartered || shown.equipped));
-                if ui.tile(t).kind == "rect" {
-                    // [design] Authored rect wrappers evaluate nested marker textures and padding from row traits.
-                    ui.set_trait(row.tile, "_IsBarterSelected", on(*bartered));
-                    ui.set_trait(row.tile, "_IsEquipped", on(shown.equipped));
-                } else {
+                if ui.tile(t).kind != "rect" {
                     // [documented: barter-menu.md sections 1 and 3] Open for an offered item.
                     ui.set_trait(t, "filename", Value::Str(if *bartered { "interface\\shared\\marker\\square.dds" } else { "interface\\shared\\marker\\square_filled.dds" }.into()));
                 }
@@ -558,11 +554,8 @@ pub(crate) mod tests {
         let image = r#"<image name="BM_list_template_ItemMarker"><width>7</width><height>7</height></image>"#;
         let rect = r#"<rect name="BM_list_template_ItemMarker">
             <_SquarePadding>11</_SquarePadding>
-            <visible><copy src="parent()" trait="_IsEquipped"/><or src="parent()" trait="_IsBarterSelected"/></visible>
-            <_hollow><copy src="parent()" trait="_IsBarterSelected"/></_hollow>
             <image name="square"><width>7</width><height>7</height>
-                <_shape_0>filled.dds</_shape_0><_shape_1>hollow.dds</_shape_1>
-                <filename><copy src="parent()" trait="_hollow"/><copy src="me()" trait="_shape_"/></filename>
+                <filename>square.dds</filename>
             </image></rect>"#;
         for (wrapper, marker_xml) in [(false, image), (true, rect)] {
             let mut ui = fixture(|xml| {
@@ -587,14 +580,9 @@ pub(crate) mod tests {
                 let (picture, filename) = if wrapper {
                     let text = list::child(&ui, row, PATHS.row_text).unwrap();
                     assert_eq!(ui.tile(text).get("x").map(Value::num), Some(14.0));
-                    assert_eq!(ui.tile(row).get("_IsEquipped"), Some(&on(equipped)));
-                    assert_eq!(ui.tile(row).get("_IsBarterSelected"), Some(&on(offered)));
-                    assert_eq!(ui.tile(marker).get("_hollow"), Some(&on(offered)));
                     assert!(ui.tile(marker).get("filename").is_none());
-                    (list::child(&ui, marker, "square").unwrap(), if offered { "hollow.dds" } else { "filled.dds" })
+                    (list::child(&ui, marker, "square").unwrap(), "square.dds")
                 } else {
-                    assert!(ui.tile(row).get("_IsEquipped").is_none());
-                    assert!(ui.tile(row).get("_IsBarterSelected").is_none());
                     (marker, if offered { "interface\\shared\\marker\\square.dds" } else { "interface\\shared\\marker\\square_filled.dds" })
                 };
                 assert_eq!(ui.tile(picture).get("filename").unwrap().text(), filename);
