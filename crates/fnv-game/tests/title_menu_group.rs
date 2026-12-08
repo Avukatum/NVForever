@@ -334,7 +334,7 @@ End"#,
 }
 
 #[test]
-fn cold_load_session_preserves_jip_handlers_temp_auxvars_and_base_field_overrides() {
+fn cold_load_session_preserves_jip_handlers_and_base_field_overrides() {
     const RELOAD_HITS: u32 = 0xA20;
     const CONTROL_HITS: u32 = 0xA21;
     const RAGDOLL_HITS: u32 = 0xA22;
@@ -375,7 +375,6 @@ fn cold_load_session_preserves_jip_handlers_temp_auxvars_and_base_field_override
             r#"
 Begin MenuMode
   if GetGameRestarted
-    AuxVarSetStr "*parts" "meshes\test\part\0" 0 SessionTestItem
     Player.AuxVarSetFlt "*_NumFiles" 42
     SetValueAlt SessionTestItem 60
     SetOnReloadWeaponEventHandler ColdReloadUdf 1
@@ -393,10 +392,8 @@ End"#,
             0,
             r#"
 ref rWeap
-string_var sPart
 Begin Function {rWeap}
-  let sPart := AuxVarGetStr "*parts" 0 rWeap
-  if eval (sv_Length sPart > 1)
+  if (GetValueAlt rWeap) == 60
     set ReloadHits to ReloadHits + 1
   endif
 End"#,
@@ -476,22 +473,22 @@ End"#,
     restored.put_session(session);
 
     // 3. Fire reload, control-down, and ragdoll after cold load:
-    //    - Named JIP reload & control handlers survive and read preserved `*parts` AuxVar.
+    //    - Named JIP reload & control handlers survive and read preserved SetValueAlt override.
     //    - SetOnRagdollEventHandler and lambda handlers are flushed on load.
     restored.weapon_reloaded(FormId::PLAYER_REF, FormId(TEST_ITEM));
     restored.jip_event("controldown", None, vec![XVal::Num(7.0)]);
     restored.jip_event("ragdoll", Some(FormId::PLAYER_REF), Vec::new());
 
-    assert_eq!(value(&restored, RELOAD_HITS), 1.0, "named SetOnReloadWeaponEventHandler + *parts survive cold load");
+    assert_eq!(value(&restored, RELOAD_HITS), 1.0, "named SetOnReloadWeaponEventHandler + base override survive cold load");
     assert_eq!(value(&restored, CONTROL_HITS), 1.0, "named SetOnControlDownEventHandler survives cold load");
     assert_eq!(value(&restored, RAGDOLL_HITS), 0.0, "SetOnRagdollEventHandler is flushed on load");
     assert_eq!(value(&restored, LAMBDA_HITS), 0.0, "lambda JIP handlers are flushed on load");
 
-    // 4. Temporary `*_NumFiles` AuxVar and SetValueAlt base-form override survive cold load.
+    // 4. Temporary `*_NumFiles` AuxVar clears on load (ext-save.md §7), while SetValueAlt base-form override survives.
     let num_files = restored
         .run_query("Begin Function {}\nSetFunctionValue (Player.AuxVarGetFlt \"*_NumFiles\")\nEnd\n", RunCtx::default())
         .unwrap();
-    assert_eq!(num_files, XVal::Num(42.0), "temporary *_NumFiles AuxVar survives cold load");
+    assert_eq!(num_files, XVal::Num(0.0), "temporary *_NumFiles AuxVar does not carry across load");
 
     let item_val = restored
         .run_query("Begin Function {}\nSetFunctionValue (GetValueAlt SessionTestItem)\nEnd\n", RunCtx::default())

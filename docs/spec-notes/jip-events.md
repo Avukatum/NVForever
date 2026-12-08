@@ -42,7 +42,9 @@ page below].
   load, so they must be made again after a load [documented: GECK Wiki
   SetOnRagdollEventHandler]. Registrations are not written to saves; for the other JIP
   `SetOn*EventHandler` events, loaded-`SCPT` registrations carry across same-session
-  loads [hypothesis; design: excludes lambdas, `CompileScript` handles, array filters,
+  loads [hypothesis: mods commonly register JIP event handlers inside `GetGameRestarted`
+  blocks that run once per process session, so flushing them on a same-session load drops
+  active mod handlers; design: excludes lambdas, `CompileScript` handles, array filters,
   and dynamic `0xFF` ref filters].
 
 ## 2. The events
