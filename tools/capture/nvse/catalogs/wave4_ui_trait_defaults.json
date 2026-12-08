@@ -5,16 +5,7 @@
   "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
   "xnvse_version": "6.4.9",
   "official_masters": [
-    "FalloutNV.esm",
-    "DeadMoney.esm",
-    "HonestHearts.esm",
-    "OldWorldBlues.esm",
-    "LonesomeRoad.esm",
-    "GunRunnersArsenal.esm",
-    "CaravanPack.esm",
-    "ClassicPack.esm",
-    "MercenaryPack.esm",
-    "TribalPack.esm"
+    "FalloutNV.esm"
   ],
   "extender_versions": {
     "JIP LN NVSE": "57.30 (5730)",
@@ -40,7 +31,7 @@
           "requires_world": true,
           "mutates_state": false,
           "requires_fixture": null,
-          "requires_isolated_staging": false,
+          "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/menu-xml.md",
           "spec_line": 830,
           "functions_tested": [

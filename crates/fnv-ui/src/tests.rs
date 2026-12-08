@@ -2601,8 +2601,8 @@ fn omitted_builtin_alpha_brightness_and_visible_read_live_defaults_and_track_wri
     let src = MemSource::default().with(
         "m.xml",
         r#"<menu name="TestMenu">
-          <image name="bar_host">
-            <x>0</x><y>0</y><width>2</width><height>60</height>
+          <text name="text_host">
+            <font>2</font>
             <image name="child_a">
               <alpha><copy src="parent" trait="alpha"/></alpha>
               <brightness><copy src="parent" trait="brightness"/></brightness>
@@ -2613,12 +2613,19 @@ fn omitted_builtin_alpha_brightness_and_visible_read_live_defaults_and_track_wri
               <brightness><copy src="parent" trait="BRIGHTNESS"/></brightness>
               <visible><copy src="parent" trait="VISIBLE"/></visible>
             </image>
+          </text>
+          <image name="image_host">
+            <x>0</x><y>0</y><width>2</width><height>60</height>
+            <image name="img_child">
+              <alpha><copy src="parent" trait="alpha"/></alpha>
+              <brightness><copy src="parent" trait="brightness"/></brightness>
+              <visible><copy src="parent" trait="visible"/></visible>
+            </image>
           </image>
-          <text name="text_host"><font>2</font></text>
           <rect name="rect_host"><x>0</x></rect>
           <rect name="probe">
-            <user0><copy src="sibling(bar_host)" trait="red"/></user0>
-            <user1><copy src="sibling(bar_host)" trait="_missing"/></user1>
+            <user0><copy src="sibling(text_host)" trait="red"/></user0>
+            <user1><copy src="sibling(text_host)" trait="_missing"/></user1>
             <user2><copy src="sibling(nonexistent)" trait="alpha"/></user2>
             <user3><copy src="screen" trait="alpha"/></user3>
             <user4><copy src="strings" trait="alpha"/></user4>
@@ -2641,14 +2648,19 @@ fn omitted_builtin_alpha_brightness_and_visible_read_live_defaults_and_track_wri
     ui.load_menu(&src, "m.xml").unwrap();
     ui.update();
 
-    // Omitted built-in traits on <image> read 255/255/1 (case-insensitive).
+    // Omitted built-in traits on <text> read 255/255/1 (case-insensitive).
     for child in ["child_a", "child_b"] {
-        assert_eq!(ui.get_float(&format!("TestMenu/bar_host/{child}/alpha")), Some(255.0));
-        assert_eq!(ui.get_float(&format!("TestMenu/bar_host/{child}/brightness")), Some(255.0));
-        assert_eq!(ui.get_float(&format!("TestMenu/bar_host/{child}/visible")), Some(1.0));
+        assert_eq!(ui.get_float(&format!("TestMenu/text_host/{child}/alpha")), Some(255.0));
+        assert_eq!(ui.get_float(&format!("TestMenu/text_host/{child}/brightness")), Some(255.0));
+        assert_eq!(ui.get_float(&format!("TestMenu/text_host/{child}/visible")), Some(1.0));
     }
 
-    // Per-tile-kind observed defaults:
+    // <image> stays at the previous 0.0 behavior for omitted alpha/brightness/visible until probed.
+    assert_eq!(ui.get_float("TestMenu/image_host/img_child/alpha"), Some(0.0));
+    assert_eq!(ui.get_float("TestMenu/image_host/img_child/brightness"), Some(0.0));
+    assert_eq!(ui.get_float("TestMenu/image_host/img_child/visible"), Some(0.0));
+
+    // Per-tile-kind defaults:
     // <text>: alpha=255, brightness=255, visible=1
     assert_eq!(ui.get_float("TestMenu/probe/user8"), Some(255.0));
     assert_eq!(ui.get_float("TestMenu/probe/user9"), Some(255.0));
@@ -2663,21 +2675,25 @@ fn omitted_builtin_alpha_brightness_and_visible_read_live_defaults_and_track_wri
     assert_eq!(ui.get_float("TestMenu/probe/user16"), Some(1.0));
 
     // Mutating parent traits after initial evaluation must invalidate StructDep::MissingTrait.
-    let parent = ui.find_tile("TestMenu/bar_host").unwrap();
+    let parent = ui.find_tile("TestMenu/text_host").unwrap();
     ui.set_trait(parent, "alpha", Value::Num(128.0));
     ui.set_trait(parent, "brightness", Value::Num(64.0));
     ui.set_trait(parent, "visible", Value::Num(0.0));
     ui.update();
     for child in ["child_a", "child_b"] {
-        assert_eq!(ui.get_float(&format!("TestMenu/bar_host/{child}/alpha")), Some(128.0));
-        assert_eq!(ui.get_float(&format!("TestMenu/bar_host/{child}/brightness")), Some(64.0));
-        assert_eq!(ui.get_float(&format!("TestMenu/bar_host/{child}/visible")), Some(0.0));
+        assert_eq!(ui.get_float(&format!("TestMenu/text_host/{child}/alpha")), Some(128.0));
+        assert_eq!(ui.get_float(&format!("TestMenu/text_host/{child}/brightness")), Some(64.0));
+        assert_eq!(ui.get_float(&format!("TestMenu/text_host/{child}/visible")), Some(0.0));
     }
     ui.set_trait(parent, "alpha", Value::Num(0.0));
     ui.update();
     for child in ["child_a", "child_b"] {
-        assert_eq!(ui.get_float(&format!("TestMenu/bar_host/{child}/alpha")), Some(0.0));
+        assert_eq!(ui.get_float(&format!("TestMenu/text_host/{child}/alpha")), Some(0.0));
     }
+    let img_parent = ui.find_tile("TestMenu/image_host").unwrap();
+    ui.set_trait(img_parent, "alpha", Value::Num(192.0));
+    ui.update();
+    assert_eq!(ui.get_float("TestMenu/image_host/img_child/alpha"), Some(192.0));
 
     // RGB, custom missing traits, unresolved sources, and special root tiles remain 0.0.
     for u in 0..=7 {

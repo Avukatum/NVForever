@@ -2855,19 +2855,23 @@ impl Ui {
             }
             // A trait not there reads 0 [hypothesis], except omitted built-in
             // visibility/opacity/brightness traits on real UI tiles (excluding
-            // `screen`, `strings`, and `globals`), per tile kind:
+            // `screen`, `strings`, and `globals`), per tile kind (applying `GetUIFloat`
+            // observations to XML `<copy>` reads is [hypothesis]):
             // - `<text>`: `alpha=255`, `brightness=255` [observed: Fallout: New Vegas
             //   1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE 57.30 + JohnnyGuitarNVSE
             //   528, 2026-12-08, GSDocMitchellHouse, FalloutNV.esm only, isolated staging
-            //   copy, read-only, tools/capture/nvse/catalogs/wave4_ui_trait_defaults.json:
-            //   HUDMainMenu/XPMeter/XPAmount alpha=255, brightness=255], `visible=1` [design]
-            // - `<menu>`: `alpha=255`, `visible=1`, `brightness` missing (-999 -> 0)
-            //   [observed: same catalog: HUDMainMenu alpha=255, brightness=-999, visible=1]
+            //   copy, read-only, tools/capture/nvse/catalogs/wave4_ui_trait_defaults.json;
+            //   Python BSA inspection of `Fallout - Misc.bsa` `menus\main\hud_main_menu.xml`
+            //   confirms `XPAmount` omits `<alpha>`/`<brightness>` and authors `<visible>`],
+            //   `visible=1` [design: matches NVForever's visible-by-default rendering for
+            //   unauthored `<text>` tiles]
+            // - `<menu>`: `brightness` missing (-999 -> 0) [observed: same catalog; Python
+            //   BSA inspection confirms `HUDMainMenu` omits `<brightness>` and authors
+            //   `<alpha>`/`<visible>`]; omitted `alpha=255`, `visible=1` [hypothesis]
             // - `<rect>`: `visible=1`, `alpha`/`brightness` missing (-999 -> 0)
-            //   [observed: same catalog: HitPoints/XPMeter/RadiationMeter alpha=-999,
-            //   brightness=-999; IM_MainRect/IM_HeadlineRect visible=1]
-            // - `<image>`: `alpha=255`, `brightness=255`, `visible=1` [hypothesis: drawable
-            //   tile parity with `<text>` pending live `<image>` omitted-trait probe]
+            //   [observed: same catalog; Python BSA inspection confirms `HitPoints`,
+            //   `XPMeter`, `RadiationMeter`, and `IM_HeadlineRect` omit all three]
+            // - `<image>`: stays at 0 (absent) until an `<image>` omitted-trait probe runs
             // - `screen`/`strings`/`globals`: all missing (-999 -> 0) [observed: same catalog]
             // Keeps `red`/`green`/`blue` at 0 for `<systemcolor>` inheritance (#6742).
             None => {
@@ -2878,13 +2882,12 @@ impl Ui {
                 } else if ![self.screen, self.strings, self.globals].contains(&Some(t)) {
                     let kind = tile.kind.as_str();
                     let is_alpha_255 = name.eq_ignore_ascii_case("alpha")
-                        && (kind.eq_ignore_ascii_case("text")
-                            || kind.eq_ignore_ascii_case("menu")
-                            || kind.eq_ignore_ascii_case("image"));
+                        && (kind.eq_ignore_ascii_case("text") || kind.eq_ignore_ascii_case("menu"));
                     let is_brightness_255 = name.eq_ignore_ascii_case("brightness")
-                        && (kind.eq_ignore_ascii_case("text")
-                            || kind.eq_ignore_ascii_case("image"));
-                    if is_alpha_255 || is_brightness_255 {
+                        && kind.eq_ignore_ascii_case("text");
+                    if kind.eq_ignore_ascii_case("image") {
+                        Value::default()
+                    } else if is_alpha_255 || is_brightness_255 {
                         Value::Num(255.0)
                     } else if name.eq_ignore_ascii_case("visible") {
                         Value::Num(1.0)
