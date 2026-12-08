@@ -378,6 +378,16 @@ fn refresh_rows(ui: &mut Ui, s: &Snapshot, st: &mut MenuTiles) -> bool {
             let wanted: Vec<Wanted<'_, RowKey>> = next_rows.iter().map(|r| Wanted { key: &r.key, name: &r.name }).collect();
             list::reconcile_at(ui, st.paths.lists[i], st.paths.template, &mut st.rows[i], &wanted, start);
             for (row, shown) in st.rows[i].iter().zip(next_rows) {
+                // Assign built-in tile ID 29 to `InventoryMenu` list rows when the XML template omits
+                // `<id>` so `GetActiveUIComponentID` and `"InventoryMenu#29"` selectors match
+                // [observed: Fallout: New Vegas 1.4.0.525 (040020D0) + xNVSE 6.4.9 + JIP LN NVSE
+                // 57.30 + JohnnyGuitarNVSE 528, 2026-12-08, GSDocMitchellHouse, FalloutNV.esm only,
+                // isolated staging copy, read-only,
+                // tools/capture/nvse/catalogs/wave4_inventory_row_id29.json:
+                // IM_InventoryListTemplateRect:0 and :1 report id=29.0].
+                if st.paths.menu == super::inventory_menu::INVENTORY_MENU && ui.tile(row.tile).get("id").is_none() {
+                    ui.set_trait(row.tile, "id", Value::Num(29.0));
+                }
                 let prev_row = prev_by_tile.get(&row.tile).and_then(|&idx| st.written_rows[i].1.get(idx));
                 if st.virtualize && prev_ysi == s.ysi_icons && prev_row == Some(shown) {
                     continue;
