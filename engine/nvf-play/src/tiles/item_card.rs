@@ -78,6 +78,33 @@ fn effects_heading(ui: &mut Ui, root: &str, ammo: bool) {
     }
 }
 
+fn ops_reference_strength_visibility(ops: &[fnv_ui::expr::Op]) -> bool {
+    ops.iter().any(|op| match &op.arg {
+        fnv_ui::expr::Arg::Ref {
+            src: fnv_ui::expr::Src::Sibling(Some(tile)) | fnv_ui::expr::Src::Named(tile),
+            name,
+        } => tile.eq_ignore_ascii_case("StrengthReqInfo") && name.eq_ignore_ascii_case("visible"),
+        fnv_ui::expr::Arg::Seq(nested) => ops_reference_strength_visibility(nested),
+        _ => false,
+    })
+}
+
+/// Whether any sibling card under `root` binds its `visible` trait expression to
+/// `StrengthReqInfo/visible` (for example `<copy src="sibling(StrengthReqInfo)" trait="visible"/>`),
+/// meaning `StrengthReqInfo` must stay hidden on empty selection rather than shown at alpha 0
+/// so dependent sibling cards also stay hidden [design, #6789].
+fn sibling_copies_strength_visibility(ui: &Ui, root: &str) -> bool {
+    let Some(parent) = ui.find_tile(root) else { return false };
+    ui.tile(parent).children.iter().any(|&child_id| {
+        let child = ui.tile(child_id);
+        child.live
+            && child
+                .trait_index("visible")
+                .and_then(|idx| child.traits[idx].expr.as_deref())
+                .is_some_and(ops_reference_strength_visibility)
+    })
+}
+
 /// Write what the cards under `root` show of `info`, or the empty state with `None`. Every
 /// card is written, so nothing stays of the item before.
 pub fn write(ui: &mut Ui, root: &str, info: Option<&Info>) {
@@ -89,8 +116,13 @@ pub fn write(ui: &mut Ui, root: &str, info: Option<&Info>) {
         set(ui, root, "AmmoInfo", "_Title", Value::Str(String::new()));
         set(ui, root, "ConditionInfo", "user5", Value::Num(0.0));
         set(ui, root, "ConditionInfo", "user6", Value::Num(0.0));
-        show(ui, root, "StrengthReqInfo", Some(""));
-        set(ui, root, "StrengthReqInfo", "alpha", Value::Num(0.0));
+        // Keep `StrengthReqInfo` hidden on empty selection when sibling cards mirror its
+        // `visible` trait; stock XML keeps the empty-frame `StrengthReqInfo` at alpha 0
+        // [design, #6789].
+        if !sibling_copies_strength_visibility(ui, root) {
+            show(ui, root, "StrengthReqInfo", Some(""));
+            set(ui, root, "StrengthReqInfo", "alpha", Value::Num(0.0));
+        }
         return;
     };
     // By the figure's kind, not its title: that is the load order's setting [design].
@@ -328,5 +360,24 @@ mod tests {
         ui.update();
         assert_eq!(describe(&ui, ROOT), "StrengthReqInfo");
         assert_eq!(at(&ui, "StrengthReqInfo/alpha"), 0.0);
+    }
+
+    #[test]
+    fn empty_selection_keeps_strength_req_and_dependent_sibling_cards_hidden() {
+        let xml = r#"<menu name="M"><rect name="D"><user1>40</user1>
+            <rect name="StrengthReqInfo"><_Title>STR</_Title><_Value></_Value><visible>0</visible></rect>
+            <rect name="CritDAMInfo"><visible><copy src="sibling(StrengthReqInfo)" trait="visible"/></visible></rect>
+        </rect></menu>"#;
+        let mut ui = Ui::new();
+        ui.load_menu(&MemSource::default().with("m.xml", xml), "m.xml").unwrap();
+        ui.update();
+        write(&mut ui, ROOT, Some(&pistol()));
+        ui.update();
+        assert_eq!(at(&ui, "StrengthReqInfo/visible"), 1.0);
+        assert_eq!(at(&ui, "CritDAMInfo/visible"), 1.0);
+        write(&mut ui, ROOT, None);
+        ui.update();
+        assert_eq!(at(&ui, "StrengthReqInfo/visible"), 0.0);
+        assert_eq!(at(&ui, "CritDAMInfo/visible"), 0.0);
     }
 }
