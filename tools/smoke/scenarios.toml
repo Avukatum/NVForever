@@ -205,6 +205,14 @@ paths = ["engine/", "crates/", "Cargo.toml", "schemas/"]
 cmd = ["cargo", "test", "--release", "--locked"]
 cwd = "engine"
 
+# nvforever's library unit tests, left out of the plain `cargo test` above (`test = false`,
+# #6725) and run by CI's engine-game-tests job.
+[[check]]
+name = "engine game library tests"
+paths = ["engine/", "crates/", "Cargo.toml", "schemas/"]
+cmd = ["cargo", "test", "--release", "--locked", "-p", "nvforever", "--lib"]
+cwd = "engine"
+
 [[check]]
 name = "engine clippy"
 paths = ["engine/", "crates/", "Cargo.toml", "schemas/"]
