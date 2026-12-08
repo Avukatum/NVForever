@@ -791,7 +791,7 @@ fn set_down(phys: &mut PhysState, id: u32, nodes: Vec<Iso>) -> (Vec<Iso>, bool) 
 /// down to have it [`LIFT_ABOVE`] over it; `None` for one lower.
 fn drop_onto(nodes: &[Iso], top: f32) -> Option<f32> {
     let lowest = nodes.iter().map(|n| n.translation[2]).fold(f32::INFINITY, f32::min);
-    (lowest.is_finite() && lowest > top + DROP_GAP).then(|| lowest - (top + LIFT_ABOVE))
+    (lowest.is_finite() && lowest > top + DROP_GAP).then_some(lowest - (top + LIFT_ABOVE))
 }
 
 /// A ragdoll about to start with a body's centre under the terrain at its own x, y, and
