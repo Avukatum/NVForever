@@ -1410,20 +1410,13 @@ mod srgb_fit {
     #[test]
     fn the_shader_is_valid_wgsl() {
         use wgpu::naga;
-        let source = include_str!("imagespace.wesl").replace("
-", "
-");
+        let source = include_str!("imagespace.wesl").replace("\r\n", "\n");
         // As bevy_core_pipeline 0.19.1 fullscreen.wgsl declares it.
-        let mut plain = String::from("struct FullscreenVertexOutput {
-    @builtin(position) position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-};
-");
+        let mut plain = String::from("struct FullscreenVertexOutput {\n    @builtin(position) position: vec4<f32>,\n    @location(0) uv: vec2<f32>,\n};\n");
         for line in source.lines().filter(|l| !l.starts_with("import ")) {
             assert!(!line.contains("@if"), "a WESL condition this test does not resolve: {line}");
             plain.push_str(line);
-            plain.push('
-');
+            plain.push('\n');
         }
         let module = naga::front::wgsl::parse_str(&plain).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&plain)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
