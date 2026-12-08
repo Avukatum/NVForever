@@ -1495,12 +1495,30 @@ fn spawn_piece(p: &mut ChildSpawnerCommands, piece: &Piece, ctx: &Ctx<'_>, pictu
     Some(outer)
 }
 
+/// [design, #6720] A positive hairline box/picture (`>= 0.1` interface units, e.g. a
+/// `960/1080 = 0.8889`-unit hairline divider on a `1.0`-scale canvas) can collapse to
+/// 0 physical pixels under Taffy's edge rounding when its origin sits on a half-pixel
+/// (`round(917.5) == round(918.389) == 918`). Keep unturned authored hairlines at least
+/// 1 pixel thick while preserving `0.0` zero-length segments.
+fn painted_extent(extent: f64, scale: f32) -> f64 {
+    if extent >= 0.1 && scale.is_finite() && scale > 0.0 {
+        extent.max(1.0 / f64::from(scale))
+    } else {
+        extent
+    }
+}
+
 fn spawn_unturned(p: &mut ChildSpawnerCommands, piece: &Piece, ctx: &Ctx<'_>, picture: Option<SizedPicture>, baked: Option<Baked>, strip: Option<StripWindow>, model: Option<model::Prepared>) -> Option<Entity> {
     let r = piece.rect;
     let (dx, dy) = piece.clip.map_or((0.0, 0.0), |c| (c.left, c.top));
     let [cr, cg, cb, ca] = piece.colour;
     let colour = Color::srgba(cr, cg, cb, ca);
-    let node = at(f(r.left - dx), f(r.top - dy), f(r.width), f(r.height));
+    let (w, h) = if piece.turn.is_none() && matches!(piece.look, Look::Box | Look::Picture { .. }) {
+        (painted_extent(r.width, ctx.scale), painted_extent(r.height, ctx.scale))
+    } else {
+        (r.width, r.height)
+    };
+    let node = at(f(r.left - dx), f(r.top - dy), f(w), f(h));
     match &piece.look {
         Look::Box => Some(p.spawn((node, BackgroundColor(colour), Ink::Fill, Pickable::IGNORE)).id()),
         Look::Picture { fit, .. } => {
@@ -4042,6 +4060,21 @@ mod tests {
         let arrows = pieces.iter().filter(|p| matches!(&p.look, Look::Picture { name, .. } if name.contains("Arrow.dds"))).count();
         assert_eq!(texts.len(), 3, "expected 3 category titles, got {texts:?} (pieces={})", pieces.len());
         assert_eq!(arrows, 3, "expected 3 category arrows, got {arrows}");
+    }
+
+    #[test]
+    fn hairline_pictures_preserve_at_least_one_pixel_so_half_pixel_corners_do_not_collapse() {
+        // A 0.8889-unit (`960/1080`) hairline divider at `left = 917.5` on a `1.0`-scale
+        // canvas collapses to 0 px under unguarded Taffy rounding
+        // (`round(917.5) == round(918.389) == 918`).
+        let w = painted_extent(960.0 / 1080.0, 1.0);
+        assert!((w - 1.0).abs() < 1e-9);
+        assert_eq!((917.5_f64 + w).round() - 917.5_f64.round(), 1.0);
+        // Zero-length (`0.0`) segments remain 0, and `2.0`-unit normal borders are unchanged.
+        assert_eq!(painted_extent(0.0, 1.0), 0.0);
+        assert_eq!(painted_extent(2.0, 1.0), 2.0);
+        // At 1080p desktop scale (1.125 px/unit), 960/1080 is already 1.0 px.
+        assert!((painted_extent(960.0 / 1080.0, 1.125) - (960.0 / 1080.0)).abs() < 1e-6);
     }
 
 }
