@@ -2546,6 +2546,9 @@ pub struct Game<'a> {
     /// A farewell's end result script is running ([`Speech::farewell`], `Game::end_line`).
     /// Not saved: a save never lands inside a script.
     pub(crate) farewell_ending: bool,
+    /// A line whose end script opened a menu, as (speaker, topic, info): the conversation
+    /// goes on once the menu is closed ([`Game::finish_line`]). Not saved.
+    pub(crate) line_after_menu: Option<(FormId, FormId, FormId)>,
     /// A force greet (`StartConversation player`) asked for by that end script, as
     /// (speaker, topic): it starts after the line's Add Topics
     /// ([`Game::hold_force_greet`]). Both are set and put back by each `end_line`, so
@@ -3091,7 +3094,7 @@ impl PlayerLead {
 /// `fnv_save::remap_json_with`: in a save's JSON such a tuple looks like a list of form
 /// IDs, and the remap must not shorten it when a plugin is gone (#1981). Every such
 /// field is listed, saved or not (`tests/save_pairs.rs` reads the sources for them).
-pub const SAVE_PAIR_FIELDS: [&str; 11] = ["trespassing", "then", "tape_playing", "talking_through", "farewell_then", "farewell_said", "set_climate", "recipe_menu", "item_running", "poison_asked", "set_aside"];
+pub const SAVE_PAIR_FIELDS: [&str; 12] = ["trespassing", "then", "tape_playing", "talking_through", "farewell_then", "farewell_said", "set_climate", "recipe_menu", "item_running", "poison_asked", "set_aside", "line_after_menu"];
 
 /// What the default action of the player's own activation did
 /// ([`Game::default_activation_by_hand`]).
@@ -3756,6 +3759,7 @@ impl<'a> Game<'a> {
             talking_through: None,
             player_lead: None,
             farewell_ending: false,
+            line_after_menu: None,
             farewell_then: None,
             farewell_said: None,
             voice: None,

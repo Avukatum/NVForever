@@ -987,6 +987,9 @@ impl<'a> Game<'a> {
         /// What is left of a response the No Auto Continue Dialog tweak holds: next to
         /// nothing, so a click ends it at once.
         const HELD_RESPONSE: f64 = 1e-6;
+        if self.dialogue.is_some() && self.menu.is_none() {
+            self.resume_after_menu();
+        }
         let Some(c) = self.dialogue.as_ref() else { return };
         let actor = c.actor;
         // A conversation opened with the talking actor already dead (`Game::open_dialogue`)
@@ -1109,13 +1112,45 @@ impl<'a> Game<'a> {
         if let Some(c) = self.dialogue.as_mut() {
             c.ending = false;
         }
+        // A Goodbye line ends the conversation whatever its end script opened: the menu a
+        // ShowBarterMenu there sets stays up on its own and nothing is held for it.
         if self.ends_conversation(actor, topic, def) {
             self.end_dialogue_as(ended::GOODBYE);
             return;
         }
+        // Co-op: a fight breaks the conversation off after the line, before anything is held
+        // for a menu (the menu stays up on its own, as after a Goodbye line).
         if self.break_off_for_combat(actor) {
             return;
         }
+        // A menu the end script opened (ShowBarterMenu, ShowRepairMenu, ShowRecipeMenu, a
+        // container or any other the engine draws) holds the conversation: what follows the
+        // line, its follow-up or the choices, waits until the menu is closed
+        // ([`Game::resume_after_menu`]) [design: a line says nothing in front of a menu its
+        // own script opened; observed in NVForever, where the follow-up of a vendor's line
+        // was said in the frame the barter menu opened; the same for the other menus, one
+        // place for them all].
+        if self.menu.is_some() {
+            self.line_after_menu = Some((actor, topic, info));
+            return;
+        }
+        self.after_line(actor, topic, info);
+    }
+
+    /// The conversation goes on once the menu a line's end script opened is closed
+    /// ([`Game::finish_line`]). Nothing is held when the conversation it was held for is over.
+    fn resume_after_menu(&mut self) {
+        let Some((actor, topic, info)) = self.line_after_menu.take() else { return };
+        if self.dialogue.as_ref().is_some_and(|c| c.actor == actor && c.line.is_none()) {
+            self.after_line(actor, topic, info);
+        }
+    }
+
+    /// What follows a line that does not end the conversation ([`Game::finish_line`]): a
+    /// follow-up is said or the choices are offered.
+    fn after_line(&mut self, actor: FormId, topic: FormId, info: FormId) {
+        let dv = self.dialogue_view();
+        let Some(def) = dv.info(&info) else { return };
         if let Some(f) = self.next_follow_up(actor, def) {
             self.drop_held_greet();
             let skip = dv.info(&f).map_or(0, |fd| repeated_responses(def, fd));
@@ -1895,6 +1930,7 @@ impl<'a> Game<'a> {
 
     fn end_dialogue_as(&mut self, reason: &'static str) -> bool {
         let Some(c) = self.dialogue.take() else { return false };
+        self.line_after_menu = None;
         self.dead_through = None;
         if let Some(l) = c.line {
             self.emit(EventKind::LineEnded { speaker: c.actor, info: l.info, cut: true });
