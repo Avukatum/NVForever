@@ -997,7 +997,7 @@ pub struct ModelCache {
     /// work under way, and the work done that waits for [`ModelCtx::take_fetched`].
     fetching: HashMap<String, Task<Fetched>>,
     fetched: HashMap<String, Fetched>,
-    /// Worker preparations finished so far ([`Self::pool_completions`]).
+    /// Worker completions and main-thread take-ins counted so far ([`Self::pool_completions`]).
     pool_done: u64,
     /// The copy of the texture cache's list last sent to workers, with the cache's
     /// generation then; reused while a worker still holds it and the cache is unchanged.
@@ -1023,9 +1023,10 @@ impl ModelCache {
         self.fetching.len() + self.fetched.len()
     }
 
-    /// How many model preparations worker threads have finished so far (counted as
-    /// [`ModelCtx::take_fetched`] collects them): grows while the read pool is making
-    /// progress, so a wait for it can tell a busy pool from a stalled one
+    /// Monotonic progress counter for worker-prepared models: [`ModelCtx::take_fetched`]
+    /// increments it both when a worker task finishes and when a fetched model is taken in
+    /// on the main thread, so a wait for the read pool sees progress while workers finish
+    /// and while the main thread drains `fetched` under a frame budget
     /// (`nvforever::world`) [design].
     pub fn pool_completions(&self) -> u64 {
         self.pool_done
