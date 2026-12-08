@@ -46,20 +46,27 @@ Is Ghost and Invulnerable are read off the creature's own record, not the actor 
 that supplies its Base Data; a template that is a leveled list is still followed, its
 pick standing for the actor (`GameData::own_flags_source_at_with`; #6518, corrected
 2026-12-07; before, the Base Data template supplied them, as it does Essential and
-Respawn). Of the creatures whose Base Data comes from a template (FalloutNV.esm 488,
-Dead Money 52, Old World Blues 257), seven differ from their template in one of the two
-flags, and in every one the creature has the flag and its template lacks it; none has a
-template with a flag the creature lacks [observed: a raw read of the masters' CREA ACBS
-and TPLT, 2026-12-07]:
+Respawn). Of the creatures that take their Base Data from another creature (template
+flag Base Data set, `TPLT` naming a CREA, in the masters' last override: FalloutNV.esm
+253, Dead Money 47, Honest Hearts 11, Old World Blues 104, Lonesome Road 65), six differ
+from their template in one of the two flags, and in every one the creature has the flag
+and its template lacks it; none has a template with a flag the creature lacks
+[observed: `fnvtool esm decode` of every CREA and LVLC in the ten masters, reading ACBS
+flags, ACBS template flags and TPLT, 2026-12-08]:
 
 | Creature | Its own flags | Its Base Data template |
 |---|---|---|
-| `VHDYesMan` | Invulnerable | `VMQTopsYesMan`: neither |
+| `VHDYesMan`, `YesManMainframe` | Invulnerable | `VMQTopsYesMan`: neither |
 | `VHDSecuritronHouse` | Invulnerable | `VSecuritronMk1TEMPLATE`: neither |
 | `VLegateCampSecuritron` | Invulnerable | `VSecuritronMk2TEMPLATE`: neither |
-| `NVDLC01CrHologramVilla`, `NVDLC01CrHologramStarletVilla` | Is Ghost, Invulnerable | the hologram templates: Invulnerable only |
-| `NVDLC03X8CrTurretTunnel` | Is Ghost | `NVDLC03CrTurretLvl`: neither |
-| `NVDLC03CrX8ProtectronTunnel` | Is Ghost, Invulnerable | `NVDLC03CrProtectron01`: neither |
+| `NVDLC01CrHologramVilla` | Is Ghost, Invulnerable | `NVDLC01CrHologramTemplateFriend`: Invulnerable only |
+| `NVDLC03CrX8CyberDogClassRoom` | Is Ghost | `NVDLC03CrCyberDogPolice10`: neither |
+
+Five more creatures differ from their template in these flags but do not take Base Data
+from it, so their own flags counted before this change too [observed: the same read]:
+`NVDLC01CrHologramStarletVilla`, `NVDLC03X8CrTurretTunnel`, `NVDLC03CrX8ProtectronTunnel`
+and `NVDLC03Muggy` have a flag their template lacks; `NVDLC03X8CrTurretLvl` lacks the
+Is Ghost its template has.
 
 A flag set on a record that the template would overrule would do nothing, so the
 records fit the creature's own flag counting [hypothesis from the table; #6518 quotes
