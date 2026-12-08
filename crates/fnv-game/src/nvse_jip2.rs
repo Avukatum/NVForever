@@ -689,12 +689,22 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let rot = if num(args, 0, 0.0) != 0.0 { p.rot } else { g.ref_pos_rot(r).map_or(p.rot, |x| x.1) };
             yes(g.place_ref(r, p.cell, p.pos, rot))
         }
-        // `cell x y z` [observed: GetParentCell is the cell the next frame].
+        // `cellOrWorld x y z` [observed: GetParentCell is the cell the next frame;
+        // documented: GECK Wiki MoveToCell <https://geckwiki.com/index.php?title=MoveToCell>].
         "movetocell" => {
-            let (Some(r), Some(c)) = (subject, form(args, 0)) else { return Some(Ok(zero)) };
-            let rot = g.ref_pos_rot(r).map_or([0.0; 3], |x| x.1);
+            let (Some(r), Some(destination)) = (subject, form(args, 0)) else { return Some(Ok(zero)) };
             let pos = [num(args, 1, 0.0) as f32, num(args, 2, 0.0) as f32, num(args, 3, 0.0) as f32];
-            yes(g.place_ref(r, Some(c), pos, rot))
+            let cell = if g.data.sig(destination) == Some(*b"WRLD") {
+                // A worldspace destination supplies the grid; resolve to the exterior
+                // cell at the coordinates so normal streaming can draw it, returning 0
+                // when no grid cell exists at those coordinates [hypothesis].
+                let Some(cell) = g.world.placed.world_cell_at(destination, pos) else { return Some(Ok(zero)) };
+                cell
+            } else {
+                destination
+            };
+            let rot = g.ref_pos_rot(r).map_or([0.0; 3], |x| x.1);
+            yes(g.place_ref(r, Some(cell), pos, rot))
         }
         // ---- N9: JohnnyGuitar, ShowOff ----
         // Not clamped [observed: t 1.5 gives 15 between 0 and 10].
