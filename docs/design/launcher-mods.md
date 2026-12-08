@@ -45,6 +45,8 @@ come from MO2; its code does not. Only this page changes.
 - **Tabs.**
   - Plugins: the load order and backups.
   - Conflicts: which mod wins each file.
+  - Overwrite: every file below the launcher home's `overwrite` folder, with its size and a
+    **Make a mod from it** button that moves them into a new mod at the top of the list.
   - Saves.
   - Tools: outside programs the player adds by file picker (a program, a `.sh` file or an
     AppImage), each with its own arguments and starting folder. A path inside the game
