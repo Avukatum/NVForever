@@ -338,6 +338,24 @@ the bullet and note the ruling in the spec it links to.
 
 ## Tier 3: rules where we chose to differ, or that the original has no answer for
 
+- **Sound occlusion: off by default, on the Sound tab, and voices muffled too (#6028).**
+  [design] Physics rays muffle placed sounds behind walls, floors and closed doors: up to
+  10.5 dB quieter through a 1 kHz low-pass. It is a new Sound tab row, Sound occlusion,
+  off by default and in no preset. Choices: (a) keep it there, off; (b) turn it on by
+  default; (c) move it to NVF Features (recommended if you count it as a gameplay change:
+  it changes how well you hear enemies behind cover). Lines said at a place are muffled
+  as well (a talking actor in a closed room); say if voices should stay clear instead.
+  The strength (10.5 dB, 1 kHz) is a first guess to tune by ear
+  ([audio §14.8](spec-notes/audio.md)).
+
+- **Quick Loot says "X added" in the corner for every take (#5498).** [design] A take
+  through the Quick Loot box is said as a script's AddItem says it: "Stimpak added" for
+  each stack, or "N items added (M in all)" for four stacks or more in one take. Two
+  player reports (0.9.0) ask for no message: the Quick Loot mod shows none, and many
+  single takes queue messages that stay in the corner for minutes. Ways to go: (a) no
+  message for Quick Loot takes (an ordinary pick-up from the world still says it);
+  (b) one summary per take, as now for four or more; (c) a setting. Until you rule,
+  nothing changes ([Quick Loot](design/quick-loot.md) §3).
 - **Killing soldiers of a side you started a fight with costs karma (#3401).** [design:
   your earlier ask that killing innocents cost karma] A Neutral NPC killed in a fight the
   player started is a murder, −25 karma each (a quarter of `fKarmaModKillingEvilActor`).

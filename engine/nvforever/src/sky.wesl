@@ -40,9 +40,13 @@ struct SkyLight {
     disc: vec4<f32>,
     // Physical lighting only (zero otherwise): rgb the colour of the twilight glow's horizon
     // band and (`twilight_upper`) of its arch, the weather's own (sky.rs
-    // `SkyState::twilight_colours`); w unused.
+    // `SkyState::twilight_colours`); twilight.w the physical night's lunar scatter strength
+    // (0 by day and without a moon), twilight_upper.w unused.
     twilight: vec4<f32>,
     twilight_upper: vec4<f32>,
+    // Visual preset sky overrides (tone_presets.rs): x sky brightness scale (1 unchanged),
+    // y sky saturation multiplier (1 unchanged).
+    preset: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> sky: SkyLight;
@@ -350,7 +354,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var c = pbr_input.material.base_color;
     let base_rgb = c.rgb;
     if sky.params.z > 0.5 {
-        c = vec4(c.rgb * sky.params.x + sky.glow.rgb, c.a);
+        if sky.params.w > 0.5 && sky.params.w < 1.5 && (sky.preset.x != 1.0 || sky.preset.y != 1.0) {
+            // The cloud layers (daylight on, glare only) follow a visual preset's sky brightness
+            // and saturation as the dome does (sky.rs apply_sky_color_preset), before the
+            // lightning flash is added, as on the dome; neutral values take the line below.
+            let lit = c.rgb * sky.params.x;
+            let luma = dot(lit, vec3<f32>(0.2126, 0.7152, 0.0722));
+            let graded = max(vec3<f32>(luma) + (lit - vec3<f32>(luma)) * sky.preset.y, vec3<f32>(0.0)) * sky.preset.x;
+            c = vec4(graded + sky.glow.rgb, c.a);
+        } else {
+            c = vec4(c.rgb * sky.params.x + sky.glow.rgb, c.a);
+        }
     }
     let dir = normalize(in.world_position.xyz - view.world_position.xyz);
     let clearness = sky.sun_dir.w;
@@ -368,7 +382,36 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let moon_alpha = select(0.0, pow(a, 2.6), a > 1e-5);
             out.color = vec4(c.rgb * 4.5, moon_alpha);
         } else if sky.params.w > 1.5 {
-            let phys_sky = eval_physical_sky(dir, sd, clearness) + twilight_glow(dir, sd, clearness, sky.twilight.rgb, sky.twilight_upper.rgb);
+            var phys_sky = eval_physical_sky(dir, sd, clearness) + twilight_glow(dir, sd, clearness, sky.twilight.rgb, sky.twilight_upper.rgb);
+            // Physical lunar Rayleigh + Mie scattering in the night atmosphere (zero by day and
+            // on moonless climates; driven by BETA_R and phase/visibility in `sky.twilight.w`).
+            if sky.twilight.w > 0.0 {
+                let md = -sd;
+                let cos_m = clamp(dot(dir, md), -1.0, 1.0);
+                let mu_m = max(dir.y, 0.0);
+                let above_h = smoothstep(-0.08, 0.02, dir.y);
+                // Mix physical Rayleigh (BETA_R) with wavelength-neutral aerosol Mie so the night
+                // sky reads as cool midnight blue-slate without pushing into violet.
+                let ray_col = mix(BETA_R / BETA_R.b, vec3<f32>(1.0), 0.30);
+                let ray_phase = 0.50 + 0.50 * (0.5 + 0.5 * cos_m) * (0.5 + 0.5 * cos_m);
+                let horizon_lift = 0.45 + 1.15 * pow(1.0 - mu_m, 1.8);
+                let g_in = 0.92;
+                let d_in = max((1.0 - g_in) * (1.0 - g_in) + 2.0 * g_in * (1.0 - cos_m), 1e-5);
+                let lobe_in = pow(min((1.0 - g_in) * (1.0 - g_in) / d_in, 1.0), 1.5);
+                let g_out = 0.54;
+                let d_out = max((1.0 - g_out) * (1.0 - g_out) + 2.0 * g_out * (1.0 - cos_m), 1e-5);
+                let lobe_out = pow(min((1.0 - g_out) * (1.0 - g_out) / d_out, 1.0), 1.5);
+                let ray_sky = ray_col * (0.018 * ray_phase * horizon_lift);
+                let mie_aura = mix(ray_col, vec3<f32>(1.0), 0.55) * (0.046 * lobe_out);
+                let mie_core = mix(ray_col, vec3<f32>(1.0), 0.80) * (0.14 * lobe_in);
+                phys_sky += (ray_sky + mie_aura + mie_core) * (sky.twilight.w * above_h);
+            }
+            // A visual preset grades the whole physical dome once: the sky, the twilight glow and
+            // the lunar scatter above (as main grades the weather dome).
+            if sky.preset.x != 1.0 || sky.preset.y != 1.0 {
+                let luma = dot(phys_sky, vec3<f32>(0.2126, 0.7152, 0.0722));
+                phys_sky = max(vec3<f32>(luma) + (phys_sky - vec3<f32>(luma)) * sky.preset.y, vec3<f32>(0.0)) * sky.preset.x;
+            }
             let scaled_base = select(base_rgb, base_rgb * sky.params.x, sky.params.z > 0.5);
             let weather_sky = scaled_base * mix(0.45, 1.35, day_vis);
             var sky_rad = mix(weather_sky, phys_sky, phys_weight) + sky.glow.rgb;
