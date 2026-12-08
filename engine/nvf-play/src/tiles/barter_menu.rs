@@ -869,6 +869,7 @@ pub(crate) mod tests {
             withheld: Default::default(),
             mult_set: Default::default(),
             hidden: Default::default(),
+            also_from: vec![also_from],
         });
         m.lists = [
             Listing { rows: vec![make_row(gun, "Pistol", false, Some(also_from))], ..Default::default() },
@@ -999,6 +1000,7 @@ pub(crate) mod tests {
             withheld: Default::default(),
             mult_set: Default::default(),
             hidden: Default::default(),
+            also_from: Vec::new(),
         });
         m.lists = [
             Listing { rows: vec![make_row(gun, "Pistol", Some(stock))], ..Default::default() },
