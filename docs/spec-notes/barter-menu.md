@@ -241,7 +241,18 @@ screen's height):
 - `ShowBarterMenu` (fnv-game) opens the menu for scripts (MenuMode 1053) and asks the
   engine to draw it. From a dialogue choice the menu opens over the conversation, which
   waits under it and goes on when it closes [hypothesis: the original returns to the
-  conversation].
+  conversation]. The wait covers the line's follow-up too: a line whose end result script
+  opens a menu (barter, repair, recipe, a container, any other the engine draws) says
+  nothing more, no voice and no lip sync, until the menu is closed, and then goes on with its
+  follow-up or its choices (`Game::finish_line`, `Game::resume_after_menu`) [design; observed in NVForever: in the
+  barter line INFO 0x000F0B23 of topic `VDialogueVegasEast1EFitzTopic000` (speaker
+  `GnGFitz`, NPC_ 0x000F0B31) the end script opens the barter menu, and its follow-up INFO
+  0x001000D9 was spoken in the same frame, in front of the menu; the order in the original
+  game is not documented, so the hold is our choice]. The GECK wiki pages could not be
+  fetched for this note (bot check), so it is not cited as [documented]. Read with
+  `fnvtool dialogue lines --schema schemas/fnv --speaker GnGFitz <Data folder>
+  FalloutNV.esm`. A Goodbye line whose end script opens a menu still ends the conversation
+  at once; only the menu stays up.
 
 Not built: the BarterExit lines merchants say when the menu closes (GECK wiki Service Tab),
 the blur, the mods tile, the "Calculate Buy Price" perk entry point, repair at merchants. The
@@ -921,3 +932,16 @@ unchanged, and physical-phone acceptance remains open.
 ### Synchronous item-menu filter updates on script clicks
 
 **[design, #6422]** When a script invokes `ClickMenuButton` or `ClickMenuTile` on an open `ContainerMenu` (1008) or `BarterMenu` (1053) category heading or filter arrow (`CM_ItemsTitle`, `CM_ContainerTitle`, `BM_ItemsTitle`, `BM_ContainerTitle`, or the corresponding `*FilterArrow` tiles), `fnv-game` synchronously advances that menu's JIP item filter state (honoring `bSynchronizeContainerCategories`), queues one pending model category delta, and records the already-applied script clicks so `tiles::input::follow_item_menu` does not double-advance when `ui_pointer` drains on the next frame. `MenuPlugin` forwards those pending deltas into `MenuInput` on the same frame and publishes `ItemMenuView` / `BarterView` after `apply_input`, so an immediate `GetMenuItemFilter` call in the same click handler and subsequent polls read the updated category filter without lag.
+
+### Code mod barter price hook
+[design] The crate-level barter quote uses `BarterPriceInput { vendor: u32,
+item: u32, buying: bool, base: f64 }`, returning
+`BarterPriceOutput { caps: f64 }` in the inclusive range 0–u32::MAX.
+
+### Tiled BarterMenu without filter arrows
+
+**[design]** Tiled `BarterMenu` admits a tree with any of its four filter arrows
+(`BM_Items_LeftFilterArrow`, `BM_Items_RightFilterArrow`, `BM_Container_LeftFilterArrow`,
+`BM_Container_RightFilterArrow`) absent or unloaded, matching `ContainerMenu`. Authored
+arrows retain their pointer click and category bindings; the titles, list and scroll
+controls, purses, item card, and Accept and Exit buttons remain required.
