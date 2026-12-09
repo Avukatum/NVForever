@@ -968,6 +968,10 @@ struct Rig {
     /// each frame in [`pose_rig`] for `anim_state.rs` (`GetPlayingAnimSequencePaths`,
     /// `GetAnimationAttributes`, `GetPlayingAnimBySequenceType`) [design].
     active_clip: Option<(String, Arc<Clip>)>,
+    /// The first-person Pip-Boy device clip path (under meshes) and clip metadata when
+    /// posed, kept separate from [`Self::active_clip`] so body/idle queries stay unchanged
+    /// [design, #6916].
+    pipboy_clip: Option<(String, Arc<Clip>)>,
     /// Third person: the head bone and the eye in its space.
     head: Option<usize>,
     eye_local: Vec3,
@@ -1264,6 +1268,14 @@ fn loop_time(time: f32, start: f32, end: f32) -> f32 {
 }
 
 impl Rig {
+    /// The device clip's sampled time after posing the rig [design].
+    pub(crate) fn pipboy_clip_time(&self) -> Option<(&str, f32)> {
+        let (path, clip) = self.pipboy_clip.as_ref()?;
+        self.animator.layers.iter()
+            .find(|layer| layer.tag == TAG_PIPBOY && Arc::ptr_eq(&layer.clip, clip))
+            .map(|layer| (path.as_str(), layer.time))
+    }
+
     /// Whether the rig plays the down-the-sights clips (`…aimis…`, `…attack…is`) while
     /// Block is held. The third-person body always does; the arms rig only with a weapon
     /// model that has a sighting node (`iron_sights::SIGHTING_NODES`). Without one the
@@ -1958,8 +1970,12 @@ impl PlayerBody {
         self.body.as_ref().and_then(|b| b.first.as_ref()).is_some_and(|f| f.shown == Some(true))
     }
 
-    /// The active main body clip (path under meshes and decoded clip) for the player's
-    /// selected view, for `anim_state.rs` and `Game::set_sequence_info` [design].
+    /// The device clip's sampled time after posing the first-person rig [design].
+    pub(crate) fn pipboy_clip_time(&self) -> Option<(&str, f32)> {
+        self.body.as_ref()?.first.as_ref()?.pipboy_clip_time()
+    }
+
+    /// The active clip for the player's selected view, for animation queries.
     pub fn active_clip(&self, first_person: bool) -> Option<(&str, &Arc<Clip>)> {
         let b = self.body.as_ref()?;
         let rig = if first_person { b.first.as_ref().unwrap_or(&b.third) } else { &b.third };
@@ -2103,7 +2119,7 @@ impl PlayerBody {
             Rig {
                 view, root, lens: None, folder: String::new(), skeleton: actor.skeleton,
                 animator: Animator::new(actor.skel, actor.nodes, None),
-                clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, head: None,
+                clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
                 eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None, script_used: None, translate: None,
                 weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, attached: None,
                 weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(),
@@ -3346,6 +3362,7 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
         variants: HashMap::new(),
         overrides: Arc::default(),
         active_clip: None,
+        pipboy_clip: None,
         head,
         eye_local,
         looking,
@@ -3513,6 +3530,8 @@ struct Posed<'a> {
     pipboy_dt: f32,
     /// The Pip-Boy shows: seconds into its clip (first person).
     pipboy: Option<f32>,
+    /// A script's seek on the currently held first-person device clip.
+    pipboy_seek: Option<(&'a str, f32)>,
     /// The Pip-Boy checked (third person): what the player does and the check playing.
     check: Option<(nvf_play::pipboy::glance::Check, &'a mut crate::pipboy_check::CheckPlay)>,
     /// The sway of the arms (first person, `view_sway.rs`).
@@ -3598,7 +3617,7 @@ fn back_share(dirs: Option<[(Dir, f32); 2]>) -> f32 {
 /// would do by itself [hypothesis: the clips of the opening share track priorities with
 /// the standing idle, so both cannot play; idles.md §4].
 fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &mut ActorCtx, (transforms, parents, script_edited): (&mut Query<&mut Transform>, &Query<&ChildOf>, &ScriptEditedQuery)) -> Option<(Vec3, Option<IdleView>)> {
-    let Posed { root, look_pitch, special, sequences, sequence_dt, pipboy_dt, pipboy, check, sway, sights, motion } = posed;
+    let Posed { root, look_pitch, special, sequences, sequence_dt, pipboy_dt, pipboy, pipboy_seek, check, sway, sights, motion } = posed;
     let motion = motion.filter(|_| rig.view == View::Third);
     rig.carry = None;
     let pipboy = pipboy.filter(|_| rig.view == View::First).and_then(|t| Some((rig.clip(ctx, ClipKey::PipBoy(f.female))?, t)));
@@ -3907,6 +3926,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
         .max_by(|a, b| a.2.total_cmp(&b.2))
         .or_else(|| want.iter().find(|(_, tag, _, _)| *tag == TAG_IDLE));
     rig.active_clip = main_clip.map(|(c, ..)| (c.path.clone(), c.clip.clone()));
+    rig.pipboy_clip = pipboy.as_ref().map(|(c, _)| (c.path.clone(), c.clip.clone()));
     let a = &mut rig.animator;
     a.begin();
     let covered = special.covers();
@@ -4078,7 +4098,11 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
     // The Pip-Boy: its clip at the time the Pip-Boy is at, over the rest (its tracks'
     // priority is above the others' [observed: 98]); it does not turn the view.
     if let Some((c, t)) = &pipboy {
-        set_pipboy_layer(a, &c.clip, pipboy_clip_at(&c.clip, if f.inertia && !f.pipboy_manual { pipboy_clip_time(*t) } else { *t }));
+        let time = if f.inertia && !f.pipboy_manual { pipboy_clip_time(*t) } else { *t };
+        let seek = pipboy_seek.filter(|(path, _)| c.path.strip_prefix("meshes\\")
+            .unwrap_or(&c.path).eq_ignore_ascii_case(path));
+        let time = seek.map_or_else(|| pipboy_clip_at(&c.clip, time), |(_, at)| at.clamp(c.clip.start, c.clip.stop));
+        set_pipboy_layer(a, &c.clip, time);
         // Direct manipulation owns the sampled pose and its original blend law.
         // Ordinary automatic raises retain movement-inertia smoothing.
         if f.pipboy_manual {
@@ -5645,7 +5669,7 @@ fn drive_body(
     // the feet, and its lag in the heading's frame.
     let heading_turn = Quat::from_rotation_z(-player.heading);
     let root = Transform { translation: Vec3::from_array(feet) - sink + heading_turn * body_motion.root_offset, rotation: heading_turn * lean * body_motion.root_rotation, scale: Vec3::splat(body.scale * script_scale) };
-    let third = Posed { root, look_pitch: player.pitch, special: &idles.third, sequences: &sequences.third, sequence_dt: dt, pipboy_dt: 0.0, pipboy: None, check: Some((want, &mut check.0)), sway: SwayPose::NONE, sights: None, motion: (!body_motion.is_none()).then_some((body_motion, m.third_square)) };
+    let third = Posed { root, look_pitch: player.pitch, special: &idles.third, sequences: &sequences.third, sequence_dt: dt, pipboy_dt: 0.0, pipboy: None, pipboy_seek: None, check: Some((want, &mut check.0)), sway: SwayPose::NONE, sights: None, motion: (!body_motion.is_none()).then_some((body_motion, m.third_square)) };
     let third_eye = pose_rig(&mut body.third, &frame, &events, third, &mut ctx, (&mut transforms, &parents, &script_edited)).map(|(e, _)| e + eye_sink);
     // The third-person body's melee attack clip carries the player by its root's travel
     // (actors.md §8.13), turned by the heading and scaled with the body.
@@ -5885,7 +5909,9 @@ fn drive_body(
         m.sights_told = !m.sights_told;
         info!("true iron sights: {}", if m.sights_told { "the sights are on the eye" } else { "off the eye" });
     }
-    let first = Posed { root: Transform { translation: Vec3::from_array(at), rotation: Quat::from_rotation_z(-held), ..root }, look_pitch: pitch, special: &idles.first, sequences: &sequences.first, sequence_dt: dt.max(sequences.first_menu_dt), pipboy_dt, pipboy, check: None, sway, sights, motion: None };
+    let pipboy_seek = game.filter(|_| pip.phase == nvf_play::pipboy::Phase::Up && !pip.manual_pose())
+        .and_then(fnv_game::Game::pipboy_sequence_seek);
+    let first = Posed { root: Transform { translation: Vec3::from_array(at), rotation: Quat::from_rotation_z(-held), ..root }, look_pitch: pitch, special: &idles.first, sequences: &sequences.first, sequence_dt: dt.max(sequences.first_menu_dt), pipboy_dt, pipboy, pipboy_seek, check: None, sway, sights, motion: None };
     // With movement inertia the arms' looping clips have their seams smoothed (the idle's
     // hand turned back in one frame at each loop; `nvf_assets::anim_blend` `Seams`).
     if let Some(f) = body.first.as_mut() {
@@ -6730,7 +6756,7 @@ mod tests {
         let third_rig = Rig {
             view: View::Third, root: third_root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel, vec![third_root, bone], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false,
@@ -6745,7 +6771,7 @@ mod tests {
             animator,
             clips: [(ClipKey::PipBoy(false), Some(pip_clip))].into_iter().collect(),
             clip_info_by_path: HashMap::new(),
-            variants: HashMap::new(), overrides: Arc::default(), active_clip: None, head: None,
+            variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false,
@@ -6816,7 +6842,7 @@ mod tests {
         let make_rig = |root: Entity, view: View, shown: Option<bool>| Rig {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false,
