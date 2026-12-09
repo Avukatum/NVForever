@@ -432,9 +432,11 @@ pub struct SkyDisplay {
     #[texture(101)]
     #[sampler(102)]
     pub sun_texture: Option<Handle<Image>>,
-    /// The climate's sun glare texture (dome and clouds).
+    /// The climate's sun glare texture (dome and clouds). No sampler of its own: sky.wesl reads
+    /// it with the sun texture's (102), the same descriptor for both (`TextureCache::get` with
+    /// clamp: linear, clamp-to-edge), so the material keeps within 16 fragment samplers with the
+    /// view's (Metal's and WebGPU's limit) [design].
     #[texture(103)]
-    #[sampler(104)]
     pub glare_texture: Option<Handle<Image>>,
     /// Packed 256×96 Rgba16Float Hillaire 2020 transmittance + multi-scattering LUT (atmo_luts.rs).
     #[texture(105)]
