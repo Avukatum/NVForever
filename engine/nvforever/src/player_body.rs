@@ -2870,12 +2870,14 @@ fn ensure_body(
         for p in rig.weapon_parts.drain(..).filter(|p| p.on_bone) {
             commands.entity(p.entity).despawn();
         }
-        // A weapon whose model is one of its own addons, worn by the arms in first person,
-        // is not drawn there a second time (the boxing gloves, #5859).
-        let worn_as_addon = rig.view == View::First && w.is_some_and(|w| fnv_actor::first_person::model_is_own_addon(&world.actors, w));
-        let model = w.and_then(|w| w.model_for(rig.view == View::First, weapon_mods)).filter(|_| !worn_as_addon);
+        // A weapon whose model is one of its own addons, worn by the arms in first person
+        // and by the body in third, is not drawn in the hand a second time (the boxing
+        // gloves: #5859 in first person, #6595 in third).
+        let model = w.and_then(|w| w.model_for(rig.view == View::First, weapon_mods));
+        let worn_as_addon = w.zip(model).is_some_and(|(w, m)| fnv_actor::first_person::is_own_addon_model(&world.actors, w, m));
+        let model = model.filter(|_| !worn_as_addon);
         if worn_as_addon {
-            info!("player weapon model (First person): not drawn, its model is one of its own addons the arms wear");
+            info!("player weapon model ({:?} person): not drawn, its model is one of its own addons the {}", rig.view, if rig.view == View::First { "arms wear" } else { "body wears" });
         }
         let (Some(path), Some(node)) = (model.map(fnv_actor::resolve::mesh_path), rig.weapon_node) else { continue };
         // In the arms rig's hands the weapon wears its `1stperson` textures where it has
