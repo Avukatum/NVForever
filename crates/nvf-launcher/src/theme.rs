@@ -85,6 +85,15 @@ pub struct Palette {
     pub scanlines: bool,
 }
 
+#[cfg(feature = "desktop")]
+impl Palette {
+    /// A hand-drawn shape's corner radius: `n` as the shape always had it, or 0 (square) in a
+    /// theme with square corners. Images and the 1 px bars keep their own radius.
+    pub fn radius(&self, n: u8) -> u8 {
+        if self.corner == 0 { 0 } else { n }
+    }
+}
+
 /// A theme: its INI id, the name the dropdown shows, and who made it.
 #[cfg(feature = "desktop")]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -504,6 +513,15 @@ mod tests {
             let mut p = one_colour;
             p.corner = corner;
             check(&p, frame);
+        }
+    }
+
+    #[test]
+    fn hand_drawn_radius() {
+        for n in [4, 6, 11, 17] {
+            assert_eq!(CLASSIC.radius(n), n);
+            assert_eq!(MOJAVE.radius(n), 0);
+            assert_eq!(PHOSPHOR.radius(n), 0);
         }
     }
 
