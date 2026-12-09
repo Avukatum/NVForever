@@ -5179,7 +5179,9 @@ impl<'a> Game<'a> {
     }
 
     /// An extender handler or queued call (`unit` says which: "delayed call", "JIP
-    /// main-loop callback", "JohnnyGuitar event handler" ...) failed with `error`. One
+    /// main-loop callback (Mod.esp|SCPT 0x01001234)", "JohnnyGuitar Dying handler (...)":
+    /// the handler and the function it runs, [`Game::handler_unit`], #6809 ...) failed
+    /// with `error`. One
     /// whose function cannot run at all (no function script, no Function block) is
     /// reported once per handler kind and error, not on every frame it fires (#2280: up
     /// to 47,000 times a session in the player reports); other errors every time.
@@ -5212,6 +5214,29 @@ impl<'a> Game<'a> {
             }
         }
         self.emit(EventKind::ScriptError { unit, error });
+    }
+
+    /// The function a handler or callback runs, as its errors name it (#6809): a
+    /// function script's unit key (`Mod.esp|SCPT 0x01001234`), the script a lambda was
+    /// made in, a code mod's function, or the number of a handle that is no function.
+    pub(crate) fn callable_name(&self, f: &fnv_script::vm::XVal) -> String {
+        use fnv_script::vm::XVal;
+        let id = match f {
+            XVal::Str(name) => return format!("code mod function {name}"),
+            XVal::Array(id) => return format!("array {id}"),
+            XVal::Ref(id) => *id,
+            XVal::Num(x) => *x as u32,
+        };
+        if let Some(&i) = self.lambda_slots.get(&id) {
+            return format!("a lambda in {}", self.lambdas[i].key);
+        }
+        self.callable_script(id).map_or_else(|| format!("0x{id:08X}"), |unit| unit.key())
+    }
+
+    /// The unit an extender handler's error names: the handler (`kind`, such as "JIP hit
+    /// handler") and the function it runs (#6809).
+    pub(crate) fn handler_unit(&self, kind: &str, f: &fnv_script::vm::XVal) -> String {
+        format!("{kind} ({})", self.callable_name(f))
     }
 
     /// Exact record/owned-handle identity, shared by dispatch and arity admission.
