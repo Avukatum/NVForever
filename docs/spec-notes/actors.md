@@ -3178,6 +3178,13 @@ turn is made against (§12.3): yaw to either side of straight ahead, pitch up an
   down; never narrower than upright, never past 75° up or 60° down against the bone
   (`fnv_actor::head_look::leaning_limits`) [design: owner report 2026-10-16, Doc
   Mitchell in the opening looked at the floor while speaking to the player].
+- **Lying down**: an actor whose bone above the chain leans more than 60° from upright
+  (in bed, on a bedroll, on the ground) tracks nothing, not even a forced look (a
+  conversation's, a script's `Look`); a turned head eases back to the animation, and
+  tracking resumes once the actor sits or stands up. Read from the pose each frame
+  (`head_look::lies_down`, the test of `dialogue_look::posture`) [design, #7071: as the
+  conversation turn since #6134, where a head turned in the actor's upright space
+  twisted a sleeping Chet's neck off his collar, observed in player screenshots].
 - **On top of the animation**: each frame, after `locomotion::drive` has posed the
   skeleton and before transforms are propagated, the animated direction of the head is
   read, the wanted direction (the target's, limited) gives the turn wanted on top of it,
