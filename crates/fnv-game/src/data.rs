@@ -1259,6 +1259,8 @@ pub struct GameData {
     nif_block_scripts: OnceLock<bool>,
     /// [`GameData::story_reads`], found the first time it is asked.
     story_reads: OnceLock<crate::coop::StoryReads>,
+    /// [`GameData::camera_path_tree`], built once on first use.
+    camera_path_tree: OnceLock<crate::camera_paths::CameraPathTree>,
     /// [`GameData::attached_models`], found the first time it is asked.
     attached_models: OnceLock<Vec<String>>,
 }
@@ -2226,6 +2228,7 @@ impl GameData {
             source_units: Vec::new(),
             nif_block_scripts: OnceLock::new(),
             story_reads: OnceLock::new(),
+            camera_path_tree: OnceLock::new(),
             attached_models: OnceLock::new(),
         };
         // Decode every unit once.
@@ -2655,6 +2658,13 @@ impl GameData {
     /// first time it is asked.
     pub fn story_reads(&self) -> &crate::coop::StoryReads {
         self.story_reads.get_or_init(|| crate::coop::story_reads(self))
+    }
+
+    /// The camera path tree (`crate::camera_paths::CameraPathTree`), built once the first
+    /// time it is asked. Callers must not mutate `self.camera_paths` after the first call,
+    /// or the cached tree will be stale.
+    pub fn camera_path_tree(&self) -> &crate::camera_paths::CameraPathTree {
+        self.camera_path_tree.get_or_init(|| crate::camera_paths::CameraPathTree::build(&self.camera_paths))
     }
 
     /// The model files the load order's scripts attach with AttachModel by a literal
