@@ -40973,10 +40973,10 @@ forbid = [
 
 [[scenario]]
 name = "split-screen-p2-stays-through-load"
-source = "#7090 (player report, 0.9.1): player 1 loads a save during split screen and its new run takes longer than 15 s to put the save back (a slow machine, #2407); player 2's game, still on its picker, stays: the new run names itself in p1.txt from its first frames (engine/nvforever/src/split.rs refresh_p1_pid) and then takes player 2's game over instead of starting another"
-note = "Player 1's log (both runs) only. NVF_PLAY_TEST_HANDOFF_HOLD=30 holds the new run's save back for 30 s, past player 2's 15 s wait; before the fix player 2's game quit ('player 1's game is gone') and the new run started a second one. NVF_SPLIT_TEST_P2_CONSOLE gives player 2's game a console aid of its own, so it does not save and load too. Windows only"
+source = "#7090 (player report, 0.9.1): player 1 loads a save during split screen; player 2's game stays. Before, the old run's lobby said goodbye as it ended, so player 2's game took the lobby for ended and went to its main menu; now this PC's lobby ends without one on a load (engine/nvforever/src/coop.rs hand_over_on_load) and player 2's game waits for the new run's. The new run's main thread also stops 30 s, past player 2's 15 s wait for player 1's process: the run handing over names the new run's process in p1.txt as it starts it, and the new run names itself there from its first frames (engine/nvforever/src/split.rs name_in_p1_file), then takes player 2's game over instead of starting another"
+note = "Player 1's log (both runs) only. NVF_PLAY_TEST_HANDOFF_HOLD=30 stops the new run's main thread for 30 s once the old run has ended, past player 2's 15 s wait; before the fix player 2's game quit ('player 1's game is gone') and the new run started a second one. NVF_SPLIT_TEST_P2_CONSOLE gives player 2's game a console aid of its own, so it does not save and load too. Windows only"
 areas = ["coop", "split"]
-paths = ["engine/nvforever/src/split.rs", "engine/nvforever/src/split/**", "engine/nvforever/src/handoff.rs"]
+paths = ["engine/nvforever/src/split.rs", "engine/nvforever/src/split/**", "engine/nvforever/src/handoff.rs", "engine/nvforever/src/coop.rs", "engine/nvf-coop/src/net.rs"]
 platforms = ["windows"]
 env = { NVFOREVER_HOME = "split-screen-load-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "40:save split-load;41:close;44:load split-load", NVF_PLAY_TEST_HANDOFF_HOLD = "30", NVF_SPLIT_TEST_P2_CONSOLE = "500:close" }
 args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--split"]
@@ -40985,7 +40985,10 @@ expect = [
   { text = "split: split screen on", min = 2, label = "split screen is on in both runs of player 1's game" },
   { re = '''split: player 2's game started \(pid \d+\)''', count = 1, label = "player 2's game is started once, not again after the load" },
   { text = "load: handing over to a new run", label = "player 1 loads a save: a new run" },
-  { text = "test aid NVF_PLAY_TEST_HANDOFF_HOLD: the save waits until 30 s after this run started", label = "the new run's load takes over 15 s" },
+  { text = "split: player 2's game is told the new run's process", label = "the run handing over names the new run to player 2's game" },
+  { text = "co-op: a load restarts the game: this PC's lobby ends without a goodbye", label = "the old run's lobby goes without a goodbye, so player 2's game waits" },
+  { text = "co-op: Player 2 joined", min = 2, label = "player 2's game joins the new run's lobby too" },
+  { text = "test aid NVF_PLAY_TEST_HANDOFF_HOLD: the old run has ended; this run's main thread stops 30 s", label = "the new run stops for longer than player 2's 15 s wait" },
   { re = '''split: player 2's game is already running \(pid \d+\): taking it over''', label = "the new run finds player 2's game still running and takes it over" },
   { text = "split: the game quits: player 2's game is told to quit", label = "the exit tells player 2's game to quit" },
 ]

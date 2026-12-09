@@ -68,8 +68,8 @@
 //! a console line that loads would load again in every new run), except test aid
 //! `NVF_PLAY_TEST_HANDOFF_EXIT=1`: the new run ends once it has taken over and its world
 //! is in (the save put back) or its main menu is open, so a smoke run does not leave it
-//! running; `NVF_PLAY_TEST_HANDOFF_HOLD=<s>`, which keeps the new run's save from going
-//! back sooner than that after it started (a slow machine's load); and the aids that
+//! running; `NVF_PLAY_TEST_HANDOFF_HOLD=<s>`: once the old run has ended, the new run's main
+//! thread stops that long (a slow machine's load or one long frame); and the aids that
 //! only measure (`nvf_play::MEASURING_AIDS`), so a session played by hand logs its hitches
 //! after a load.
 //!
@@ -138,9 +138,10 @@ pub const GIVE_UP_MARGIN_SECS: f64 = 15.0;
 /// The one test aid the new run keeps (module notes).
 const EXIT_AID: &str = "NVF_PLAY_TEST_HANDOFF_EXIT";
 /// Test aid `NVF_PLAY_TEST_HANDOFF_HOLD=<seconds>`, kept for the new run like
-/// [`EXIT_AID`]: the new run puts its save back no sooner than this long after it started,
-/// as a slow machine's load would (#2407: 20-37 s), so a check can see what waits on a
-/// long load (split screen's player 2, #7090). A run that is not a load's new run ignores it.
+/// [`EXIT_AID`]: once the old run has ended, the new run's main thread stops this long
+/// (once), as a slow machine's load or one long frame would (#2407: loads of 20-37 s), so
+/// a check can see what waits on it (split screen's player 2, #7090). A run that is not a
+/// load's new run ignores it.
 const HOLD_AID: &str = "NVF_PLAY_TEST_HANDOFF_HOLD";
 
 /// How often the old run updates while it waits [engineering choice: often enough to see
@@ -262,6 +263,16 @@ impl Handoff {
             #[cfg(not(target_os = "android"))]
             Leaving::Waiting(_) => true,
             _ => false,
+        }
+    }
+
+    /// The new run's process while this run waits for it to take over (split screen names
+    /// it to player 2's game, `crate::split`).
+    pub fn new_run(&self) -> Option<u32> {
+        match &self.0 {
+            #[cfg(not(target_os = "android"))]
+            Leaving::Waiting(s) => Some(s.child.id()),
+            _ => None,
         }
     }
 
@@ -983,25 +994,20 @@ pub fn lower_cover(windows: Query<(&Window, &bevy::window::RawHandleWrapper), Wi
 
 /// The new run's save waits while [`Hidden`] says the old run has not ended
 /// (`ScriptState::held`; module notes, step 2).
-pub fn hold_restore(hidden: Option<Res<Hidden>>, script: Option<ResMut<nvf_play::script::ScriptState>>, mut aid: Local<Option<(Instant, f64, bool)>>) {
-    // Test aid [`HOLD_AID`]: from the new run's start (`Hidden` is there from its first
-    // frame; gone once the save may go back, so it is noted at once).
-    if aid.is_none() {
-        if let Some(h) = hidden.as_deref() {
-            if let Some(secs) = std::env::var(HOLD_AID).ok().and_then(|v| v.parse::<f64>().ok()) {
-                *aid = Some((h.started, secs, false));
-            }
+pub fn hold_restore(hidden: Option<Res<Hidden>>, script: Option<ResMut<nvf_play::script::ScriptState>>, mut aid: Local<(bool, bool)>) {
+    // Test aid [`HOLD_AID`]: once, as the old run has ended (`Hidden` is there from the
+    // new run's first frame; `reveal` takes it away as soon as it is released).
+    let (seen, stalled) = &mut *aid;
+    *seen |= hidden.is_some();
+    if *seen && !*stalled && hidden.as_deref().is_none_or(|h| h.released) {
+        *stalled = true;
+        if let Some(secs) = std::env::var(HOLD_AID).ok().and_then(|v| v.parse::<f64>().ok()) {
+            info!("test aid {HOLD_AID}: the old run has ended; this run's main thread stops {secs} s");
+            std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+            info!("test aid {HOLD_AID}: this run goes on");
         }
     }
-    let aid_holds = aid.as_mut().is_some_and(|(started, secs, logged)| {
-        let holds = started.elapsed().as_secs_f64() < *secs;
-        if holds && !*logged {
-            *logged = true;
-            info!("test aid {HOLD_AID}: the save waits until {secs} s after this run started");
-        }
-        holds
-    });
-    let held = hidden.is_some_and(|h| !h.released) || aid_holds;
+    let held = hidden.is_some_and(|h| !h.released);
     if let Some(mut s) = script.filter(|s| s.held != held) {
         s.held = held;
     }
