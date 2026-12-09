@@ -1742,6 +1742,14 @@ Per-frame render-phase and view-target map reuse ([design, #5873 / #5969]):
 and rehashing each `(batch_set_key, bin_key)` key, and `src/view/mod.rs` reuses a `Local`
 `textures` map in `prepare_view_targets` (cleared at start and end of the system).
 
+Weak `GpuImage` sampler deduplication ([design, #5819 / #5926]):
+`src/render_resource/texture.rs` adds `WeakSampler` (`Sampler::downgrade`,
+`WeakSampler::upgrade`, `is_live`), and `src/texture/gpu_image.rs` adds
+`GpuImageSamplerCache` keyed by `SamplerCacheKey` (all wgpu sampler descriptor
+fields except `label`) so textures with identical sampler settings share one GPU
+sampler per device without retaining handles after the last owning `GpuImage`
+unloads, pruning dead entries on cache misses (covered by noop-renderer unit tests).
+
 ## bevy_shader 0.20.1 (MIT OR Apache-2.0, Bevy contributors)
 
 The shader cache, for composed shaders kept between runs (perf/pipeline-cache, 2026-11-19).
