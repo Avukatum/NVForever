@@ -66,8 +66,9 @@ switch. Colours only felt like a recolour; background art waits for artists.
   - `classic`: "Classic", no inspired_by, author "NVForever".
   - `mojave`: "Mojave amber", "Fallout: New Vegas", "Original None (Discord)".
   - `phosphor`: "Phosphor green", "Fallout 3", "Original None (Discord)".
-- The chosen theme: a `static CURRENT: AtomicUsize` index into `THEMES`; `pub fn p() ->
-  &'static Palette`. No lock: palettes are constant data.
+- The chosen theme: a thread-local `CURRENT` (the UI thread's; no other thread draws) holding
+  a `&'static Theme`; `pub fn p() -> &'static Palette`. `builtin(id)` looks an id up without
+  changing it. No lock: palettes are constant data, and a test's `set` stays on its own thread.
 - The Classic palette keeps exactly today's values. `android()` keeps reading them, so the
   Android build doesn't change.
 - `apply(ctx)` sets egui's `Visuals` from `p()` (as it does from the constants today) and is

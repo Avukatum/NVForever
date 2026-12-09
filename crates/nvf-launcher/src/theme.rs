@@ -10,7 +10,7 @@
 #[cfg(feature = "desktop")]
 use eframe::egui::{self, Color32, CornerRadius, FontId, Stroke, TextStyle};
 #[cfg(feature = "desktop")]
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 // (Desktop colour, Android field, RGB) from the site's brand and dark-blue palette: Classic's
 // colours. The Android build reads these and has no other theme.
@@ -203,13 +203,23 @@ pub const THEMES: &[Theme] = &[
     Theme { id: "phosphor", name: "Phosphor green", inspired_by: Some("Fallout 3"), author: "Original None (Discord)", palette: PHOSPHOR },
 ];
 
+/// The built-in theme with this id; an unknown id (the INI's spelling is exact) means Classic.
 #[cfg(feature = "desktop")]
-static CURRENT: AtomicUsize = AtomicUsize::new(0);
+pub fn builtin(id: &str) -> &'static Theme {
+    THEMES.iter().find(|t| t.id == id).unwrap_or(&THEMES[0])
+}
+
+#[cfg(feature = "desktop")]
+thread_local! {
+    /// The theme in use (the UI thread's; no other thread draws), so one test's [`set`] never
+    /// shows in another test running beside it.
+    static CURRENT: Cell<&'static Theme> = const { Cell::new(&THEMES[0]) };
+}
 
 /// The theme in use.
 #[cfg(feature = "desktop")]
 pub fn current() -> &'static Theme {
-    &THEMES[CURRENT.load(Ordering::Relaxed).min(THEMES.len() - 1)]
+    CURRENT.with(Cell::get)
 }
 
 /// The colours in use.
@@ -221,8 +231,7 @@ pub fn p() -> &'static Palette {
 /// Use the theme with this id; an unknown id (the INI's spelling is exact) means Classic.
 #[cfg(feature = "desktop")]
 pub fn set(id: &str) {
-    let i = THEMES.iter().position(|t| t.id == id).unwrap_or(0);
-    CURRENT.store(i, Ordering::Relaxed);
+    CURRENT.with(|c| c.set(builtin(id)));
 }
 
 /// The dropdown entry's tooltip: where it comes from and who made it.
@@ -420,12 +429,15 @@ mod tests {
     }
 
     #[test]
-    fn set_unknown_is_classic() {
+    fn unknown_is_classic() {
         for (id, want) in [("phosphor", "phosphor"), ("Mojave", "classic"), ("x", "classic"), ("", "classic"), ("mojave", "mojave")] {
-            set(id);
-            assert_eq!(current().id, want, "{id}");
+            assert_eq!(builtin(id).id, want, "{id}");
         }
-        set("classic");
+        // `set` changes this test thread's theme only.
+        set("phosphor");
+        assert_eq!(current().id, "phosphor");
+        set("x");
+        assert_eq!(current().id, "classic");
     }
 
     #[test]
