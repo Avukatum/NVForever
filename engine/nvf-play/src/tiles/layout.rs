@@ -236,6 +236,45 @@ fn symbol(tile: &Tile, name: &str) -> Option<String> {
     }
 }
 
+fn is_condition_run(tile: &Tile) -> bool {
+    ["ConditionLabel", "ConditionLabelDiv", "ConditionLabelMax"]
+        .iter()
+        .any(|name| tile.name.eq_ignore_ascii_case(name))
+}
+
+/// Resolve a text tile's scale from its `<zoom>` trait (`100` = `1.0`, non-positive or omitted =
+/// `1.0`). For `TrueCondition`'s three side-by-side runs inside `ConditionInfo`, also clamp the
+/// group uniformly to the `ConditionMeter` backing width so the last glyph stays inside the meter
+/// [design].
+pub(super) fn text_scale(ui: &Ui, id: TileId, measure: &Measure<'_>) -> f64 {
+    let tile = ui.tile(id);
+    let zoom = text_zoom(tile);
+    let Some(parent) = tile.parent.map(|parent| ui.tile(parent)).filter(|parent| is_condition_run(tile) && parent.name.eq_ignore_ascii_case("ConditionInfo")) else {
+        return zoom;
+    };
+    let Some(meter) = parent.children.iter().map(|&child| ui.tile(child)).find(|child| child.live && child.name.eq_ignore_ascii_case("ConditionMeter")) else {
+        return zoom;
+    };
+    let authored = zoom.clamp(0.01, 1.0);
+    // Reserve room for the authored inset and a small trailing margin inside the backing.
+    let available = number(meter, "width", 0.0) - 8.0;
+    if available <= 0.0 {
+        return authored;
+    }
+    let width: f64 = parent
+        .children
+        .iter()
+        .map(|&child| ui.tile(child))
+        .filter(|run| run.live && is_condition_run(run))
+        .map(|run| {
+            let text = run.get("string").map(Value::text).unwrap_or_default();
+            let (width, _) = measure(number(run, "font", 0.0), &text, None);
+            width * text_zoom(run).clamp(0.01, 1.0)
+        })
+        .sum();
+    if width > available { authored * available / width } else { authored }
+}
+
 fn text_zoom(tile: &Tile) -> f64 {
     let zoom = number(tile, "zoom", 100.0);
     if zoom > 0.0 && zoom.is_finite() { zoom / 100.0 } else { 1.0 }
@@ -552,6 +591,28 @@ mod tests {
         assert_eq!(clip(&ui, beside).width, 100.0, "the outer window still crops it");
         let inside = ui.find_tile("M/Outer/Inner/In").unwrap();
         assert_eq!(clip(&ui, inside).width, 50.0, "its neighbour keeps both");
+    }
+
+    #[test]
+    fn text_scale_honors_authored_zoom_and_defaults_non_positive_to_one() {
+        let (ui, root) = tree(
+            r#"<menu name="M">
+                <text name="Plain"><string>25</string></text>
+                <text name="Zero"><string>25</string><zoom>0</zoom></text>
+                <text name="Scaled"><string>22 (+4)</string><zoom>75</zoom></text>
+                <text name="Hidden"><string>25</string><zoom>0.1</zoom></text>
+            </menu>"#,
+        );
+        let measure = |_: f64, s: &str, _: Option<f64>| (s.len() as f64 * 10.0, 20.0);
+        let tile = |name: &str| ui.find_tile(&format!("M/{name}")).unwrap();
+        assert_eq!(text_scale(&ui, tile("Plain"), &measure), 1.0);
+        assert_eq!(text_scale(&ui, tile("Zero"), &measure), 1.0);
+        assert_eq!(text_scale(&ui, tile("Scaled"), &measure), 0.75);
+        assert!((text_scale(&ui, tile("Hidden"), &measure) - 0.001).abs() < 1e-9);
+        let items = layout(&ui, root, &measure, true);
+        let scaled = items.iter().find(|i| ui.tile(i.tile).name == "Scaled").unwrap();
+        assert!((scaled.rect.width - 70.0).abs() < 1e-6);
+        assert!((scaled.rect.height - 20.0).abs() < 1e-6);
     }
 
     #[test]
