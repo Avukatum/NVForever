@@ -7,12 +7,15 @@ Why a guest could not enter Vault 3, and what NVForever does about it.
 - Vault 3's door control pad is ACTI 0x000F2DF8 (placed as REFR 0x00176AAE), with the
   object script V03ControlPodScript (SCPT 0x000F2DF5). The placed pad is linked (XLKR) to
   the vault door REFR 0x000F26FD, which has the teleport data (XTEL). [observed:
-  FalloutNV.esm records, read with the repository's own ESM reader, 2026-12-05]
+  FalloutNV.esm records, read with `fnvtool esm decode --formid` for 0x000F2DF8 (ACTI),
+  0x00176AAE (REFR, XLKR) and 0x000F26FD (REFR, XTEL), and `fnvtool script decompile --form
+  0x000F2DF5` for the script's owner, 2026-12-05; the test
+  `crates/fnv-game/tests/coop_guest_panel_data.rs` checks the same ids]
 - The pad answers the player's press with its OnActivate block, which starts the handle's
   animation. The door itself is opened later, by the pad's GameMode block: once the
   animation has ended it activates the linked reference with the player as the activator,
   which takes the player through the door. [observed: the script's compiled blocks in
-  FalloutNV.esm, read with the repository's own script reader, 2026-12-05]
+  FalloutNV.esm, read with `fnvtool script decompile --form 0x000F2DF5`, 2026-12-05]
 - The GECK wiki says `<ref>.Activate <actionRef>` activates the calling reference with the
   named reference as the activator. [documented: https://geckwiki.com/index.php?title=Activate]
 
