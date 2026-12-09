@@ -5222,7 +5222,8 @@ impl<'a> Game<'a> {
     pub(crate) fn callable_name(&self, f: &fnv_script::vm::XVal) -> String {
         use fnv_script::vm::XVal;
         let id = match f {
-            XVal::Str(name) => return format!("code mod function {name}"),
+            // A name as given: cut and escaped, as it goes into a log line.
+            XVal::Str(name) => return format!("code mod function {}", name.chars().take(64).flat_map(char::escape_debug).collect::<String>()),
             XVal::Array(id) => return format!("array {id}"),
             XVal::Ref(id) => *id,
             XVal::Num(x) => *x as u32,
