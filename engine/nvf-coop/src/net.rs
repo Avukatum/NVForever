@@ -103,6 +103,9 @@ pub const MAGIC: [u8; 4] = *b"NVCO";
 /// tables' views), which an older build would ignore without saying so.
 /// 198 adds the host's lobby settings, every row by key ([`crate::repl::Effect::Lobby`],
 /// tag 11), which an older guest cannot unpack.
+/// 199: the host's difficulty lock (`difficulty-lock`, and `difficulty-lock-custom` while it
+/// is Custom) is two more lobby rows; a 198 guest drops the keys it does not know, so a 198
+/// guest and a 199 host refuse each other.
 /// 201: the voice lane, an unreliable kind 32 packet ([`crate::voice`]) beside the reliable
 /// stream; an older host drops it as an unknown kind.
 pub const VERSION: u8 = 201;
