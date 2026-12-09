@@ -623,7 +623,7 @@ impl Plugin for CoopPlugin {
             .add_systems(Update, scene::slide_spot.in_set(nvf_play::PlaySet::Physics).before(nvf_play::control::place_camera))
             .add_systems(Update, scene::end_own_held_idle)
             .add_systems(Update, (leave::guest_leaves.before(crate::handoff::leave), leave::tell_ended))
-            .add_systems(Last, leave::host_ends)
+            .add_systems(Last, (leave::host_ends, leave::guest_exit_hold))
             .init_resource::<LitPuppets>()
             .add_systems(Update, (stand_ins, second_listener, draw, scene::hide_players_in_scene, peer_lights, swimmers, peer_pipboys, peer_emotes).chain().after(nvf_play::PlaySet::Sync).before(crate::locomotion::walk_test))
             .add_systems(Update, (progress::progress, story::share_story).chain().after(take_events));
@@ -1196,6 +1196,9 @@ fn host_progress_rules(mut coop: ResMut<Coop>) {
     }
 }
 
+/// The lobby screen's view of the player's progress: the shared story, the script runtime and the solo save base.
+type LobbyProgressParams<'a> = (Option<Res<'a, nvf_play::coop_progress::CoopProgress>>, Option<Res<'a, nvf_play::script::ScriptState>>, Option<Res<'a, nvf_play::save::SoloBase>>);
+
 /// The lobby screens' asks, and what they show.
 #[allow(clippy::too_many_arguments)]
 fn lobby(
@@ -1203,12 +1206,12 @@ fn lobby(
     mut coop: ResMut<Coop>,
     mut asks: MessageReader<LobbyRequest>,
     mut state: ResMut<LobbyState>,
-    switch: Res<CoopSwitch>,
-    split: Option<Res<nvf_play::split_screen::SplitScreen>>,
-    (progress, script): (Option<Res<nvf_play::coop_progress::CoopProgress>>, Option<Res<nvf_play::script::ScriptState>>),
+    (switch, split): (Res<CoopSwitch>, Option<Res<nvf_play::split_screen::SplitScreen>>),
+    (progress, script, solo): LobbyProgressParams,
     (main_menu, mut loads): (Option<Res<nvf_play::main_menu::MainMenu>>, MessageWriter<nvf_play::save::LoadRequest>),
 ) {
     let now = time.elapsed_secs();
+    let real_now = time.elapsed_secs_f64();
     let coop = &mut *coop;
     for ask in asks.read() {
         match ask {
@@ -1255,6 +1258,14 @@ fn lobby(
                 info!("co-op: lobby closed");
             }
             LobbyRequest::Close => {}
+            // A guest in the host's world autosaves its own game first and goes back to it
+            // (`leave::guest_leaves`): what it earned beside the host is in that save.
+            LobbyRequest::Leave if coop.is_guest() && solo.as_deref().is_some_and(|s| s.0.is_some()) => {
+                if matches!(coop.leaving, leave::Leaving::No) {
+                    info!("co-op: leaving the lobby: autosaving this player's own game first");
+                    coop.leaving = leave::Leaving::Left { since: real_now, asked: false };
+                }
+            }
             LobbyRequest::Leave if coop.is_guest() => {
                 coop.stop_joining();
                 info!("co-op: left the lobby");
