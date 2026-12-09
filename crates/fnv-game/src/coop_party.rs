@@ -1,5 +1,5 @@
 //! Party mode: a co-op lobby setting under which every player talks to anyone and moves
-//! the shared quests on, as a party and not as guests of the host (docs/design/coop-quest-sync.md §7).
+//! the shared quests on, as a party and not as guests of the host (docs/design/coop-quest-sync.md §8).
 //! NVForever's own design [design]: the original has one player.
 //!
 //! Without it a co-op guest talks only to trade, to play and to change chips

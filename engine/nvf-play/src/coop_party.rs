@@ -1,4 +1,4 @@
-//! Party mode, the engine side (`fnv_game::coop_party` has the rules; docs/design/coop-quest-sync.md §7):
+//! Party mode, the engine side (`fnv_game::coop_party` has the rules; docs/design/coop-quest-sync.md §8):
 //! the host's lobby choice and the messages a guest's game and
 //! the host's send each other for a conversation the host runs.
 //!
