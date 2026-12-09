@@ -3074,8 +3074,8 @@ impl Core {
     /// The scripts' navmesh switches (EnableNavMesh, DisableNavmesh) and the game's door
     /// locks on the nav graph; actors whose way crossed a navmesh disabled or a door
     /// locked now plan again, and those that set a package aside as out of reach choose
-    /// again when a door was unlocked (`fnv_ai::Ai::apply_navmesh_switches`,
-    /// `apply_door_locks`).
+    /// again when a door was unlocked, a navmesh enabled or an obstacle disabled (#7051)
+    /// (`fnv_ai::Ai::apply_navmesh_switches`, `apply_door_locks`, `apply_obstacles`).
     fn switch_navmeshes(&mut self, game: &mut Game, nav: &mut NavState) {
         use crate::profile::{ai_count, AiCount};
         ai_count(AiCount::NavPolls, 1);
