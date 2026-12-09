@@ -2245,6 +2245,8 @@ impl PhysState {
             None => {
                 let mut ch = self.world.add_character(0, CharacterParams::default(), at);
                 ch.hold_when_stuck_same_input = true;
+                // Freed when pinned by the feet under an overhanging edge (#6935).
+                ch.free_when_pinned = true;
                 self.player = Some(ch);
             }
         }
@@ -2281,6 +2283,8 @@ impl PhysState {
             None => {
                 let mut ch = self.world.add_character(0, params, a.feet);
                 ch.hold_when_stuck_same_input = true;
+                // Freed when pinned by the feet under an overhanging edge (#6935).
+                ch.free_when_pinned = true;
                 self.player = Some(ch);
             }
         }
