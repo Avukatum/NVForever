@@ -55,6 +55,10 @@ lobby, cannot start split screen (its entry is not offered): player 2 would join
 through player 1's game, #3910's relay, which is not ported yet (coop-networking.md §17). A
 load's restart hands a network lobby to the new run (`connect::hand_over`) but never split
 screen's: `split.rs` opens it again itself with the secret it kept [design].
+Player 2's game stays through the restart: it quits only once player 1's has been gone
+for 15 s, and the new run names itself in `p1.txt` (keeping the rest of the file) from its
+first frames, before its save is in, so a load longer than that (20-37 s on some machines,
+#2407) does not end split screen (#7090). The new run then takes player 2's game over.
 
 ### Opening it to online players [design]
 

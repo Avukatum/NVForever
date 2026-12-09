@@ -22,7 +22,8 @@
 //!   folder. This game's window is borderless on its half, owned by player 1's window (they
 //!   move, minimise and stay on top together) and never keeps the focus, so the keyboard
 //!   stays player 1's (Focus, below). It quits when player 1's game has been gone for
-//!   [`P1_GONE`]. It joins the lobby `p1.txt` names (`join=127.0.0.1:<port>#<secret>`,
+//!   [`P1_GONE`] (a load's new run of player 1's game names itself in `p1.txt` from its
+//!   first frames, before its save is in: [`refresh_p1_pid`]). It joins the lobby `p1.txt` names (`join=127.0.0.1:<port>#<secret>`,
 //!   [`p2_join`]) under the name [`P2_NAME`], as any guest does.
 //! - **Characters**: player 2 plays one of four premades (`fnv_game::split_premade`) or a
 //!   copy of player 1's current character. Player 1's game writes those five saves into
@@ -1154,6 +1155,13 @@ fn p1_session(
     reaper: Res<P2Reaper>,
 ) {
     let now = time.elapsed_secs();
+    // Until player 2's game is running again: a load's new run names itself in the file
+    // the run before wrote, from its first frames and while its save loads, so player
+    // 2's game, still running, does not take player 1's for gone (#7090).
+    if p1.state != P1State::Running && now - p1.file_at >= FILE_EVERY {
+        p1.file_at = now;
+        refresh_p1_pid(&p1.dir);
+    }
     // The settings page's layout, at once: both windows are placed again (player 2's
     // follows the file, written now).
     let want = Layout::of_setting(*layout);
@@ -1366,6 +1374,30 @@ fn write_p1_file(dir: &Path, layout: Layout, (at, size): (IVec2, UVec2), hwnd: O
     let pad = p2pad.map(|p| format!("p2pad={p}\n")).unwrap_or_default();
     let text = format!("pid={}\n{}hwnd={}\nlayout={}\nscreen={},{},{},{}\nsave={}\n{join}{padport}{pad}", std::process::id(), started_line(std::process::id()), hwnd.unwrap_or(0), layout.key(), at.x, at.y, size.x, size.y, save.unwrap_or(""));
     write_file(&dir.join("p1.txt"), &text);
+}
+
+/// A load's new run of player 1's game, before it has written its own `p1.txt`: the file
+/// the run before left names this process instead, the rest kept as it is (the lobby,
+/// the screen, player 2's controller), so player 2's game sees player 1's running all
+/// through the load ([`P1_GONE`] is shorter than a slow machine's load, #2407). No file,
+/// nothing to keep: nothing is written.
+fn refresh_p1_pid(dir: &Path) {
+    let path = dir.join("p1.txt");
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    let pid = std::process::id();
+    let named = with_pid(&text, pid, &started_line(pid));
+    if named != text {
+        write_file(&path, &named);
+    }
+}
+
+/// `text` (a `p1.txt`) naming process `pid` (`started`: its [`started_line`]), its other
+/// lines kept in order.
+fn with_pid(text: &str, pid: u32, started: &str) -> String {
+    let rest: String = text.lines().filter(|l| !matches!(l.split_once('=').map(|(k, _)| k.trim()), Some("pid" | "started"))).map(|l| format!("{l}
+")).collect();
+    format!("pid={pid}
+{started}{rest}")
 }
 
 /// Writes through a temporary file, so the other game never reads half of it.
@@ -2932,6 +2964,46 @@ four
         assert_eq!(read_kv(&dir.join("p1.txt"), "padport").as_deref(), Some("51000"));
         write_p1_file(&dir, Layout::TopBottom, (IVec2::ZERO, UVec2::new(2560, 1440)), None, None, None, None, None);
         assert_eq!(p2_join(&dir), None, "not before player 1 has a lobby");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A load's new run names itself in the file the run before wrote, keeping the rest:
+    /// player 2's game sees player 1's running through the load (#7090).
+    #[test]
+    fn a_loads_new_run_names_itself_in_player_1s_file() {
+        let old = "pid=4242
+started=99
+hwnd=7
+layout=topbottom
+screen=0,0,2560,1440
+save=Save 1
+join=127.0.0.1:51234#abc
+padport=51000
+";
+        let named = with_pid(old, 17, "started=123
+");
+        assert_eq!(named, "pid=17
+started=123
+hwnd=7
+layout=topbottom
+screen=0,0,2560,1440
+save=Save 1
+join=127.0.0.1:51234#abc
+padport=51000
+");
+        assert_eq!(with_pid(&named, 17, "started=123
+"), named, "written once, then the same");
+        assert_eq!(with_pid(old, 17, ""), named.replace("started=123
+", ""), "no start time where it cannot be told");
+        let dir = std::env::temp_dir().join(format!("nvf-split-refresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        refresh_p1_pid(&dir);
+        assert!(!dir.join("p1.txt").exists(), "no file before split screen: none made");
+        write_file(&dir.join("p1.txt"), old);
+        refresh_p1_pid(&dir);
+        let text = std::fs::read_to_string(dir.join("p1.txt")).unwrap();
+        assert_eq!(live_pid(&text), Some(std::process::id()));
+        assert_eq!(p2_join(&dir), Some((SocketAddr::from(([127, 0, 0, 1], 51_234)), 0xABC)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

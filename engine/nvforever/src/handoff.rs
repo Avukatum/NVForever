@@ -68,7 +68,8 @@
 //! a console line that loads would load again in every new run), except test aid
 //! `NVF_PLAY_TEST_HANDOFF_EXIT=1`: the new run ends once it has taken over and its world
 //! is in (the save put back) or its main menu is open, so a smoke run does not leave it
-//! running; and the aids that
+//! running; `NVF_PLAY_TEST_HANDOFF_HOLD=<s>`, which keeps the new run's save from going
+//! back sooner than that after it started (a slow machine's load); and the aids that
 //! only measure (`nvf_play::MEASURING_AIDS`), so a session played by hand logs its hitches
 //! after a load.
 //!
@@ -136,6 +137,11 @@ pub const GIVE_UP_MARGIN_SECS: f64 = 15.0;
 
 /// The one test aid the new run keeps (module notes).
 const EXIT_AID: &str = "NVF_PLAY_TEST_HANDOFF_EXIT";
+/// Test aid `NVF_PLAY_TEST_HANDOFF_HOLD=<seconds>`, kept for the new run like
+/// [`EXIT_AID`]: the new run puts its save back no sooner than this long after it started,
+/// as a slow machine's load would (#2407: 20-37 s), so a check can see what waits on a
+/// long load (split screen's player 2, #7090). A run that is not a load's new run ignores it.
+const HOLD_AID: &str = "NVF_PLAY_TEST_HANDOFF_HOLD";
 
 /// How often the old run updates while it waits [engineering choice: often enough to see
 /// the new run's file soon, rarely enough to leave the computer to the new run].
@@ -344,7 +350,7 @@ pub fn new_run_args(keep: &[String], what: Option<&LoadRequest>, placement: Opti
 #[cfg(any(not(target_os = "android"), test))]
 fn remove_driving_aids(command: &mut std::process::Command, keys: impl IntoIterator<Item = std::ffi::OsString>) {
     for key in keys {
-        if key.to_str().is_some_and(|key| key == "NVF_PLAY_AIDS_FROM_SCRIPTS" || (nvf_play::drives_run(key) && key != EXIT_AID)) {
+        if key.to_str().is_some_and(|key| key == "NVF_PLAY_AIDS_FROM_SCRIPTS" || (nvf_play::drives_run(key) && key != EXIT_AID && key != HOLD_AID)) {
             command.env_remove(&key);
         }
     }
@@ -977,8 +983,25 @@ pub fn lower_cover(windows: Query<(&Window, &bevy::window::RawHandleWrapper), Wi
 
 /// The new run's save waits while [`Hidden`] says the old run has not ended
 /// (`ScriptState::held`; module notes, step 2).
-pub fn hold_restore(hidden: Option<Res<Hidden>>, script: Option<ResMut<nvf_play::script::ScriptState>>) {
-    let held = hidden.is_some_and(|h| !h.released);
+pub fn hold_restore(hidden: Option<Res<Hidden>>, script: Option<ResMut<nvf_play::script::ScriptState>>, mut aid: Local<Option<(Instant, f64, bool)>>) {
+    // Test aid [`HOLD_AID`]: from the new run's start (`Hidden` is there from its first
+    // frame; gone once the save may go back, so it is noted at once).
+    if aid.is_none() {
+        if let Some(h) = hidden.as_deref() {
+            if let Some(secs) = std::env::var(HOLD_AID).ok().and_then(|v| v.parse::<f64>().ok()) {
+                *aid = Some((h.started, secs, false));
+            }
+        }
+    }
+    let aid_holds = aid.as_mut().is_some_and(|(started, secs, logged)| {
+        let holds = started.elapsed().as_secs_f64() < *secs;
+        if holds && !*logged {
+            *logged = true;
+            info!("test aid {HOLD_AID}: the save waits until {secs} s after this run started");
+        }
+        holds
+    });
+    let held = hidden.is_some_and(|h| !h.released) || aid_holds;
     if let Some(mut s) = script.filter(|s| s.held != held) {
         s.held = held;
     }

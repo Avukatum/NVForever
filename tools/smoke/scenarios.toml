@@ -40972,6 +40972,37 @@ forbid = [
 ]
 
 [[scenario]]
+name = "split-screen-p2-stays-through-load"
+source = "#7090 (player report, 0.9.1): player 1 loads a save during split screen and its new run takes longer than 15 s to put the save back (a slow machine, #2407); player 2's game, still on its picker, stays: the new run names itself in p1.txt from its first frames (engine/nvforever/src/split.rs refresh_p1_pid) and then takes player 2's game over instead of starting another"
+note = "Player 1's log (both runs) only. NVF_PLAY_TEST_HANDOFF_HOLD=30 holds the new run's save back for 30 s, past player 2's 15 s wait; before the fix player 2's game quit ('player 1's game is gone') and the new run started a second one. NVF_SPLIT_TEST_P2_CONSOLE gives player 2's game a console aid of its own, so it does not save and load too. Windows only"
+areas = ["coop", "split"]
+paths = ["engine/nvforever/src/split.rs", "engine/nvforever/src/split/**", "engine/nvforever/src/handoff.rs"]
+platforms = ["windows"]
+env = { NVFOREVER_HOME = "split-screen-load-home", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "40:save split-load;41:close;44:load split-load", NVF_PLAY_TEST_HANDOFF_HOLD = "30", NVF_SPLIT_TEST_P2_CONSOLE = "500:close" }
+args = ["--cell", "GSDocMitchellHouse", "--play", "--no-voice", "--split"]
+run_seconds = 130
+expect = [
+  { text = "split: split screen on", min = 2, label = "split screen is on in both runs of player 1's game" },
+  { re = '''split: player 2's game started \(pid \d+\)''', count = 1, label = "player 2's game is started once, not again after the load" },
+  { text = "load: handing over to a new run", label = "player 1 loads a save: a new run" },
+  { text = "test aid NVF_PLAY_TEST_HANDOFF_HOLD: the save waits until 30 s after this run started", label = "the new run's load takes over 15 s" },
+  { re = '''split: player 2's game is already running \(pid \d+\): taking it over''', label = "the new run finds player 2's game still running and takes it over" },
+  { text = "split: the game quits: player 2's game is told to quit", label = "the exit tells player 2's game to quit" },
+]
+order = [[
+  { text = "load: handing over to a new run", label = "the load" },
+  { re = '''split: player 2's game is already running \(pid \d+\): taking it over''', label = "then the new run takes player 2's game over" },
+  { text = "split: the game quits: player 2's game is told to quit", label = "then the exit tells it to quit" },
+]]
+forbid = [
+  { text = "panicked", label = "no panic in player 1's game" },
+  { text = "split: player 2 left", label = "player 2 stays through the load (#7090)" },
+  { text = "split: player 2's game is gone", label = "player 2's game does not go during the load" },
+  { text = "split: split screen ended", label = "split screen is not ended before the exit" },
+  { re = '''split: player 2's game \(pid \d+\) did not quit in''', label = "player 2's game quits when told" },
+]
+
+[[scenario]]
 name = "nelson-explorers-stay"
 source = "#4919 (observer check 45 and its follow-up, 2026-11-28): Nelson's Legion explorers call StartConversation Player and then evp on their first GameMode (nvNelsonExplorerBarkSCRIPT); in the original the evp drops the walk-up, so with the player 1,200 units off nobody comes over. EvaluatePackage now drops a pending walk-up (crates/fnv-game/src/functions/actor.rs evaluate_package)"
 note = "a fresh game 1,200 units east of nvNelsonExplorer01REF (0x0014F408), VDeadSea below 10; before the change he walked over and stopped the player"
