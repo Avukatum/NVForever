@@ -379,6 +379,16 @@ impl NoteDef {
     }
 }
 
+/// A book record (`BOOK`, docs/spec-notes/skill-books.md section 1): title (`FULL`),
+/// body text (`DESC`), and `DATA` flags (`scroll`, `cant_be_taken`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BookDef {
+    pub title: Option<String>,
+    pub text: Option<String>,
+    pub scroll: bool,
+    pub cant_be_taken: bool,
+}
+
 /// A terminal (TERM) [documented: xEdit wbDefinitionsFNV.pas TERM; schema
 /// `objects.json`; docs/spec-notes/hacking.md §1].
 #[derive(Debug, Clone, Default)]
@@ -1249,6 +1259,10 @@ pub struct GameData {
     nif_block_scripts: OnceLock<bool>,
     /// [`GameData::story_reads`], found the first time it is asked.
     story_reads: OnceLock<crate::coop::StoryReads>,
+    /// [`GameData::camera_path_tree`], built once on first use.
+    camera_path_tree: OnceLock<crate::camera_paths::CameraPathTree>,
+    /// [`GameData::attached_models`], found the first time it is asked.
+    attached_models: OnceLock<Vec<String>>,
 }
 
 /// An idle animation (IDLE) as far as playing it goes: the file it names and how often
@@ -1910,6 +1924,35 @@ impl GameData {
         self.record_fields.get(&form).into_iter().flatten().filter(|(s, _)| s == sub.as_bytes()).map(|(_, v)| v).collect()
     }
 
+    /// A `BOOK` record's title (`FULL`), body text (`DESC`), and `DATA` flags
+    /// (`scroll` bit 0, `cant_be_taken` bit 1), decoded lazily from [`GameData::record_fields`].
+    pub fn book_def(&self, form: FormId) -> Option<BookDef> {
+        if self.sig(form) != Some(*b"BOOK") {
+            return None;
+        }
+        let mut def = BookDef::default();
+        for (sig, v) in self.record_fields.get(&form).into_iter().flatten() {
+            match sig {
+                b"FULL" => {
+                    def.title = v.as_str().map(str::to_string).filter(|t| !t.trim().is_empty());
+                }
+                b"DESC" => {
+                    def.text = v.as_str().map(str::to_string);
+                }
+                b"DATA" => {
+                    let bits = flag_bits(v.get("flags"));
+                    def.scroll = bits & 1 != 0;
+                    def.cant_be_taken = bits & 2 != 0;
+                }
+                _ => {}
+            }
+        }
+        if def.title.is_none() {
+            def.title = self.full_names.get(&form).cloned().filter(|t| !t.trim().is_empty());
+        }
+        Some(def)
+    }
+
     /// A decoded field of a record in [`GameData::record_fields`]: subrecord `sub`, then
     /// `path` (field names split by `.`; empty for the whole subrecord). A flags field
     /// gives its number.
@@ -2185,6 +2228,8 @@ impl GameData {
             source_units: Vec::new(),
             nif_block_scripts: OnceLock::new(),
             story_reads: OnceLock::new(),
+            camera_path_tree: OnceLock::new(),
+            attached_models: OnceLock::new(),
         };
         // Decode every unit once.
         let mut all_units: Vec<ScriptUnit> = Vec::new();
@@ -2615,6 +2660,32 @@ impl GameData {
         self.story_reads.get_or_init(|| crate::coop::story_reads(self))
     }
 
+    /// The camera path tree (`crate::camera_paths::CameraPathTree`), built once the first
+    /// time it is asked. Callers must not mutate `self.camera_paths` after the first call,
+    /// or the cached tree will be stale.
+    pub fn camera_path_tree(&self) -> &crate::camera_paths::CameraPathTree {
+        self.camera_path_tree.get_or_init(|| crate::camera_paths::CameraPathTree::build(&self.camera_paths))
+    }
+
+    /// The model files the load order's scripts attach with AttachModel by a literal
+    /// argument (`crate::nif_blocks::attach_model_literals`), for the engine to read
+    /// before the first attachment. Searched once, when the load order uses NIF block
+    /// functions at all [design].
+    pub fn attached_models(&self) -> &[String] {
+        self.attached_models.get_or_init(|| {
+            if !self.scripts_use_nif_blocks() {
+                return Vec::new();
+            }
+            let mut out = Vec::new();
+            for c in &self.units {
+                crate::nif_blocks::attach_model_literals(&self.table, &c.program, &mut out);
+            }
+            out.sort();
+            out.dedup();
+            out
+        })
+    }
+
     /// The SCPT a base form or quest runs, if it is a compiled script.
     pub fn script_of_base(&self, base: FormId) -> Option<FormId> {
         let s = *self.form_script.get(&base)?;
@@ -2784,8 +2855,8 @@ impl GameData {
 
     /// The lines an actor can say for `topic`, in the order they are tried: its own lines
     /// and the lines it shares from other topics (INFC / INFX, [`GameData::shared_lines`])
-    /// [observed: Red Lucy's choice "What's this place?" (VMS38VMS38RedLucyTopic047) has
-    /// no line of its own and shares the answer of the topic of the same name; of the 257
+    /// [observed: Red Lucy's choice VMS38VMS38RedLucyTopic047 has no line of its own and
+    /// shares the answer of the topic with the same prompt (VMS38VMS38RedLucyTopic004); of the 257
     /// player lines whose choices all lack lines of their own, 250 get a choice with
     /// lines this way, dialogue.md §1.2], sorted as [`GameData::lines_by_priority`].
     pub fn lines_tried(&self, topic: FormId) -> Vec<FormId> {
