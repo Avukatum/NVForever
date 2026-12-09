@@ -16,6 +16,10 @@ use fnv_script::FunctionTable;
 use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
 use serde_json::{json, Value as Json};
 
+mod itr_dialogue_text;
+#[path = "dialogue/pilot_voice.rs"]
+mod pilot_voice;
+
 const G_OUT: u32 = 0x800;
 const G_GATE: u32 = 0x801;
 const G_DAYS: u32 = 0x803;
@@ -392,15 +396,15 @@ fn plugin_bytes() -> Vec<u8> {
             vec![
                 // A stopped quest's line, of the highest priority.
                 L { id: A_OFF, quest: QOFF, speaker: me, responses: one("Never"), ..L::default() },
-                // The first greeting: Say Once, responses stored out of number order,
-                // choices, both result scripts.
+                // The first greeting: Say Once, responses stored out of number order
+                // (said in the stored order, #6461), choices, both result scripts.
                 L {
                     id: A_FIRST,
                     quest: QA,
                     flags: info_flag::SAY_ONCE,
                     speaker: me,
                     conds: vec![gate(NE, 9.0)],
-                    responses: vec![(2, "Second.", 5), (1, "First", 3)],
+                    responses: vec![(2, "First", 3), (1, "Second.", 5)],
                     choices: vec![T_ASK, T_BYE, T_HIDDEN],
                     begin: Some("1"),
                     end: Some("2"),
@@ -983,9 +987,10 @@ fn the_records_are_read_in_full() {
     assert!(i.has(info_flag::SAY_ONCE) && i.say_once && !i.goodbye);
     assert_eq!((i.quest, i.speaker, i.topic), (Some(FormId(QA)), Some(FormId(NPC1)), Some(FormId(GREETING))));
     assert_eq!(i.choices, vec![FormId(T_ASK), FormId(T_BYE), FormId(T_HIDDEN)]);
-    assert_eq!(i.responses.iter().map(|r| (r.number, r.text.as_str(), r.emotion, r.emotion_value)).collect::<Vec<_>>(), vec![(2, "Second.", 5, 50), (1, "First", 3, 50)]);
-    assert_eq!(i.response_chars, vec![7, 5]);
-    assert_eq!(i.response_order(), vec![1, 0]);
+    assert_eq!(i.responses.iter().map(|r| (r.number, r.text.as_str(), r.emotion, r.emotion_value)).collect::<Vec<_>>(), vec![(2, "First", 3, 50), (1, "Second.", 5, 50)]);
+    assert_eq!(i.response_chars, vec![5, 7]);
+    // Said in the stored order, not by response number (#6461).
+    assert_eq!(i.response_order(), vec![0, 1]);
     assert!(i.begin.is_some() && i.end.is_some());
     let b = &d.infos[&FormId(B_ASK)];
     assert_eq!((b.prompt.as_deref(), &b.follow_ups, &b.add_topics), (Some("Tell me"), &vec![FormId(B_FOLLOW)], &vec![FormId(T_ADDED)]));
@@ -1058,7 +1063,8 @@ fn a_line_runs_its_begin_script_says_its_responses_in_order_and_runs_its_end_scr
     assert_eq!(out(&g), 1.0);
     assert!(g.is_talking(actor()));
     assert_eq!(call(&mut g, 0x1024, NPC1_REF, &[ArgValue::Value(Value::Num(1009.0))]), 1.0);
-    // Response 1 ("First", emotion 3) before response 2 ("Second.", emotion 5).
+    // The stored first response ("First", number 2, emotion 3) before the second
+    // ("Second.", number 1, emotion 5): stored order, not number order (#6461).
     assert_eq!(g.dialogue_emotion(actor()), 3);
     let f0 = g.frame;
     let first = fnv_game::game::fitted_seconds(5);
@@ -1073,7 +1079,7 @@ fn a_line_runs_its_begin_script_says_its_responses_in_order_and_runs_its_end_scr
     assert_eq!(out(&g), 2.0);
     assert!(!g.is_talking(actor()));
     let said: Vec<(u8, usize)> = g.events.iter().filter_map(|e| if let EventKind::ResponseSaid { number, chars, .. } = e.kind { Some((number, chars)) } else { None }).collect();
-    assert_eq!(said, vec![(1, 5), (2, 7)]);
+    assert_eq!(said, vec![(2, 5), (1, 7)]);
     // A menu (a message box) holds the conversation.
     let mut h = game(&f);
     h.start_dialogue(actor(), None).unwrap();
@@ -1821,7 +1827,7 @@ fn added_topics_follow_ups_and_the_topic_list() {
 }
 
 /// A follow-up whose first responses repeat, word for word, one the line before it said
-/// passes them over (Ranger Ghost's "You a Courier?", INFO 0015E605 → 0015E608): only the
+/// passes them over (Ranger Ghost's question to the player, INFO 0015E605 → 0015E608): only the
 /// rest is said; with nothing left it is said silently, its end script still runs and the
 /// choices come after it.
 #[test]
@@ -1887,6 +1893,107 @@ fn a_repair_line_without_goodbye_holds_the_conversation_until_the_menu_closes() 
     listen(&mut g);
     assert_eq!(g.dialogue_actor(), Some(actor()));
     assert_eq!(offered(&g), vec![T_TOP2, T_TOP, T_ADDED, T_SKILL, GOODBYE]);
+}
+
+/// A line whose end script opens a menu (ShowBarterMenu, ShowRepairMenu) holds its follow-up
+/// line, with its voice and lip sync, until the menu is closed; said in the frame the menu
+/// opened it would sit in front of the open menu. After the menu closes the follow-up is said.
+#[test]
+fn a_follow_up_waits_for_the_menu_the_lines_end_script_opened() {
+    use fnv_game::game::menus;
+    for (opcode, menu) in [(0x1173u16, menus::BARTER), (0x117A, fnv_game::repair::REPAIR_SERVICES_MENU)] {
+        let extra = topic(0x982, "MenuTopic", "Menu", topic_type::TOPIC, 0, 50.0, vec![L {
+            id: 0xF82, quest: QA, end_raw: Some(unit(0, &st(opcode, &le16(0)), &[], &[])), ..L::default()
+        }]);
+        let mut f = fixture_bytes(&[plugin_bytes(), top(b"DIAL", &extra)].concat());
+        let end = f.data.infos[&FormId(0xF82)].end;
+        // B_ASK, which has the follow-up B_FOLLOW, ends in the menu.
+        f.data.infos.get_mut(&FormId(B_ASK)).unwrap().end = end;
+        let mut g = game(&f);
+        g.start_dialogue(actor(), None).unwrap();
+        listen(&mut g);
+        pick(&mut g, T_ASK);
+        for _ in 0..20_000 {
+            if g.menu.is_some() {
+                break;
+            }
+            g.tick();
+        }
+        assert_eq!(g.menu, Some(menu), "opcode {opcode:#X}");
+        let follow_said = |g: &Game| g.events.iter().any(|e| matches!(e.kind, EventKind::LineStarted { info, .. } | EventKind::ResponseSaid { info, .. } if info == FormId(B_FOLLOW)));
+        // The menu is open: the next line is not said, in this frame or any frame after it.
+        assert!(!follow_said(&g), "the follow-up was said in the frame the menu opened (opcode {opcode:#X})");
+        g.frames(2000);
+        assert!(!follow_said(&g), "the follow-up was said in front of the open menu (opcode {opcode:#X})");
+        assert_eq!(g.menu, Some(menu));
+        assert!(g.dialogue.as_ref().is_some_and(|c| c.line.is_none() && c.choices.is_empty()));
+        // Closed: the conversation goes on with the follow-up.
+        assert_eq!(g.close_menu(), Some(menu));
+        listen(&mut g);
+        assert!(follow_said(&g), "the follow-up was not said after the menu closed (opcode {opcode:#X})");
+        assert_eq!(out(&g), 7.0);
+        assert_eq!(offered(&g), vec![T_TOP2, T_TOP, T_ADDED, T_SKILL, GOODBYE]);
+    }
+}
+
+/// The conversation that was holding for a menu is gone when the player leaves it: nothing is
+/// said afterwards.
+#[test]
+fn a_conversation_that_ends_under_a_menu_does_not_resume() {
+    let extra = topic(0x982, "MenuTopic", "Menu", topic_type::TOPIC, 0, 50.0, vec![L {
+        id: 0xF82, quest: QA, end_raw: Some(unit(0, &st(0x1173, &le16(0)), &[], &[])), ..L::default()
+    }]);
+    let mut f = fixture_bytes(&[plugin_bytes(), top(b"DIAL", &extra)].concat());
+    let end = f.data.infos[&FormId(0xF82)].end;
+    f.data.infos.get_mut(&FormId(B_ASK)).unwrap().end = end;
+    let mut g = game(&f);
+    g.start_dialogue(actor(), None).unwrap();
+    listen(&mut g);
+    pick(&mut g, T_ASK);
+    for _ in 0..20_000 {
+        if g.menu.is_some() {
+            break;
+        }
+        g.tick();
+    }
+    g.end_dialogue();
+    g.close_menu();
+    g.frames(2000);
+    assert!(g.dialogue.is_none());
+    assert!(!g.events.iter().any(|e| matches!(e.kind, EventKind::LineStarted { info, .. } if info == FormId(B_FOLLOW))));
+}
+
+/// A Goodbye line whose end script opens a menu ends the conversation at once; the menu stays
+/// up, and nothing is held for it (saving is not blocked once it closes).
+#[test]
+fn a_goodbye_line_whose_end_script_opens_a_menu_ends_the_conversation() {
+    use fnv_game::game::menus;
+    let extra = topic(0x982, "MenuTopic", "Menu", topic_type::TOPIC, 0, 50.0, vec![L {
+        id: 0xF82, quest: QA, end_raw: Some(unit(0, &st(0x1173, &le16(0)), &[], &[])), ..L::default()
+    }]);
+    let mut f = fixture_bytes(&[plugin_bytes(), top(b"DIAL", &extra)].concat());
+    let end = f.data.infos[&FormId(0xF82)].end;
+    let ask = f.data.infos.get_mut(&FormId(B_ASK)).unwrap();
+    ask.end = end;
+    ask.goodbye = true;
+    let mut g = game(&f);
+    g.start_dialogue(actor(), None).unwrap();
+    listen(&mut g);
+    pick(&mut g, T_ASK);
+    for _ in 0..20_000 {
+        if g.menu.is_some() {
+            break;
+        }
+        g.tick();
+    }
+    assert_eq!(g.menu, Some(menus::BARTER));
+    g.frames(2000);
+    assert!(g.dialogue.is_none(), "the Goodbye line left the conversation open");
+    assert_eq!(g.menu, Some(menus::BARTER));
+    assert_eq!(g.close_menu(), Some(menus::BARTER));
+    g.frames(2000);
+    assert!(g.dialogue.is_none());
+    assert!(!g.events.iter().any(|e| matches!(e.kind, EventKind::LineStarted { info, .. } if info == FormId(B_FOLLOW))));
 }
 
 #[test]
@@ -2675,7 +2782,8 @@ fn skipping_a_response_ends_it_early_and_the_line_still_runs_its_end_script() {
     assert_eq!(offered(&g), vec![T_ASK, T_BYE]);
     assert!(!g.events.iter().any(|e| matches!(e.kind, EventKind::LineEnded { cut: true, .. })));
     let said: Vec<u8> = g.events.iter().filter_map(|e| if let EventKind::ResponseSaid { number, .. } = e.kind { Some(number) } else { None }).collect();
-    assert_eq!(said, vec![1, 2]);
+    // Stored order: number 2 first (#6461).
+    assert_eq!(said, vec![2, 1]);
     // Nothing to skip while the player chooses.
     assert!(!g.skip_response());
     // A chosen Goodbye line is said in the conversation and skipped like any other:
@@ -4126,7 +4234,7 @@ mod edits {
         assert_eq!(entries(&mut g, "TopicInfoGetResponseStrings LineA04"), vec!["Back again"]);
         // Returns 1 and leaves the texts as they are [observed: the installed ShowOff].
         assert_eq!(n(&mut g, "TopicInfoSetResponseStrings LineA02 (ar_List \"One\", \"Two.\")"), 1.0);
-        assert_eq!(entries(&mut g, "TopicInfoGetResponseStrings LineA02"), vec!["Second.", "First"]);
+        assert_eq!(entries(&mut g, "TopicInfoGetResponseStrings LineA02"), vec!["First", "Second."]);
         q(&mut g, "TopicSetPriority TopicSkill 100");
         // The edits ride across a load [documented: "persistent throughout the game
         // session"].

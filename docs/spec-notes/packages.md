@@ -656,8 +656,10 @@ normal package behavior"]:
 use?"; Combat Package Flags "travel behavior on the way to the fire location, then
 … the normal package behavior"]:
 - It chooses what to use: the target's reference; else the nearest object of the
-  target's base form or object type in the area around location 1 that no other actor
-  uses or is going to (with Sit Down, only furniture to sit on); a base form that is an
+  target's base form or object type in the area around location 1 (nearest to the
+  location, not to the actor; with an "in cell" location, nearest to the actor: #6936,
+  The King took a floor mattress a floor below the suite chair his package names) that
+  no other actor uses or is going to (with Sit Down, only furniture to sit on); a base form that is an
   ingestible (the Stealth Boys of Lonesome Road) it uses from its inventory where it
   stands, if it carries one. It goes there and uses it: furniture it sits or lies on (the
   engine's furniture code); anything else (a marker) it stands at, facing the way the
@@ -1088,7 +1090,12 @@ packages, packages in no list, placed actors whose base lists packages).
   or does the conversation open from 343 units? Is the player held meanwhile ("Do Not
   Control Target Movement" off)? Also: what a stored distance of 0 means, how fast an
   actor goes up to its target, whether a package whose conversation is over starts
-  again while it stays valid, and whether "radius 0" tests the reference's box (the
+  again while it stays valid (NVForever: the actor chooses again as the conversation
+  ends and leaves that list package out while its conditions pass, until ResetAI,
+  `Game::let_go_talked_package` [hypothesis, from the data: Camp McCarran's
+  V22AngelaWilliamsTalkTrigger, SCPT 0x0017B776, takes the controls every frame
+  Angela's Dialogue package is current and only her greeting gives them back; REPCONN's
+  HarlandResetTrigger uses ResetAI to have Harland greet again; #6807]), and whether "radius 0" tests the reference's box (the
   data says so, §2; the documentation does not).
 - The sandbox and ambush settings' values in the game (capture with `GetGameSetting`).
 - Low-level processing: whether and how unloaded actors advance their packages (the
@@ -1367,6 +1374,14 @@ PLAYERLAYMINE 56; the other PLAYER… topics have none.
   at once per trip, after the cells around the player have loaded; those put somewhere
   join the AI and are drawn under the loading screen, so the screen waits for their
   bodies.
+- **Behind a seamless door** (the Seamless doors row, #5771) [design]: the far side of the
+  door near the player is loaded ahead, out of sight, and gets this arrival once it has
+  loaded, not at the crossing: its residents and those of the interiors behind its doors
+  that the player did not see in the last game hour are put at their package's place by
+  the same rules, except that a walk ending in the place the player is in is walked, not
+  skipped, so nobody appears in sight (`fnv_ai::Ai::arrive_unseen`, engine `residents.rs`
+  `Core::arrive_staged`). The crossing moves nobody; meanwhile the place's residents go on
+  in the high process (observer check 5771-npc-followed-through-a-door).
 - **Open** (docs/handoff/observer-checks.md, check 68): whether the original puts the
   actor exactly at the walk's end or somewhere part-way / within the package's radius;
   whether a short fast travel inside the loaded area moves anybody (ours: nobody,

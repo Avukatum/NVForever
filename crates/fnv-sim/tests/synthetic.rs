@@ -2067,6 +2067,8 @@ fn drops_land_ahead_of_and_above_the_holder() {
     let pos = w.peek(r).unwrap().pos;
     assert!((pos[0] - (10.0 + DROP_AHEAD)).abs() < 1e-3 && (pos[1] - 20.0).abs() < 1e-3, "{pos:?}");
     assert_eq!(pos[2], 30.0 + DROP_ABOVE);
+    // Where it was dropped from: the holder at the item's height (#6804).
+    assert_eq!(w.peek(r).unwrap().dropped_from, Some([10.0, 20.0, 30.0 + DROP_ABOVE]));
 }
 
 #[test]
@@ -2809,12 +2811,19 @@ fn load_door_lock_key_empty_pairs_and_non_doors() {
     f.refs.refs.get_mut(&b).unwrap().lock = Some(fnv_sim::refs::Lock { level: 50, key: Some(id(KEY)), leveled: false });
     let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
     assert_eq!(w.lock_of(a).unwrap().key, Some(id(KEY)));
+    assert!(w.locked_against(p, a), "locked, the key not carried");
     w.add_item(p, id(KEY), 1).unwrap();
+    assert!(!w.locked_against(p, a), "the key carried opens it");
+    w.set_player_ignores_keys(true);
+    assert!(w.locked_against(p, a), "a player who ignores keys has none");
+    w.set_player_ignores_keys(false);
     let result = w.activate(p, a).unwrap();
     assert_eq!(result.unlocked_with, Some(id(KEY)));
     assert!(matches!(result.outcome, Outcome::Teleported { .. }));
     assert_eq!(w.lock_status(b).unwrap(), 0);
     assert_eq!(w.item_count(p, id(KEY)).unwrap(), 1);
+    w.remove_item(p, id(KEY), 1).unwrap();
+    assert!(!w.locked_against(p, a), "unlocked: nothing stops anyone");
     drop(w);
     f.refs.refs.get_mut(&a).unwrap().base = id(SAFE);
     let w = World::new(&f.forms, &f.refs, SimConfig::default());
