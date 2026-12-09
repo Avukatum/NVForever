@@ -8179,7 +8179,8 @@ expect = [
   { text = "player weapon model (Third person): not drawn, its model is one of its own addons the body wears", label = "the third-person rig does not hang the left glove's model from the forearm" },
   { re = '(?i)player weapon model \(Third person\): \S*boxingglovelt\.nif', count = 0, label = "no third glove on the third-person rig" },
   { re = 'combat: WeapNVBoxingGloves swing ', label = "the gloves punch while worn" },
-  { re = '(?i)actor weapons: [0-9A-F]{8} \S*boxingglovelt\.nif: not drawn, its model is one of its own addons the body wears', label = "Chet holds the gloves without a third glove in his hand" },
+  { re = 'outfit: actor 00104C79: armour .*2 part\(s\) put on \(armor, armor\)', label = "Chet's body puts on the two gloves" },
+  { re = '(?i)actor weapons: 00104C79 \S*boxingglovelt\.nif: not drawn, its model is one of its own addons the body wears', label = "Chet (GSChet 0x00104C79) holds the gloves without a third glove in his hand" },
   { re = '(?i)actor weapons: [0-9A-F]{8} \S*boxingglovelt\.nif: (worn with|\d+ shape)', count = 0, label = "no NPC draws the glove's model under its Weapon node" },
 ]
 
