@@ -111,6 +111,10 @@ Each phase is its own issue and pull request.
   built-ins). The 26 text uses of `gold` in `app.rs` (`.color(theme::p().gold)`) and egui's
   hyperlink colour (`theme.rs:372`) read `accent_text`. The built-ins
   look exactly as before.
+- The frame (#6752's `own_frame`): every palette but Classic's draws egui's window and menu frame,
+  hover and press fills and open widget in its own colours and corners (window and menu radius 0 when
+  square, else the corner but at least 6). A custom theme whose colours or look differ from Classic gets
+  it; an unedited copy of Classic looks exactly like Classic.
 - `apply()` (through `style_for`) also sets egui's own widget colours from a custom theme's palette
   (widget text and marks, combo arrows, slider and scrollbar handles, the text cursor). The built-in
   themes keep egui's dark marks, so they draw pixel for pixel as #6752 does (compared by screenshot on

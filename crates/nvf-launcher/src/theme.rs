@@ -93,6 +93,15 @@ pub struct Palette {
     pub scanlines: bool,
 }
 
+#[cfg(feature = "desktop")]
+impl Palette {
+    /// A hand-drawn shape's corner radius: `n` as the shape always had it, or 0 (square) in a
+    /// theme with square corners. Images and the 1 px bars keep their own radius.
+    pub fn radius(&self, n: u8) -> u8 {
+        if self.corner == 0 { 0 } else { n }
+    }
+}
+
 /// A theme: its INI id, the name the dropdown shows, and who made it.
 #[cfg(feature = "desktop")]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -621,6 +630,14 @@ pub fn luminance(c: Color32) -> f32 {
     0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
 }
 
+/// Whether `p` draws egui's frame in its own colours and corners: every palette but Classic's
+/// (a player's theme too, unless it is an unedited copy of Classic). Classic keeps egui's own
+/// window and menu frame, hover and press greys, as it always had.
+#[cfg(feature = "desktop")]
+pub fn own_frame(p: &Palette) -> bool {
+    *p != CLASSIC
+}
+
 /// `base` with the launcher's fonts, spacing and `p`'s colours. For a player's theme egui's own
 /// parts (widget text, check and radio marks, combo arrows, slider and scrollbar handles, the
 /// text cursor) take the palette too, and a theme with dark text starts from egui's light
@@ -650,7 +667,6 @@ pub fn style_for(base: &egui::Style, p: &Palette) -> egui::Style {
     v.text_options.color_transfer_function = egui::epaint::FontColorTransferFunction::Gamma(0.75);
     v.panel_fill = p.panel;
     v.window_fill = p.panel;
-    v.window_stroke = Stroke::new(1.0, p.line);
     v.extreme_bg_color = p.bg;
     v.faint_bg_color = p.card;
     v.code_bg_color = p.button;
@@ -658,11 +674,11 @@ pub fn style_for(base: &egui::Style, p: &Palette) -> egui::Style {
     v.hyperlink_color = p.accent_text;
     v.selection.bg_fill = p.selection;
     v.selection.stroke = Stroke::new(1.0, p.text);
-    v.window_corner_radius = CornerRadius::same(p.corner.saturating_mul(2));
-    v.menu_corner_radius = CornerRadius::same(p.corner);
     let own = !THEMES.iter().any(|t| t.palette == *p);
-    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
+    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
         w.corner_radius = CornerRadius::same(p.corner);
+    }
+    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
         if own {
             w.fg_stroke.color = p.text;
         }
@@ -671,14 +687,23 @@ pub fn style_for(base: &egui::Style, p: &Palette) -> egui::Style {
     v.widgets.inactive.bg_fill = p.button;
     v.widgets.inactive.bg_stroke = Stroke::new(1.0, p.line);
     v.widgets.hovered.weak_bg_fill = p.button_hover;
-    v.widgets.hovered.bg_fill = p.button_hover;
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, p.gold_dim);
     v.widgets.active.weak_bg_fill = p.button_active;
-    v.widgets.active.bg_fill = p.button_active;
     v.widgets.active.bg_stroke = Stroke::new(1.0, p.gold);
-    v.widgets.open.weak_bg_fill = p.button_active;
-    v.widgets.open.bg_stroke = Stroke::new(1.0, p.gold_dim);
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.line);
+    if own_frame(p) {
+        // Windows and menus square when the theme is, otherwise as round as its widgets and
+        // never less than egui's own 6.
+        let frame = if p.corner == 0 { 0 } else { p.corner.max(6) };
+        v.window_corner_radius = CornerRadius::same(frame);
+        v.menu_corner_radius = CornerRadius::same(frame);
+        v.window_stroke = Stroke::new(1.0, p.line);
+        v.widgets.noninteractive.corner_radius = CornerRadius::same(p.corner);
+        v.widgets.hovered.bg_fill = p.button_hover;
+        v.widgets.active.bg_fill = p.button_active;
+        v.widgets.open.weak_bg_fill = p.button_active;
+        v.widgets.open.bg_stroke = Stroke::new(1.0, p.gold_dim);
+    }
     if own {
         v.text_cursor.stroke = Stroke::new(2.0, p.text);
         v.widgets.open.bg_fill = p.button_active;
@@ -713,6 +738,80 @@ mod tests {
         }
         assert_eq!(tooltip(&THEMES[1]), "Inspired by Fallout: New Vegas. Theme by Original None (Discord)");
         assert_eq!(tooltip(&THEMES[0]), "Theme by NVForever");
+    }
+
+    /// Classic's visuals are main's: egui's dark visuals plus the assignments main's `apply` made
+    /// (upstream main before #6752, crates/nvf-launcher/src/theme.rs lines 87-113), nothing more.
+    #[test]
+    fn classic_style_is_mains() {
+        let c = CLASSIC;
+        let mut want = egui::Visuals::dark();
+        want.text_options.color_transfer_function = egui::epaint::FontColorTransferFunction::Gamma(0.75);
+        want.panel_fill = c.panel;
+        want.window_fill = c.panel;
+        want.extreme_bg_color = c.bg;
+        want.faint_bg_color = c.card;
+        want.code_bg_color = c.button;
+        want.override_text_color = Some(c.text);
+        want.hyperlink_color = c.accent_text;
+        want.selection.bg_fill = c.selection;
+        want.selection.stroke = Stroke::new(1.0, c.text);
+        for w in [&mut want.widgets.inactive, &mut want.widgets.hovered, &mut want.widgets.active, &mut want.widgets.open] {
+            w.corner_radius = CornerRadius::same(4);
+        }
+        want.widgets.inactive.weak_bg_fill = c.button;
+        want.widgets.inactive.bg_fill = c.button;
+        want.widgets.inactive.bg_stroke = Stroke::new(1.0, c.line);
+        want.widgets.hovered.weak_bg_fill = c.button_hover;
+        want.widgets.hovered.bg_stroke = Stroke::new(1.0, c.gold_dim);
+        want.widgets.active.weak_bg_fill = c.button_active;
+        want.widgets.active.bg_stroke = Stroke::new(1.0, c.gold);
+        want.widgets.noninteractive.bg_stroke = Stroke::new(1.0, c.line);
+        assert!(!own_frame(&CLASSIC));
+        assert!(style_for(&egui::Style::default(), &CLASSIC).visuals == want);
+    }
+
+    /// Every other palette draws egui's frame in its own colours and corners.
+    #[test]
+    fn other_palettes_own_the_frame() {
+        let check = |p: &Palette, frame: u8| {
+            assert!(own_frame(p));
+            let v = style_for(&egui::Style::default(), p).visuals;
+            assert_eq!((v.window_corner_radius, v.menu_corner_radius), (CornerRadius::same(frame), CornerRadius::same(frame)));
+            assert_eq!(v.window_stroke, Stroke::new(1.0, p.line));
+            assert_eq!((v.widgets.hovered.bg_fill, v.widgets.active.bg_fill, v.widgets.open.weak_bg_fill), (p.button_hover, p.button_active, p.button_active));
+            assert_eq!(v.widgets.open.bg_stroke, Stroke::new(1.0, p.gold_dim));
+            for w in [&v.widgets.inactive, &v.widgets.hovered, &v.widgets.active, &v.widgets.open, &v.widgets.noninteractive] {
+                assert_eq!(w.corner_radius, CornerRadius::same(p.corner));
+            }
+        };
+        check(&MOJAVE, 0);
+        check(&PHOSPHOR, 0);
+        let mut one_colour = CLASSIC;
+        one_colour.bg = Color32::from_rgb(0x20, 0x08, 0x18);
+        check(&one_colour, 6);
+        let mut scanlines_only = CLASSIC;
+        scanlines_only.scanlines = true;
+        check(&scanlines_only, 6);
+        let mut light = CLASSIC;
+        light.bg = Color32::WHITE;
+        light.text = Color32::BLACK;
+        check(&light, 6);
+        assert!(!style_for(&egui::Style::default(), &light).visuals.dark_mode);
+        for (corner, frame) in [(0, 0), (4, 6), (16, 16)] {
+            let mut p = one_colour;
+            p.corner = corner;
+            check(&p, frame);
+        }
+    }
+
+    #[test]
+    fn hand_drawn_radius() {
+        for n in [4, 6, 11, 17] {
+            assert_eq!(CLASSIC.radius(n), n);
+            assert_eq!(MOJAVE.radius(n), 0);
+            assert_eq!(PHOSPHOR.radius(n), 0);
+        }
     }
 
     #[test]
@@ -798,8 +897,16 @@ mod tests {
             assert_eq!(v.dark_mode, !dark_text(p));
             assert_eq!((v.panel_fill, v.window_fill, v.extreme_bg_color, v.faint_bg_color, v.code_bg_color), (p.panel, p.panel, p.bg, p.card, p.button));
             assert_eq!((v.override_text_color, v.hyperlink_color), (Some(p.text), p.accent_text));
-            assert_eq!((v.selection.bg_fill, v.window_stroke.color), (p.selection, p.line));
-            assert_eq!((v.widgets.inactive.bg_fill, v.widgets.hovered.bg_fill, v.widgets.active.bg_fill), (p.button, p.button_hover, p.button_active));
+            assert_eq!(v.selection.bg_fill, p.selection);
+            assert_eq!(v.widgets.inactive.bg_fill, p.button);
+            // The frame: the palette's own, except Classic's, which stays egui's.
+            let base = if dark_text(p) { egui::Visuals::light() } else { egui::Visuals::dark() };
+            let frame = |v: &egui::Visuals| (v.window_stroke, v.widgets.hovered.bg_fill, v.widgets.active.bg_fill, v.widgets.open.weak_bg_fill);
+            if own_frame(p) {
+                assert_eq!(frame(v), (Stroke::new(1.0, p.line), p.button_hover, p.button_active, p.button_active));
+            } else {
+                assert_eq!(frame(v), frame(&base));
+            }
             assert_eq!((v.widgets.hovered.bg_stroke.color, v.widgets.active.bg_stroke.color), (p.gold_dim, p.gold));
             for w in [&v.widgets.inactive, &v.widgets.hovered, &v.widgets.active, &v.widgets.open, &v.widgets.noninteractive] {
                 assert_eq!(w.fg_stroke.color == p.text, own || egui::Visuals::dark().widgets.inactive.fg_stroke.color == p.text);

@@ -61,15 +61,16 @@ switch. Colours only felt like a recolour; background art waits for artists.
   `loser`, `separator`) plus the look switches:
   - `corner: u8`: widget corner radius (Classic 4, terminal themes 0);
   - `upper_headings: bool`: section headings in capitals;
-  - `glow: bool`: a soft glow on headings and the selected item;
+  - `glow: bool`: a soft glow around the open nav item and the open tab;
   - `scanlines: bool`: whether the theme offers scanlines at all (Classic: no).
 - `pub struct Theme { id: &'static str, name: &'static str, inspired_by: Option<&'static str>,
   author: &'static str, palette: Palette }` and `pub const THEMES: &[Theme]`.
   - `classic`: "Classic", no inspired_by, author "NVForever".
   - `mojave`: "Mojave amber", "Fallout: New Vegas", "Original None (Discord)".
   - `phosphor`: "Phosphor green", "Fallout 3", "Original None (Discord)".
-- The chosen theme: a `static CURRENT: AtomicUsize` index into `THEMES`; `pub fn p() ->
-  &'static Palette`. No lock: palettes are constant data.
+- The chosen theme: a thread-local `CURRENT` (the UI thread's; no other thread draws) holding
+  a `&'static Theme`; `pub fn p() -> &'static Palette`. `builtin(id)` looks an id up without
+  changing it. No lock: palettes are constant data, and a test's `set` stays on its own thread.
 - The Classic palette keeps exactly today's values. `android()` keeps reading them, so the
   Android build doesn't change.
 - `apply(ctx)` sets egui's `Visuals` from `p()` (as it does from the constants today) and is
@@ -89,23 +90,29 @@ game's HUD colour choice (`engine/nvf-play/src/interface.rs` `AMBER_RGB`, the
 | card | `#1C170F` | `#0F1A13` |
 | button | `#251E13` | `#142219` |
 | text | `#F5D7A1` | `#B8F5C8` |
-| weak | `#B89A6A` | `#6FAE84` |
+| weak | `#C0A270` | `#76B58A` |
 | gold_dim | a dim accent, 3:1 or more on every background | same |
-| line | a dim border (decorative: no floor; none of the three reaches 3:1, see #6949) | same |
+| line | a dim border (decorative: no floor; none of the three themes reaches 3:1, Classic's own included, see #6949) | same |
 | bad | a red that reads on the theme (around `#E8664A`) | around `#FF7A5A` |
 | good / winner | distinct from the accent (around `#A8C56A`) | not the accent green (a cyan such as `#7FE0D0`) |
 
 ### Terminal touches
 
-- **Square corners** (`corner: 0`) on widgets, cards and the countdown pill.
+- **Square corners** (`corner: 0`) on widgets, windows and menus, and on the hand-drawn
+  shapes through `Palette::radius`: cards, big buttons, the switch track, the frames on the
+  Settings and Mods pages and the countdown pill. Images and the 1 px bars keep their radius.
+- **Classic keeps egui's frame:** `own_frame(p)` is true for every palette but Classic's.
+  Only then does `style_for` set the window stroke, window and menu radius (0 when square,
+  else the corner but at least egui's 6), the hovered and pressed fills and the open
+  widget's fill and stroke. Classic's visuals stay exactly main's.
 - **Capital headings:** the places that draw section headings (`RichText::heading`, the
   small `GOLD_TEXT` headings, page titles) uppercase their text when `upper_headings` is
   set.
 - **Glow:** egui has no blur, so the glow is drawn as two or three widening strokes of the
-  accent at falling alpha around the selected nav item and the open tab, and a faint copy
-  of heading text behind it. Kept subtle; off in Classic.
+  accent at falling alpha around the open nav item and the open tab. Kept subtle; off in
+  Classic.
 - **Scanlines:** a painter on a foreground layer draws a 1 px dark horizontal line every
-  3 px over the whole window, at low alpha (start near 8%), every frame. It only paints, so
+  3 px over the whole window, at low alpha (Subtle 46/255, about 18%; Strong 84/255, about 33%), every frame. It only paints, so
   it never takes clicks. Drawn only when the theme offers scanlines and the switch is on.
 
 ### The dropdown
@@ -121,8 +128,8 @@ game's HUD colour choice (`engine/nvf-play/src/interface.rs` `AMBER_RGB`, the
 ### Remembering the choice
 
 - `NVForever.ini` `[Launcher] Theme=<id>` (`classic`, `mojave`, `phosphor`) and
-  `[Launcher] Scanlines=0|1|2` (Off, Subtle, Strong; default 2, Strong). Read with the other `[Launcher]` keys (`IniForm`),
-  written through `App::write_ini`.
+  `[Launcher] Scanlines=0|1|2` (Off, Subtle, Strong; default 2, Strong). Read with `ini_get` when the INI is loaded,
+  written with `ini_set` when the dropdown changes.
 - An unknown or missing id means Classic. The launcher never writes into the game folder;
   the INI is in NVForever's home as today.
 
@@ -130,10 +137,13 @@ game's HUD colour choice (`engine/nvf-play/src/interface.rs` `AMBER_RGB`, the
 
 - Contrast, for every theme: `text` and `weak` on `bg`, `panel` and `card` at 4.5:1 or
   more; `on_gold` on `gold` 4.5:1 or more; `gold_dim` 3:1 or more on every
-  background; `good`, `bad` and the accent told apart.
+  background (`line` is decorative, no floor); `good`, `bad` and the accent told apart.
 - `THEMES` ids unique; Classic first and equal to today's constants; every theme has an
   author.
-- INI round-trip for `Theme` and `Scanlines`; an unknown id reads as Classic.
+- `Scanlines` values round-trip through their INI form; an unknown `Theme` id reads as
+  Classic (`builtin`).
+- Classic's whole `Visuals` equal main's; every other palette owns the frame (corners 0, 4
+  and 16); `Palette::radius` is square only in square themes.
 - `android()` output unchanged.
 
 ### Docs
