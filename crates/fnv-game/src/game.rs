@@ -5985,6 +5985,7 @@ impl<'a> Game<'a> {
             });
         }
         self.jippp.nodes = s.jippp_nodes;
+        self.jippp.lists_replaced();
     }
 
     /// Entry point handlers may query the same perk-derived value again.
