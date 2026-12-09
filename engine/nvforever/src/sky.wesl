@@ -53,8 +53,9 @@ struct SkyLight {
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var sun_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var sun_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var glare_texture: texture_2d<f32>;
-// The glare is read with `sun_sampler` (102): both textures get the same sampler (sky.rs
-// `SkyDisplay`), and one fewer keeps the sky's pipelines within 16 fragment samplers.
+// The glare is read with `sun_sampler` (102), and one fewer keeps the sky's pipelines within
+// 16 fragment samplers. On the cloud layers, which carry no sun texture, 102 is the fallback
+// image's sampler (repeat): only the outermost bilinear taps differ (sky.rs `SkyDisplay`).
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var atmo_lut_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var atmo_lut_sampler: sampler;
 
