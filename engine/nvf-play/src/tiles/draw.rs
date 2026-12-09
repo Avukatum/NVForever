@@ -928,6 +928,8 @@ fn system_colour(v: &Value) -> Option<[f32; 3]> {
         // [observed: private jobs hud_jip file_0032, hud_hardcore2 hc4-hc5]
         Value::Num(n) if *n == 1.0 => Some(rgb(interface::hud_rgb())),
         Value::Num(n) if *n == 2.0 => Some(alt()),
+        // [observed: FalloutNV.exe 1.4.0.525, 2026-12-08, menu-xml.md §3.1.2]
+        Value::Num(n) if *n == 4.0 => Some(rgb(interface::pipboy_rgb())),
         // Other nonzero IDs retain the HUD colour [hypothesis: menu-xml.md §3.1.2].
         Value::Num(n) if *n != 0.0 => Some(rgb(interface::hud_rgb())),
         _ => None,
@@ -1483,7 +1485,7 @@ pub fn turned(piece: &Piece) -> UiTransform {
     match piece.turn {
         Some(turn) => {
             let (x, y) = turn.shift(piece.rect.width, piece.rect.height);
-            UiTransform { translation: Val2::new(u(f(x)), u(f(y))), rotation: Rot2::radians(f(turn.angle)), ..default() }
+            UiTransform { translation: Val2::new(u(f(x)), u(f(y))), rotation: Rot2::radians(f(-turn.angle)), ..default() }
         }
         None => UiTransform::IDENTITY,
     }
@@ -1890,9 +1892,15 @@ pub(crate) fn draw(mut commands: Commands, script: Res<ScriptState>, mut view: V
     pipboy_pages(&mut commands, game, &mut view, &mut kit, (&mut others.stats, &mut others.inventory, &mut others.map), &mut nodes, heading, &glyphs);
     repair_page(&mut commands, game, &mut view, &mut kit, &mut others.repair_page, &mut nodes, heading, &glyphs);
     item_mod_page(&mut commands, game, &mut view, &mut kit, &mut others.item_mod, &mut nodes, heading, &glyphs);
-    // T11: the Mods page, the start menu's mod tiles over the pause menu.
+    // T11: the Mods page and active StartMenu Pause overlays over the pause menu.
+    let paused_now = view.paused.as_ref().is_some_and(|p| p.0);
     let mods_on = switch.start && view.paused.as_ref().zip(view.page.as_ref()).is_some_and(|(p, page)| crate::pause::mods_open(p, page));
-    mods_page(&mut commands, &script, mods_on, &mut kit, &mut others.start, &mut nodes, scale * interface::menu_scale(), heading, &glyphs);
+    let pause_overlay_on = switch.start
+        && paused_now
+        && view.page.as_deref() == Some(&crate::pause::Page::Main)
+        && script.rt.as_ref().is_some_and(|rt| super::mods::pause_overlay_active(&rt.game.ui_tree));
+    let start_z = super::mods::pause_overlay_z(script.rt.as_ref().map(|rt| &rt.game.ui_tree), mods_on);
+    mods_page(&mut commands, &script, mods_on || pause_overlay_on, start_z, &mut kit, &mut others.start, &mut nodes, scale * interface::menu_scale(), heading, &glyphs);
     // The HUD at the UI scale (#1631): its places are written for a view 960 / scale units
     // high (`fnv_game::ui_hud::write`), a unit `scale` times the size it is in the menus.
     let _hud = crate::interface::hud_units();
@@ -2024,7 +2032,7 @@ fn item_mod_page(commands: &mut Commands, game: Option<&fnv_game::Game<'_>>, vie
 /// archived file's), in interface units, at [`super::mods::MODS_Z`]; nothing while `on` is
 /// false.
 #[allow(clippy::too_many_arguments)]
-fn mods_page(commands: &mut Commands, script: &ScriptState, on: bool, kit: &mut FontKit, drawn: &mut Drawn, nodes: &mut Nodes, scale: f32, heading: f32, glyphs: &crate::pad::PadGlyphs) {
+fn mods_page(commands: &mut Commands, script: &ScriptState, on: bool, z: i32, kit: &mut FontKit, drawn: &mut Drawn, nodes: &mut Nodes, scale: f32, heading: f32, glyphs: &crate::pad::PadGlyphs) {
     let files = script.rt.as_ref().and_then(|rt| rt.game.ui_files.as_deref());
     let ui = script.rt.as_ref().filter(|rt| rt.game.ui_files.is_some()).map(|rt| &rt.game.ui_tree);
     let menu = ui.filter(|_| on).and_then(|ui| ui.menu(super::mods::START_MENU).map(|m| (ui, m)));
@@ -2058,7 +2066,7 @@ fn mods_page(commands: &mut Commands, script: &ScriptState, on: bool, kit: &mut 
         drawn.counts = counts;
     }
     // In the middle of the view, as the pause menu's page under it (`crate::pause`).
-    paint(commands, drawn, pieces, Target::window(scale, super::mods::MODS_Z).in_frame(interface::MIDDLE), Brightness::File, heading, ui, kit, nodes, glyphs);
+    paint(commands, drawn, pieces, Target::window(scale, z).in_frame(interface::MIDDLE), Brightness::File, heading, ui, kit, nodes, glyphs);
 }
 
 /// The fonts of `pieces`' texts that are not loaded (`loaded` says which are), each once:
@@ -3507,11 +3515,11 @@ mod tests {
         assert_eq!(of("Word").turn, None, "texts are not turned");
         assert_eq!(of("Still").turn, None);
         assert_eq!(turned(of("Still")), UiTransform::IDENTITY);
-        // About its top left a quarter: moved by the shift the layout works out.
+        // About its top left a quarter (+pi/2 CCW): moved by the shift the layout works out.
         let mut corner = arrow.clone();
         corner.turn = Some(layout::Turn { angle: std::f64::consts::FRAC_PI_2, pivot: (0.0, 0.0) });
         let (x, y) = corner.turn.unwrap().shift(20.0, 30.0);
-        assert!((x - -25.0).abs() < 1e-9 && (y - -5.0).abs() < 1e-9, "({x}, {y})");
+        assert!((x - 5.0).abs() < 1e-9 && (y - -25.0).abs() < 1e-9, "({x}, {y})");
         assert_eq!(turned(&corner).translation, Val2::new(u(f(x)), u(f(y))));
         // Turned further, same look and size: in place.
         assert_eq!(change(arrow, &corner), Change::InPlace);
