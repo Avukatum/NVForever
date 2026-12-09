@@ -151,6 +151,7 @@ pub struct FunctionTable {
     /// Opcode → catalogue name of the functions in `unnumbered` that the original
     /// numbers ([`OPCODES_JSON`]); opcodes `functions` holds are left out.
     pub ext_names: HashMap<u16, String>,
+    classic_ext_params: HashMap<u16, Vec<ParamEnc>>,
     by_name: HashMap<String, u16>,
 }
 
@@ -420,6 +421,18 @@ impl FunctionTable {
             }
         }
         t.ext_names = ext_names(&t);
+        for (&opcode, name) in &t.ext_names {
+            let function = &t.unnumbered[&name.to_ascii_lowercase()];
+            // SpawnTempParticle's native payload is explicitly deferred (#5737).
+            // No classic layout is established here for untagged axis or actor-value arguments.
+            if opcode == 0x40DE || function.params.iter().any(|param| matches!(param.kind.as_str(), "axis" | "actor_value")) {
+                continue;
+            }
+            let encodings = function.params.iter().map(|param| {
+                if param.kind == "string" { ParamEnc::String } else { ParamEnc::Value }
+            });
+            t.classic_ext_params.insert(opcode, encodings.collect());
+        }
         Ok(t)
     }
 
@@ -448,29 +461,15 @@ impl FunctionTable {
         function.encodings.get(position).cloned().unwrap_or(ParamEnc::Value)
     }
 
-    /// Classic extender calls with confirmed parameter layouts. A leading string is
-    /// length-prefixed; the remaining operands use the standard classic value tags.
-    /// Keep these separate from source compilation and extended expression decoding.
-    pub(crate) fn classic_extender(&self, opcode: u16) -> Option<(&str, usize)> {
-        let strings = match opcode {
-            // PrintToConsole, FileExists, AuxiliaryVariableSetFloat, EditorIDToFormID
-            0x14A0 | 0x2201 | 0x2694 | 0x3128 => 1,
-            // GetINIFloat
-            0x227A => 2,
-            // GetGameLoaded, Update3D, GetCellImageSpace, SetLightTraitNumeric,
-            // SetLightFlag, MoveToCell
-            0x14AC | 0x152D | 0x22EA | 0x2643 | 0x2645 | 0x2758 => 0,
-            _ => return None,
-        };
-        Some((self.ext_name(opcode)?, strings))
+    /// Catalogue name of an extender with a classic parameter layout we can decode.
+    pub(crate) fn classic_extender(&self, opcode: u16) -> Option<&str> {
+        self.classic_ext_params.get(&opcode)?;
+        self.ext_name(opcode)
     }
 
     pub(crate) fn classic_param_enc(&self, opcode: u16, position: usize) -> ParamEnc {
-        if self.classic_extender(opcode).is_some_and(|(_, strings)| position < strings) {
-            ParamEnc::String
-        } else {
-            self.param_enc(opcode, position)
-        }
+        self.classic_ext_params.get(&opcode).and_then(|params| params.get(position)).cloned()
+            .unwrap_or_else(|| self.param_enc(opcode, position))
     }
 
     pub fn trailer(&self, opcode: u16) -> &[TrailerEnc] {

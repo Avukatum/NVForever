@@ -407,13 +407,15 @@ fn call(c: &mut Ctx<'_>, on: Option<RefIndex>, opcode: u16, blob: &[u8]) -> Call
             c.report.raw_args += 1;
             return Call { on, opcode, has_params: true, args: vec![Arg::Raw(blob.to_vec())] };
         }
-        None if c.table.classic_extender(opcode).is_none() => c.issue("unknown_opcode", format!("0x{opcode:04X}")),
+        None if c.table.classic_extender(opcode).is_none() => {
+            c.issue("unknown_opcode", format!("0x{opcode:04X}"));
+            if opcode == 0x40DE || c.table.ext_name(opcode).is_some() {
+                // Preserve known extender payloads whose classic encoding is deferred.
+                c.report.raw_args += usize::from(!blob.is_empty());
+                return Call { on, opcode, has_params: !blob.is_empty(), args: (!blob.is_empty()).then(|| Arg::Raw(blob.to_vec())).into_iter().collect() };
+            }
+        }
         _ => {}
-    }
-    if opcode == 0x40DE && c.table.get(opcode).is_none() {
-        // Preserve the native payload without attempting to interpret its parameters.
-        c.report.raw_args += usize::from(!blob.is_empty());
-        return Call { on, opcode, has_params: !blob.is_empty(), args: (!blob.is_empty()).then(|| Arg::Raw(blob.to_vec())).into_iter().collect() };
     }
     let args = params(c, blob, Some(opcode));
     Call { on, opcode, has_params: args.is_some(), args: args.unwrap_or_default() }

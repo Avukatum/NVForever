@@ -8,6 +8,7 @@ struct HostState {
     loaded: bool,
     value: Value,
     calls: Vec<(Option<Value>, Vec<XVal>)>,
+    call_names: Vec<String>,
     no_ref_calls: Vec<String>,
     fail_ext: bool,
     skips: Vec<String>,
@@ -37,12 +38,16 @@ impl Host for HostState {
     }
 
     fn ext_call(&mut self, name: &str, on: Option<Value>, args: &[XVal]) -> Option<Result<XVal, String>> {
-        assert_eq!(name, "editoridtoformid");
         if self.fail_ext {
             return Some(Err("extender host failure".into()));
         }
+        self.call_names.push(name.to_owned());
         self.calls.push((on, args.to_vec()));
-        Some(Ok(XVal::Ref(0x1234)))
+        Some(Ok(match name {
+            "getinistring" => XVal::Str("fixture text".into()),
+            "setinifloat" => XVal::Num(0.0),
+            _ => XVal::Ref(0x1234),
+        }))
     }
 
     fn no_reference_call(&mut self, name: &str, _on: Option<Value>, _call: &XCall) {
@@ -82,7 +87,57 @@ fn classic_extender_values_reach_the_existing_load_and_editor_id_handlers() {
     let editor_id = b"\x15\0\x18\0f\x01\0\x13\0 X\x28\x31\x0d\0\x01\0\x09\0TestLight";
     run(&table, &mut host, editor_id).unwrap();
     assert_eq!(host.value, Value::Ref(0x1234));
+    assert_eq!(host.call_names, ["editoridtoformid"]);
     assert_eq!(host.calls, [(None, vec![XVal::Str("TestLight".into())])]);
+}
+
+#[test]
+fn catalogue_strings_decode_at_each_position_with_optional_operands() {
+    let table = table();
+    let mut host = HostState::default();
+    // GetINIString with its optional filename omitted, then SetINIFloat with
+    // key, tagged float (2.5), and the filename after the value.
+    let get = b"\x7b\x22\x07\0\x01\0\x03\0K:X";
+    let set = b"\x7c\x22\x14\0\x03\0\x03\0K:Xz\0\0\0\0\0\0\x04\x40\x02\0ab";
+    run(&table, &mut host, get).unwrap();
+    run(&table, &mut host, set).unwrap();
+    assert_eq!(host.call_names, ["getinistring", "setinifloat"]);
+    assert_eq!(host.calls, [
+        (None, vec![XVal::Str("K:X".into())]),
+        (None, vec![XVal::Str("K:X".into()), XVal::Num(2.5), XVal::Str("ab".into())]),
+    ]);
+
+    let truncated_suffix = b"\x7c\x22\x13\0\x03\0\x03\0K:Xz\0\0\0\0\0\0\x04\x40\x02\0a";
+    assert!(matches!(run(&table, &mut host, truncated_suffix), Err(VmError::Raw("parameter"))));
+    assert_eq!(host.calls.len(), 2);
+}
+
+#[test]
+fn classic_numeric_expression_keeps_the_strict_and_lenient_text_result_rules() {
+    let table = table();
+    // Set a numeric variable to the result of GetINIString.
+    let script = b"\x15\0\x12\0s\x01\0\x0d\0 X\x7b\x22\x07\0\x01\0\x03\0K:X";
+    let mut host = HostState { value: Value::Num(17.0), ..Default::default() };
+    assert!(matches!(run(&table, &mut host, script), Err(VmError::Type(_))));
+    assert_eq!(host.value, Value::Num(17.0));
+    assert!(host.skips.is_empty());
+
+    run_with(&table, &mut host, script, false).unwrap();
+    assert_eq!(host.value, Value::ZERO);
+    assert_eq!(host.skips.len(), 1);
+    assert_eq!(host.call_names, ["getinistring", "getinistring"]);
+}
+
+#[test]
+fn unsupported_classic_axis_payload_stays_raw_and_does_not_dispatch() {
+    let table = table();
+    let mut host = HostState::default();
+    let bytes = b"\xdb\x28\x03\0\x01\0X"; // GetActorTiltAngle with an untagged axis.
+    assert_eq!(table.ext_name(0x28DB), Some("GetActorTiltAngle"));
+    let report = fnv_script::decode(bytes, &table).report;
+    assert_eq!(report.raw_args, 1);
+    assert!(matches!(run(&table, &mut host, bytes), Err(VmError::UnknownOpcode(0x28DB))));
+    assert!(host.calls.is_empty());
 }
 
 #[test]

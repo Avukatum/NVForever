@@ -187,8 +187,16 @@ SetLightTraitNumeric, SetLightFlag, MoveToCell). Opcode identities are the
 corresponding entries in `schemas/script/command_opcodes.json`. These are
 compiled game-script records.
 
-[design] For this set of opcodes, the classic decoder reads the observed layouts
-and dispatches the decoded arguments to the existing named implementations.
+[design] For classic extender calls, the opcode catalogue supplies the command
+name and the function catalogue supplies the string positions. Each declared
+string is length-prefixed. Other operands, including additional format arguments,
+use the classic value tags. The decoder preserves the raw payload for commands
+with axis or actor-value operands whose extender encoding is unverified, and
+continues to defer SpawnTempParticle's native layout (`ext-itr.md`, #5737).
+The observed Megaton calls exercise this rule. Decoded arguments go to the
+existing named implementations. A classic statement can call an extender that
+returns text. A classic numeric expression still applies vanilla value conversion
+and cannot consume a text result directly.
 Source selection is unchanged. A fallback unit can run its retained bytes even
 when its source names a remote variable absent from the target quest. An
 unresolved explicit receiver keeps its VM error, an empty explicit receiver

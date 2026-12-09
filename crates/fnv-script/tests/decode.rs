@@ -115,6 +115,53 @@ fn text(t: &FunctionTable, u: &ScriptUnit, d: &Decoded) -> Vec<String> {
 }
 
 #[test]
+fn catalogue_layouts_preserve_the_observed_megaton_call_shapes() {
+    let t = table();
+    let cases = [
+        (0x14A0, "PrintToConsole", vec![string("Value %g"), n(3)], vec![Arg::String("Value %g".into()), Arg::Int(3)]),
+        (0x2201, "FileExists", vec![string("test.ini"), n(0)], vec![Arg::String("test.ini".into()), Arg::Int(0)]),
+        (
+            0x2694,
+            "AuxiliaryVariableSetFloat",
+            vec![string("Counter"), zf(2.5)],
+            vec![Arg::String("Counter".into()), Arg::Float(2.5)],
+        ),
+        (0x3128, "EditorIDToFormID", vec![string("TestLight")], vec![Arg::String("TestLight".into())]),
+        (
+            0x227A,
+            "GetINIFloat",
+            vec![string("Test:Value"), string("test.ini")],
+            vec![Arg::String("Test:Value".into()), Arg::String("test.ini".into())],
+        ),
+        (0x14AC, "GetGameLoaded", vec![], vec![]),
+        (0x152D, "Update3D", vec![], vec![]),
+        (0x22EA, "GetCellImageSpace", vec![tag(b'r', 1)], vec![Arg::Ref(RefIndex(1))]),
+        (
+            0x2643,
+            "SetLightTraitNumeric",
+            vec![tag(b'r', 1), n(2), zf(3.5)],
+            vec![Arg::Ref(RefIndex(1)), Arg::Int(2), Arg::Float(3.5)],
+        ),
+        (0x2645, "SetLightFlag", vec![tag(b'r', 1), n(2), n(1)], vec![Arg::Ref(RefIndex(1)), Arg::Int(2), Arg::Int(1)]),
+        (
+            0x2758,
+            "MoveToCell",
+            vec![tag(b'r', 1), zf(2.5), zf(3.5), zf(4.5)],
+            vec![Arg::Ref(RefIndex(1)), Arg::Float(2.5), Arg::Float(3.5), Arg::Float(4.5)],
+        ),
+    ];
+
+    for (opcode, name, encoded, expected) in cases {
+        let body = if encoded.is_empty() { Vec::new() } else { params(encoded.len() as u16, &encoded.concat()) };
+        let decoded = run(&t, &st(opcode, &body));
+        assert_eq!(t.ext_name(opcode), Some(name));
+        assert!(decoded.report.issues.is_empty(), "{name}: {:?}", decoded.report.issues);
+        let [Stmt::Call { call }] = decoded.program.top.as_slice() else { panic!("expected one {name} call") };
+        assert_eq!(call.args, expected, "{name}");
+    }
+}
+
+#[test]
 fn script_with_blocks_and_nesting() {
     let t = table();
     // scn; Begin GameMode; if s1 == 0 / set s1 to 1 / elseif f2 > 1.5 / r1.Disable / else / if (nested) endif / endif; End
