@@ -26,6 +26,11 @@ pub const CONSOLE_OPCODE_BASE: u16 = 0xF000;
 /// The encodings file compiled into the crate.
 pub const ENCODINGS_JSON: &str = include_str!("../data/encodings.json");
 
+/// Every command's opcode by name and alias, as GetCommandOpcode and the original's
+/// `nvse.log` gave them [observed: schemas/script/command_opcodes.json]: how compiled
+/// extender bytes name the functions they call (docs/spec-notes/ext-bytecode.md).
+pub const OPCODES_JSON: &str = include_str!("../../../schemas/script/command_opcodes.json");
+
 #[derive(Debug, thiserror::Error)]
 pub enum TableError {
     #[error("{0}: {1}")]
@@ -143,7 +148,34 @@ pub struct FunctionTable {
     /// console's), by lower-case name and alias: their parameters, for the compiler's
     /// extender grammar (docs/spec-notes/script-compiler.md).
     pub unnumbered: HashMap<String, Unnumbered>,
+    /// Opcode → catalogue name of the functions in `unnumbered` that the original
+    /// numbers ([`OPCODES_JSON`]); opcodes `functions` holds are left out.
+    pub ext_names: HashMap<u16, String>,
     by_name: HashMap<String, u16>,
+}
+
+/// [`FunctionTable::ext_names`] from [`OPCODES_JSON`]: names in sorted order, so of two
+/// catalogue functions the table gives one opcode the first name wins.
+fn ext_names(t: &FunctionTable) -> HashMap<u16, String> {
+    let doc: Value = serde_json::from_str(OPCODES_JSON).unwrap_or_default();
+    let mut names: Vec<(&String, u16)> = doc
+        .get("opcodes")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((k, u16::try_from(v.as_u64()?).ok()?)))
+        .collect();
+    names.sort();
+    let mut out = HashMap::new();
+    for (name, op) in names {
+        if t.functions.contains_key(&op) {
+            continue;
+        }
+        if let Some(u) = t.unnumbered.get(&name.to_ascii_lowercase()) {
+            out.entry(op).or_insert_with(|| u.name.clone());
+        }
+    }
+    out
 }
 
 fn parse_hex16(s: &str) -> Option<u16> {
@@ -387,7 +419,14 @@ impl FunctionTable {
                 }
             }
         }
+        t.ext_names = ext_names(&t);
         Ok(t)
+    }
+
+    /// The catalogue name of an extender function by the opcode the original gives it
+    /// (compiled extender bytes call functions by opcode).
+    pub fn ext_name(&self, opcode: u16) -> Option<&str> {
+        self.ext_names.get(&opcode).map(String::as_str)
     }
 
     pub fn get(&self, opcode: u16) -> Option<&Function> {
@@ -407,6 +446,31 @@ impl FunctionTable {
             return ParamEnc::String;
         }
         function.encodings.get(position).cloned().unwrap_or(ParamEnc::Value)
+    }
+
+    /// Classic extender calls with confirmed parameter layouts. A leading string is
+    /// length-prefixed; the remaining operands use the standard classic value tags.
+    /// Keep these separate from source compilation and extended expression decoding.
+    pub(crate) fn classic_extender(&self, opcode: u16) -> Option<(&str, usize)> {
+        let strings = match opcode {
+            // PrintToConsole, FileExists, AuxiliaryVariableSetFloat, EditorIDToFormID
+            0x14A0 | 0x2201 | 0x2694 | 0x3128 => 1,
+            // GetINIFloat
+            0x227A => 2,
+            // GetGameLoaded, Update3D, GetCellImageSpace, SetLightTraitNumeric,
+            // SetLightFlag, MoveToCell
+            0x14AC | 0x152D | 0x22EA | 0x2643 | 0x2645 | 0x2758 => 0,
+            _ => return None,
+        };
+        Some((self.ext_name(opcode)?, strings))
+    }
+
+    pub(crate) fn classic_param_enc(&self, opcode: u16, position: usize) -> ParamEnc {
+        if self.classic_extender(opcode).is_some_and(|(_, strings)| position < strings) {
+            ParamEnc::String
+        } else {
+            self.param_enc(opcode, position)
+        }
     }
 
     pub fn trailer(&self, opcode: u16) -> &[TrailerEnc] {

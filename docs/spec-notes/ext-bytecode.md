@@ -173,3 +173,24 @@ of `while`'s jump; other operators (`-`, `*`, `/`, `%`, `^`, `==`, `!=`, `<=`, `
 operators, `::`, `->`, `#`, unary `-`, box/unbox); more user-function parameter lists.
 The expression probes' compiled scripts in the same plugin cover most of these and can be
 read the same way.
+
+## Classic extender calls in compiled fallback units
+
+[observed: read-only inspection of Megaton Illuminated TTW v7
+(`Megaton Illuminated.esp`) shipped SCPT 0x000808 through the plugin's record
+and NVForever's bytecode decoder; no third-party DLL, PDB, or source consulted]
+The unit has classic calls with a length-prefixed string followed by tagged
+arguments (PrintToConsole, FileExists, AuxiliaryVariableSetFloat,
+EditorIDToFormID), two length-prefixed strings (GetINIFloat), and classic tagged
+or empty arguments (GetGameLoaded, Update3D, GetCellImageSpace,
+SetLightTraitNumeric, SetLightFlag, MoveToCell). Opcode identities are the
+corresponding entries in `schemas/script/command_opcodes.json`. These are
+compiled game-script records.
+
+[design] For this set of opcodes, the classic decoder reads the observed layouts
+and dispatches the decoded arguments to the existing named implementations.
+Source selection is unchanged. A fallback unit can run its retained bytes even
+when its source names a remote variable absent from the target quest. An
+unresolved explicit receiver keeps its VM error, an empty explicit receiver
+returns zero, and a malformed parameter follows the VM's strict or lenient
+policy. An unresolved remote assignment in the source remains a compile error.
