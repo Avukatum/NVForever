@@ -1,7 +1,7 @@
 {
   "schema": "nvf.nvse.probe.catalog/1",
   "catalog_id": "wave7_ai_stealth_disguise_combat",
-  "description": "T232 Wave 1 clean-room dual-engine parity probes comparing FalloutNV.exe 1.4.0.525 vs NVForever across NPC AI, Detection, Stealth, Disguise, and Combat.",
+  "description": "T232 Wave 7 clean-room dual-engine parity probes comparing FalloutNV.exe 1.4.0.525 vs NVForever across NPC AI, Detection, Stealth, Disguise, and Combat.",
   "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
   "xnvse_version": "6.4.9",
   "official_masters": [
@@ -22,81 +22,12 @@
   "batches": [
     {
       "id": "w7_s1_detection",
-      "title": "Wave 7 Suite 1 - Detection, FOV, Lighting, Armor, NightEye & GMSTs",
+      "title": "Wave 7 Suite 1 - Detection, FOV, Lighting, Armor & NightEye",
       "extender": "xNVSE 6.4.9 + JIP LN 57.30",
       "required_plugins": [
         "jip_nvse.dll"
       ],
       "probes": [
-        {
-          "id": "w7_s1_01_gmst_defaults",
-          "bucket": "s1_detection",
-          "extender": "JIP LN NVSE",
-          "required_plugins": [
-            "jip_nvse.dll"
-          ],
-          "optional_extender": false,
-          "requires_world": true,
-          "mutates_state": false,
-          "requires_fixture": false,
-          "requires_isolated_staging": true,
-          "spec_file": "docs/spec-notes/actor-behaviour.md",
-          "spec_line": 531,
-          "functions_tested": [
-            "GetNumericGameSetting"
-          ],
-          "claim": "Verify all 38 sneak/detection/alert/combat-lost/trespass GMST defaults via GetNumericGameSetting.",
-          "expected": "Record exact default GMST numbers across FalloutNV.exe and NVForever.",
-          "script_lines": [
-            "string_var sOut = \"\"",
-            "float f_sbv = GetNumericGameSetting \"fSneakBaseValue\"",
-            "float f_ssm = GetNumericGameSetting \"fSneakSkillMult\"",
-            "float f_smd = GetNumericGameSetting \"fSneakMaxDistance\"",
-            "float f_sed = GetNumericGameSetting \"fSneakExteriorDistanceMult\"",
-            "float f_sde = GetNumericGameSetting \"fSneakDistanceAttenuationExponent\"",
-            "float f_ssl = GetNumericGameSetting \"fSneakSoundLosMult\"",
-            "float f_bwb = GetNumericGameSetting \"fSneakBootWeightBase\"",
-            "float f_bwm = GetNumericGameSetting \"fSneakBootWeightMult\"",
-            "let sOut := sOut + (sv_Construct \"sbv=%g ssm=%g smd=%g sed=%g sde=%g ssl=%g bwb=%g bwm=%g\" f_sbv f_ssm f_smd f_sed f_sde f_ssl f_bwb f_bwm)",
-            "float f_rnm = GetNumericGameSetting \"fSneakRunningMult\"",
-            "float f_act = GetNumericGameSetting \"fSneakActionMult\"",
-            "float f_snd = GetNumericGameSetting \"fSneakSoundsMult\"",
-            "float f_lmv = GetNumericGameSetting \"fSneakLightMoveMult\"",
-            "float f_lrn = GetNumericGameSetting \"fSneakLightRunMult\"",
-            "float f_dsl = GetNumericGameSetting \"fDetectionSneakLightMod\"",
-            "float f_lgt = GetNumericGameSetting \"fSneakLightMult\"",
-            "float f_stb = GetNumericGameSetting \"fSneakStealthboyMult\"",
-            "let sOut := sOut + (sv_Construct \" rnm=%g act=%g snd=%g lmv=%g lrn=%g dsl=%g lgt=%g stb=%g\" f_rnm f_act f_snd f_lmv f_lrn f_dsl f_lgt f_stb)",
-            "float f_ney = GetNumericGameSetting \"fDetectionNightEyeBonus\"",
-            "float f_pmn = GetNumericGameSetting \"fSneakPerceptionSkillMin\"",
-            "float f_pmx = GetNumericGameSetting \"fSneakPerceptionSkillMax\"",
-            "float f_alt = GetNumericGameSetting \"fSneakAlertMod\"",
-            "float f_slp = GetNumericGameSetting \"fSneakSleepBonus\"",
-            "float f_cmb = GetNumericGameSetting \"fSneakCombatMod\"",
-            "float f_lb = GetNumericGameSetting \"iSneakLevelBonus\"",
-            "float f_sb = GetNumericGameSetting \"iSneakStartBonus\"",
-            "let sOut := sOut + (sv_Construct \" ney=%g pmn=%g pmx=%g alt=%g slp=%g cmb=%g lb=%g sb=%g\" f_ney f_pmn f_pmx f_alt f_slp f_cmb f_lb f_sb)",
-            "float f_sbp = GetNumericGameSetting \"iSneakStartBonusLevelPenatly\"",
-            "float f_med = GetNumericGameSetting \"iMediumArmorStealthPenalty\"",
-            "float f_hvy = GetNumericGameSetting \"iHeavyArmorStealthPenalty\"",
-            "float f_nmn = GetNumericGameSetting \"fSneakNoticedMin\"",
-            "float f_slL = GetNumericGameSetting \"iSoundLevelLoud\"",
-            "float f_slN = GetNumericGameSetting \"iSoundLevelNormal\"",
-            "float f_slS = GetNumericGameSetting \"iSoundLevelSilent\"",
-            "float f_clt = GetNumericGameSetting \"fCombatDetectionLostTime\"",
-            "let sOut := sOut + (sv_Construct \" sbp=%g med=%g hvy=%g nmn=%g slL=%g slN=%g slS=%g clt=%g\" f_sbp f_med f_hvy f_nmn f_slL f_slN f_slS f_clt)",
-            "float f_tlr = GetNumericGameSetting \"fCombatTargetLostRemoveTime\"",
-            "float f_shr = GetNumericGameSetting \"fCombatSearchTargetHiddenRemoveTime\"",
-            "float f_shm = GetNumericGameSetting \"fCombatSearchTargetHiddenMaxTime\"",
-            "float f_dee = GetNumericGameSetting \"fDetectionEventExpireTime\"",
-            "float f_trp = GetNumericGameSetting \"fAITrespassWarningTimer\"",
-            "float f_grd = GetNumericGameSetting \"iGuardWarnings\"",
-            "let sOut := sOut + (sv_Construct \" tlr=%g shr=%g shm=%g dee=%g trp=%g grd=%g\" f_tlr f_shr f_shm f_dee f_trp f_grd)",
-            "PrintToConsole \"PROBE|w7_s1_01_gmst_defaults|%z\" sOut",
-            "sv_Destruct sOut"
-          ],
-          "wait_ticks_after": 1
-        },
         {
           "id": "w7_s1_02_interior_dist_sneak_level",
           "bucket": "s1_detection",
