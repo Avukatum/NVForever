@@ -1148,7 +1148,7 @@ mod tests {
     }
 
     #[test]
-    fn heading_and_button_hover_survive_category_and_row_changes() {
+    fn heading_hover_survives_category_changes_and_key_move_highlights_row() {
         use crate::menu::model::{Category, Listing, MenuModel, Mode, Row, Side};
         use fnv_game::game::MenuPick;
         use fnv_sim::FormId;
@@ -1261,12 +1261,22 @@ mod tests {
         assert!(!game.ui_pointer.is_keyed());
         assert_eq!(st.clicked(&game.ui_tree, title_tile), Some(ContainerTile::Title(Side::Player)));
 
-        // Hover Exit and move selection with keyboard: Exit keeps pointer hover.
+        // Hover Exit and move selection with keyboard/pad: the highlight moves onto the
+        // new row even though the pointer never left Exit, so a following key/pad
+        // activate hits the row, not Exit [design, #6788, #6969]. `MenuModel::apply`
+        // counts a Down move in `navigated` and clears `pointer_pick`.
         step(game, (650.0, 455.0), false);
         assert_eq!(game.ui_pointer.active(&game.ui_tree), Some(exit_tile));
         m.selected[Side::Player as usize] = 1;
+        m.navigated = m.navigated.wrapping_add(1);
+        m.pointer_pick = false;
         st.sync_focus(&m, CARD, game);
-        assert_eq!(game.ui_pointer.active(&game.ui_tree), Some(exit_tile));
-        assert!(!game.ui_pointer.is_keyed());
+        let row_tile = st.row_tile(Side::Player, 1).unwrap().tile;
+        assert_eq!(game.ui_pointer.active(&game.ui_tree), Some(row_tile));
+        assert!(game.ui_pointer.is_keyed());
+        assert_eq!(
+            game.menu_picks(crate::script::MENU_CONTAINER).selected,
+            Some(MenuPick::Item { owner: FormId::PLAYER_REF, item: rounds })
+        );
     }
 }
