@@ -7839,8 +7839,10 @@ order = [[
   { text = "image space blur depth: the main passes' (blended shapes that write depth included)", label = "the blur reads the main passes' depth, where blended head parts wrote theirs" },
 ], [
   { re = 'dialogue zoom: in on \S+ \(its head as drawn\)', label = "the view narrows on Chomps Lewis's head" },
-  { re = 'depth of field: strength 1\.0, distance 32, range 512, focus \d+, back \(dialogue\)', label = "what is behind him is out of focus at full zoom" },
   { re = 'dialogue: conversation with \S+ ended', label = "the conversation ends" },
+], [
+  { re = 'depth of field: strength 1\.0, distance 32, range 512, focus \d+, back \(dialogue\)', label = "what is behind him is out of focus at full zoom" },
+  { re = 'dialogue: conversation with \S+ ended', label = "the conversation ends, with the blur on" },
 ]]
 manual = "chomps_dof.png: the beard (and its edge past the cheeks and jaw) as sharp as his face; the background behind him blurred"
 
@@ -7857,10 +7859,12 @@ order = [[
   { text = "image space blur depth: the main passes' (blended shapes that write depth included)", label = "the blur reads the main passes' depth" },
 ], [
   { re = 'dialogue zoom: in on \S+ \(its head as drawn\)', label = "the view narrows on Easy Pete's head" },
-  { re = 'depth of field: strength 1\.0, distance 32, range 512, focus \d+, back \(dialogue\)', label = "what is behind him is out of focus at full zoom" },
   { re = 'dialogue: conversation with EasyPeteRef ended', label = "the conversation ends" },
+], [
+  { re = 'depth of field: strength 1\.0, distance 32, range 512, focus \d+, back \(dialogue\)', label = "what is behind him is out of focus at full zoom" },
+  { re = 'dialogue: conversation with EasyPeteRef ended', label = "the conversation ends, with the blur on" },
 ]]
-manual = "pete_dof.png: hat, hair, beard and brows as sharp as the face; the street behind him blurred"
+manual = "pete_dof.png: hat, hair, beard and brows as sharp as the face; what lies behind him blurred by its distance (the near wall only a little)"
 
 [[scenario]]
 name = "dialogue-zoom-victor"
