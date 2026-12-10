@@ -42570,9 +42570,9 @@ order = [[
   { re = 'image space modifiers on the screen: .*MQ08AllBlackedOutISFX', label = "and blacks the screen out" },
   { re = 'dialogue: choice \d+ made: .*\[VDialogueBennyBennyTopic020\]', label = "the player kills him in his sleep" },
   { re = 'dialogue: conversation with .*Benny.* ended \(goodbye, ', label = "the line is said to its end (not cut off as actor_gone)" },
+  { re = 'player controls: all enabled', label = "the controls come back after the scene" },
   { re = 'image space modifiers on the screen: FadeInFromBlack2sISFX$', label = "the blackout is taken off and the fade in plays" },
   { text = "screen black: no longer", label = "the screen is no longer black" },
-  { re = 'player controls: all enabled', label = "the controls come back after the scene" },
   { re = 'save: wrote .*w7220-benny-kill\.nvfsave', label = "the save is written" },
   { re = 'load: restored .*w7220-benny-kill\.nvfsave', label = "the new run restores it" },
   { text = "the new run took over and its world is in; ending it", label = "the new run's world comes in" },
@@ -42600,13 +42600,13 @@ order = [[
   { re = 'image space modifiers on the screen: .*MQ08AllBlackedOutISFX', label = "the timer blacks the screen out" },
   { re = 'dialogue: choice \d+ made: .*\[VDialogueBennyBennyTopic027\]', label = "Benny is let go" },
   { re = 'dialogue: conversation with .*Benny.* ended \(goodbye, ', label = "the line is said to its end" },
+  { re = 'player controls: all enabled', label = "the controls come back" },
   { re = 'image space modifiers on the screen: FadeInFromBlack2sISFX$', label = "after he left, the blackout is taken off and the fade in plays" },
   { text = "screen black: no longer", label = "the screen is no longer black once he left" },
-  { re = 'player controls: all enabled', label = "the controls come back" },
 ]]
 expect = [
   { re = 'console: GetGlobalValue >> 1\.0', label = "Benny fled (VStoryEventBennyFled 1)" },
-  { re = 'console: GetDisabled on 0x00101CA0 >> 1\.0', label = "and the timer's quest script disabled him" },
+  { re = 'console: GetDisabled on BennyREF >> 1\.0', label = "and the timer's quest script disabled him" },
 ]
 forbid = [
   { text = "panicked", label = "a panic" },
