@@ -5,6 +5,7 @@ use crate::catalog::{self, Catalog, Kind, Row};
 use crate::catalog::rule_holds;
 use crate::launch::{self, Start};
 use crate::news::{self, Post, Source};
+use crate::path_box::{self, PathBox, PathKind};
 use crate::theme;
 use crate::tools::{self, Tool};
 use crate::update::{self, Msg, Phase};
@@ -314,6 +315,8 @@ pub struct App {
     /// The tool whose first Run is waiting on that notice: its row and its stored path, so a row
     /// removed or edited meanwhile drops the question instead of starting another program.
     tool_ask: Option<(usize, String)>,
+    /// The open path box (off Windows, where there is no file picker) and what it is for.
+    path_box: Option<PathBox<PathFor>>,
     /// The Downloads tab's archives, from the home's `downloads` folder.
     downloads_list: Option<Vec<(String, u64)>>,
     /// The download the Downloads tab is asking to remove.
@@ -633,6 +636,21 @@ enum ModAct {
 }
 
 /// What a click on a Tools tab row asked for. Applied after the rows are drawn.
+/// What the path box's answer is for: the action a picked file would have run on Windows.
+enum PathFor {
+    InstallMod,
+    AddTool,
+    LocateTool(usize),
+    /// The tool editor's Program box.
+    ToolEditPath,
+    /// The NVForever.ini card's Game program box.
+    IniExe,
+    /// The Game page's game folder box.
+    GameFolder,
+    /// The Game page's program row: written to `[Launcher] Exe` at once.
+    LauncherExe,
+}
+
 enum ToolAct {
     Run(usize),
     Locate(usize),
@@ -926,6 +944,7 @@ impl App {
             tool_edit_work: String::new(),
             tool_acks: Default::default(),
             tool_ask: None,
+            path_box: None,
             downloads_list: None,
             library_remove: None,
             keep_jobs: Vec::new(),
@@ -1819,6 +1838,7 @@ impl eframe::App for App {
         self.manual_window(ctx);
         self.backup_cut_window(ctx);
         self.master_ask_window(ctx);
+        self.path_box_window(ctx);
         // Last, after everything that can draw a link (a post's Markdown is in the central
         // panel): egui's own link opening would skip the https rule.
         for url in take_links(ctx) {
@@ -3038,9 +3058,13 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Game program").small()).on_hover_text("[Launcher] Exe. Empty uses the program beside the launcher.");
             ui.add(egui::TextEdit::singleline(&mut self.ini.exe).hint_text("beside the launcher").desired_width((ui.available_width() - 160.0).max(120.0)));
-            if cfg!(windows) && ui.button("Choose…").clicked() {
-                if let Some(f) = pick_file("nvforever") {
-                    self.ini.exe = f.display().to_string();
+            if ui.button("Choose…").clicked() {
+                if cfg!(windows) {
+                    if let Some(f) = pick_file("nvforever") {
+                        self.ini.exe = f.display().to_string();
+                    }
+                } else {
+                    self.path_box = Some(PathBox::new("Game program", PathKind::File, PathFor::IniExe).with_text(&self.ini.exe));
                 }
             }
         });
@@ -4327,9 +4351,14 @@ impl App {
         ui.horizontal(|ui| {
             let width = (ui.available_width() - 190.0).max(80.0);
             ui.add(egui::TextEdit::singleline(&mut self.tool_name).hint_text("Name the tool").desired_width(width));
-            if ui.button("Add a tool…").on_hover_text("Pick a program, a .sh file or an AppImage. Nothing is copied.").clicked() {
-                if let Some(path) = pick_file("Add a tool") {
-                    self.add_tool(&path);
+            let hover = if cfg!(windows) { "Pick a program, a .sh file or an AppImage. Nothing is copied." } else { "Type the path of a program, a .sh file or an AppImage. Nothing is copied." };
+            if ui.button("Add a tool…").on_hover_text(hover).clicked() {
+                if cfg!(windows) {
+                    if let Some(path) = pick_file("Add a tool") {
+                        self.add_tool(&path);
+                    }
+                } else {
+                    self.path_box = Some(PathBox::new("Add a tool", PathKind::File, PathFor::AddTool));
                 }
             }
         });
@@ -4354,7 +4383,8 @@ impl App {
                     if ui.add_enabled(found, egui::Button::new("Run")).on_hover_text("Starts the program with the arguments on its row.").clicked() {
                         act = Some(ToolAct::Run(index));
                     }
-                    if !found && ui.button("Locate…").clicked() {
+                    let hover = if cfg!(windows) { "Pick where the program is now." } else { "Type the path where the program is now." };
+                    if !found && ui.button("Locate…").on_hover_text(hover).clicked() {
                         act = Some(ToolAct::Locate(index));
                     }
                     if ui.button("Edit…").clicked() {
@@ -4380,8 +4410,12 @@ impl App {
         match act {
             Some(ToolAct::Run(index)) => self.ask_or_run_tool(index),
             Some(ToolAct::Locate(index)) => {
-                if let Some(path) = pick_file("Locate the tool") {
-                    self.set_tool_path(index, &path);
+                if cfg!(windows) {
+                    if let Some(path) = pick_file("Locate the tool") {
+                        self.set_tool_path(index, &path);
+                    }
+                } else {
+                    self.path_box = Some(PathBox::new("Locate the tool", PathKind::File, PathFor::LocateTool(index)));
                 }
             }
             Some(ToolAct::Edit(index)) => self.begin_tool_edit(index),
@@ -4410,9 +4444,16 @@ impl App {
                 ui.label(RichText::new("Program").small().color(theme::p().weak));
                 ui.add(egui::TextEdit::singleline(&mut self.tool_edit_path).desired_width((ui.available_width() - 130.0).max(80.0)));
                 if ui.button("Locate…").clicked() {
-                    if let Some(path) = pick_file("Locate the tool") {
+                    if cfg!(windows) {
+                        if let Some(path) = pick_file("Locate the tool") {
+                            let game_root = self.game().map(|g| g.root);
+                            self.tool_edit_path = tools::stored_path(&path, game_root.as_deref());
+                        }
+                    } else {
+                        // The box takes full paths: a stored path relative to the game folder is shown resolved.
                         let game_root = self.game().map(|g| g.root);
-                        self.tool_edit_path = tools::stored_path(&path, game_root.as_deref());
+                        let shown = if self.tool_edit_path.trim().is_empty() { String::new() } else { tools::resolved_path(&self.tool_edit_path, game_root.as_deref()).display().to_string() };
+                        self.path_box = Some(PathBox::new("Locate the tool", PathKind::File, PathFor::ToolEditPath).with_text(&shown));
                     }
                 }
             });
@@ -5007,9 +5048,14 @@ impl App {
     fn mods_buttons(&mut self, ui: &mut egui::Ui, h: f32) {
         let running = self.running();
         ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), h), Layout::left_to_right(Align::Center), |ui| {
-            if ui.add_enabled(!running, egui::Button::new("Install mod…")).on_hover_text("Pick an archive to install. Dropping a file or a folder on the list works too.").clicked() {
-                if let Some(path) = pick_file("Install a mod") {
-                    self.begin_install(path);
+            let hover = if cfg!(windows) { "Pick an archive to install. Dropping a file or a folder on the list works too." } else { "Type the path of an archive or a folder to install. Dropping one on the list works too." };
+            if ui.add_enabled(!running, egui::Button::new("Install mod…")).on_hover_text(hover).clicked() {
+                if cfg!(windows) {
+                    if let Some(path) = pick_file("Install a mod") {
+                        self.begin_install(path);
+                    }
+                } else {
+                    self.path_box = Some(PathBox::new("Install a mod", PathKind::FileOrFolder, PathFor::InstallMod));
                 }
             }
             ui.add_enabled(false, egui::Button::new("Add staged mod…")).on_disabled_hover_text("Adds a folder where it is, without copying it. Not built yet.");
@@ -5707,6 +5753,30 @@ impl App {
 
     fn ask_new_profile(&mut self) {
         self.save_as_profile();
+    }
+
+    /// The path box, while one is open: its answer runs what the picker's answer runs on Windows.
+    fn path_box_window(&mut self, ctx: &egui::Context) {
+        let Some(open_box) = self.path_box.as_mut() else { return };
+        match open_box.show(ctx) {
+            path_box::Answer::Open => {}
+            path_box::Answer::Cancel => self.path_box = None,
+            path_box::Answer::Path(path) => {
+                let Some(done) = self.path_box.take() else { return };
+                match done.purpose {
+                    PathFor::InstallMod => self.begin_install(path),
+                    PathFor::AddTool => self.add_tool(&path),
+                    PathFor::LocateTool(index) => self.set_tool_path(index, &path),
+                    PathFor::ToolEditPath => {
+                        let game_root = self.game().map(|g| g.root);
+                        self.tool_edit_path = tools::stored_path(&path, game_root.as_deref());
+                    }
+                    PathFor::IniExe => self.ini.exe = path.display().to_string(),
+                    PathFor::GameFolder => self.game_edit = path.display().to_string(),
+                    PathFor::LauncherExe => self.set_launcher_key("Exe", &path.display().to_string()),
+                }
+            }
+        }
     }
 
     /// Names a separator in the mod list. A separator is not a mod and it is not installed.
@@ -8657,11 +8727,16 @@ impl App {
         card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                let reserve = if cfg!(windows) { 190.0 } else { 360.0 };
+                // Browse… and Save everywhere; Find game folder off Windows too.
+                let reserve = if cfg!(windows) { 190.0 } else { 450.0 };
                 ui.add(egui::TextEdit::singleline(&mut self.game_edit).desired_width(ui.available_width() - reserve));
-                if cfg!(windows) && ui.button("Browse…").clicked() {
-                    if let Some(d) = pick_folder("Your Fallout: New Vegas folder") {
-                        self.game_edit = d.display().to_string();
+                if ui.button("Browse…").clicked() {
+                    if cfg!(windows) {
+                        if let Some(d) = pick_folder("Your Fallout: New Vegas folder") {
+                            self.game_edit = d.display().to_string();
+                        }
+                    } else {
+                        self.path_box = Some(PathBox::new("Your Fallout: New Vegas folder", PathKind::Folder, PathFor::GameFolder).with_text(&self.game_edit));
                     }
                 }
                 if !cfg!(windows) && ui.button("Find game folder").clicked() {
@@ -8712,9 +8787,14 @@ impl App {
                 Some(p) => ui.label(format!("Starts {}", p.display())),
                 None => ui.label(RichText::new(format!("{} was not found beside the launcher.", launch::GAME_EXE)).color(theme::p().bad)),
             };
-            if cfg!(windows) && ui.button("Choose the game program…").clicked() {
-                if let Some(f) = pick_file("nvforever") {
-                    self.set_launcher_key("Exe", &f.display().to_string());
+            if ui.button("Choose the game program…").clicked() {
+                if cfg!(windows) {
+                    if let Some(f) = pick_file("nvforever") {
+                        self.set_launcher_key("Exe", &f.display().to_string());
+                    }
+                } else {
+                    let shown = self.exe.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+                    self.path_box = Some(PathBox::new("Game program", PathKind::File, PathFor::LauncherExe).with_text(&shown));
                 }
             }
         });
@@ -9013,7 +9093,7 @@ fn pick_file(title: &str) -> Option<PathBuf> {
     rfd::FileDialog::new().set_title(title).pick_file()
 }
 
-/// No picker off Windows (Cargo.toml): the path is typed.
+/// No picker off Windows (Cargo.toml): the buttons open the path box (`path_box.rs`) instead.
 #[cfg(not(windows))]
 fn pick_folder(_: &str) -> Option<PathBuf> {
     None

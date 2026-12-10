@@ -77,7 +77,9 @@ come from MO2; its code does not. Only this page changes.
 
   A tab whose feature has not landed yet says so.
 - **Buttons.** Install mod…, Add staged mod… and Catch new files. Dropping a file on
-  the list still installs it. No button reorders mods or plugins automatically.
+  the list still installs it. No button reorders mods or plugins automatically. Off
+  Windows, where the launcher has no file picker, Install mod… opens a small box where a full
+  path (an archive or a folder) is typed or pasted; OK installs it as a pick would [design].
 - **An install runs in the background** (#5396). Unpacking an archive (Quick Install's OK
   or Manual) and copying a mod into the mods folder (OK, the wizard's Install, Manual's
   OK, the loose-file question, the folder pick) run on a thread of their own. A strip

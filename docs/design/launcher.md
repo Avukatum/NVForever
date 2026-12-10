@@ -71,7 +71,10 @@ home's `logs/` folder. See [Windows launch console](../spec-notes/windows-launch
   default, 55; it is the launcher's own key, not a row of the
   NVForever.ini card). Above the list: the profile switch, Save, Apply (after a confirm),
   Refresh and a menu with Open mods folder… and Profiles…; under the lists: Install mod…,
-  Add staged mod… and Catch new files (the last two not built yet). Ctrl+F focuses the search
+  Add staged mod… and Catch new files (the last two not built yet). Off Windows every button
+  that opens a file picker there (Install mod…, Add a tool…, a tool's Locate…, Browse… for the
+  game folder, the game program's Choose…) opens a path box instead: the path is typed or
+  pasted (`~` is the home folder), checked, and taken as a pick would be [design]. Ctrl+F focuses the search
   box, and the list beside it filters All, On, Off, Conflicts and Has plugin. Drag a row
   anywhere but its box to move it, with a gold line where it lands. The tabs are **Plugins**
   (NVForever's own `plugins.txt`: turn a plugin on and off with the box or a click on the name;

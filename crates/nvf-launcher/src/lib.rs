@@ -22,6 +22,8 @@ mod modlist;
 pub mod mobile;
 pub mod news;
 #[cfg(feature = "desktop")]
+mod path_box;
+#[cfg(feature = "desktop")]
 mod readable;
 #[cfg(feature = "desktop")]
 mod reports;
