@@ -5681,6 +5681,25 @@ Community Shaders code was read or used (the clean-room rule of #1503).
   one-dimensional passes sized by depth [documented: Jimenez, Sundstedt and Gutierrez
   2009, "Screen-Space Perceptual Rendering of Human Skin"; Jimenez et al. 2015,
   "Separable Subsurface Scattering"] (`sss/screen.rs`, `sss_screen.wesl`).
+  *The fog and the split* (#6854): the pass draws the blurred diffuse share times the
+  skin's post-scatter colour plus the specular light, so the fog cannot go on the diffuse
+  share the skin's fragments draw. It did until #6854 (found by reading the code, not yet
+  pictured): the fog's colour came back multiplied by the skin's and the highlights went
+  unfogged, so fogged faces and hands would stand out darker and skin-tinted
+  [hypothesis]. Now the material's post-lighting step, on a fragment carrying the skin's
+  mark, fogs the whole colour (diffuse share × post-scatter colour + specular) and the
+  specular light alone, each as every other surface is fogged (fog.rs, with the haze and
+  the aerial perspective); the diffuse share leaves as their difference over the
+  post-scatter colour, and the specular buffer holds the fogged specular light (sss.wesl
+  `nvf_skin_split_fogged`). Where the blur leaves the light as drawn (always once the
+  kernel spans under half a pixel, at a distance), the pixel is the fogged whole colour
+  exactly; under fog blended in linear light (indoors) it is the fog of the blurred colour
+  for any blur; under fog blended in display values (outdoors) the blurred diffuse light
+  is fogged at the slope between the fogged specular and the fogged whole colour [design;
+  the arithmetic in sss/screen.rs tests `the_skin_split_fogs_the_recombined_colour_once`]. The
+  hairline shade multiplies the finished pixel, its fog included, as before. Without the
+  split (multisampling, `NVF_SSSS=0`, Subsurface scattering off) the material's step is
+  the one line it was and none of this compiles.
 - **Skin, revision of 2026-11-26** (experimental, the owner to tune by eye; the numbers
   are starting values from the owner's skin research notes, [hypothesis] unless the table
   says otherwise): the shadow is read on skin and hair to 30° past the terminator (the

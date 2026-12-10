@@ -54,12 +54,37 @@ const NVF_MARK_STRAND: f32 = 0.4;
 
 @if(NVF_SKIN_SPLIT) fn nvf_skin_post_scatter(frag_coord: vec4<f32>, diffuse_color: vec3<f32>, strand: f32, spec_hdr: vec3<f32>) -> vec3<f32> {
     let post = pow(clamp(diffuse_color, vec3(NVF_SKIN_ALBEDO_MIN), vec3(1.0)), vec3(1.0 - NVF_SKIN_PRE_SCATTER));
+    nvf_skin_split_post = post;
+    nvf_skin_split_spec = max(spec_hdr, vec3(0.0));
     if prepass_depth(frag_coord, 0u) == frag_coord.z {
-        let px = vec2<i32>(floor(frag_coord.xy));
-        textureStore(nvf_skin_albedo, px, vec4(sqrt(post), NVF_MARK_SKIN + NVF_MARK_STRAND * saturate(strand)));
-        textureStore(nvf_skin_spec_buf, px, vec4(max(spec_hdr, vec3(0.0)), 1.0));
+        textureStore(nvf_skin_albedo, vec2<i32>(floor(frag_coord.xy)), vec4(sqrt(post), NVF_MARK_SKIN + NVF_MARK_STRAND * saturate(strand)));
     }
     return post;
+}
+
+// NVF_SKIN_SPLIT and the fog (#6854). The pass draws blur(diffuse) x post + spec
+// (sss_screen.wesl `blur_v`), so a fog applied to the diffuse share alone came back
+// multiplied by the skin's colour and the specular light went unfogged. Instead the
+// material's post-lighting step (nif_material.wesl, on a fragment with the skin's mark)
+// fogs the skin's whole colour, the diffuse share x `nvf_skin_split_post` +
+// `nvf_skin_split_spec` (`whole`), and the specular light alone (`spec`), each as any other
+// surface's colour is fogged, and hands both here: the diffuse share leaves as
+// (whole - spec) / post and the fogged specular goes to binding 52. Where the blur leaves
+// the light as drawn, the pass's pixel is the fogged whole colour exactly, and the fog's
+// own colour rides with the specular share, added once, never times the skin's colour.
+// Under fog blended in linear light (indoors) the pass's pixel is the fog of the blurred
+// colour for any blur, the fog's share being the same over the few millimetres the blur
+// reaches; under fog blended in display values (outdoors, the aerial perspective) the
+// blurred diffuse light is fogged at the slope from the fogged specular light to the
+// fogged whole colour [design, #6854].
+@if(NVF_SKIN_SPLIT) var<private> nvf_skin_split_post: vec3<f32>;
+@if(NVF_SKIN_SPLIT) var<private> nvf_skin_split_spec: vec3<f32>;
+
+@if(NVF_SKIN_SPLIT) fn nvf_skin_split_fogged(frag_coord: vec4<f32>, whole: vec3<f32>, spec: vec3<f32>) -> vec3<f32> {
+    if prepass_depth(frag_coord, 0u) == frag_coord.z {
+        textureStore(nvf_skin_spec_buf, vec2<i32>(floor(frag_coord.xy)), vec4(max(spec, vec3(0.0)), 1.0));
+    }
+    return max(whole - spec, vec3(0.0)) / nvf_skin_split_post;
 }
 
 // NVF_HAIR: mark a hair fragment that will be seen (the depth check of

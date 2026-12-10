@@ -17,7 +17,11 @@
 // blur_v: that in, the vertical blur times the skin's post-scatter colour (`albedo`, the
 //   skin's fragments wrote it, sss.wesl `nvf_skin_post_scatter`: its square root; their
 //   diffuse light came with it divided out) drawn over the main texture's skin with alpha 1
-//   (the mark taken out), everything else discarded.
+//   (the mark taken out), everything else discarded. Both shares come fogged (#6854):
+//   the diffuse light is the fogged whole colour less the fogged specular light, over the
+//   post-scatter colour, and binding 4 holds the fogged specular light (sss.wesl
+//   `nvf_skin_split_fogged`), so where the blur leaves the light as drawn the pixel is the
+//   skin's fogged colour, the fog's colour added once.
 //
 // Each tap is read between pixels along the pass's axis: the two texels either side of its
 // offset, each checked on its own (skin, depth), mixed by the fraction. The step is

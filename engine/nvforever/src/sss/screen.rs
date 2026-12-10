@@ -29,6 +29,12 @@
 //! by [`extract_skin_albedo`] and pointed at this frame's texture by [`prepare`]), so the
 //! lips, the lash line and moles stay sharp under the blur.
 //!
+//! The fog (#6854): both shares arrive fogged. The material's post-lighting step fogs the
+//! skin's whole colour and its specular light apart, the diffuse share is their difference
+//! over the post-scatter colour and the specular buffer holds the fogged specular light
+//! (sss.wesl `nvf_skin_split_fogged`), so the fog is applied once, to the recombined colour,
+//! and its colour is never multiplied by the skin's (the tests' `fog_split` mirrors it).
+//!
 //! The taps are read between pixels along the blur's axis (two texels, each checked for
 //! skin and depth on its own, mixed by the fraction), so the narrow green and blue taps
 //! still blur where they fall inside one pixel, and each pass's step is shortened by the
@@ -83,7 +89,8 @@ const TEMP_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 /// The skin's post-scatter colour (sss.wesl `nvf_skin_post_scatter`: its square root), the
 /// format of bevy_pbr's binding 51.
 const ALBEDO_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
-/// The skin's exact HDR RGB specular light (sss.wesl `nvf_skin_spec_buf`), binding 52.
+/// The skin's exact HDR RGB specular light, fogged (sss.wesl `nvf_skin_spec_buf`,
+/// `nvf_skin_split_fogged`; #6854), binding 52.
 const SPEC_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
 /// d'Eon & Irving (2007) 6-Gaussian skin diffusion profile: variance (mm²), RGB weight
@@ -633,11 +640,84 @@ mod tests {
         const { assert!(ALBEDO_CLEAR_ALPHA > 0.15 && ALBEDO_CLEAR_ALPHA < 0.6) };
     }
 
+    /// sss.wesl `nvf_skin_split_fogged`: the diffuse share the main target carries, from the
+    /// fogged whole colour, the fogged specular light and the post-scatter colour.
+    fn fog_split(whole: Vec3, spec: Vec3, post: Vec3) -> Vec3 {
+        (whole - spec).max(Vec3::ZERO) / post
+    }
+
+    /// sss_screen.wesl `blur_v` (no hairline shade): the blurred diffuse share times the
+    /// post-scatter colour, plus the specular buffer.
+    fn recombine(diffuse: Vec3, post: Vec3, spec: Vec3) -> Vec3 {
+        (diffuse * post + spec).max(Vec3::ZERO)
+    }
+
+    /// The game's fog (fog.rs `GAME_FOG`) at share `s`: blended in linear light (indoors) or
+    /// in display values (outdoors, `bi.x` 1).
+    fn fogged(c: Vec3, fog: Vec3, s: f32, display: bool) -> Vec3 {
+        if display {
+            let g = |v: Vec3| v.max(Vec3::ZERO).powf(1.0 / 2.2);
+            g(c).lerp(g(fog), s).powf(2.2)
+        } else {
+            c.lerp(fog, s)
+        }
+    }
+
+    fn close(a: Vec3, b: Vec3, what: &str) {
+        assert!((a - b).abs().max_element() < 1e-4 * (1.0 + b.abs().max_element()), "{what}: {a} against {b}");
+    }
+
+    /// #6854: under the split the fog is applied once, to the recombined colour. The diffuse
+    /// light of skin pixels at one distance, a cheek's, with the skin's colour, its specular
+    /// light and the fog's share.
+    #[test]
+    fn the_skin_split_fogs_the_recombined_colour_once() {
+        let fog = Vec3::new(0.55, 0.48, 0.40);
+        let post = [Vec3::new(0.62, 0.38, 0.30), Vec3::new(0.70, 0.45, 0.36), Vec3::new(0.45, 0.22, 0.20)];
+        let diffuse = [Vec3::new(1.4, 1.1, 0.9), Vec3::new(0.2, 0.15, 0.1), Vec3::new(3.0, 2.6, 2.2)];
+        let spec = [Vec3::new(0.05, 0.05, 0.06), Vec3::ZERO, Vec3::new(0.6, 0.6, 0.65)];
+        let weights = [0.5, 0.3, 0.2];
+        for s in [0.0, 0.2, 0.6, 1.0] {
+            for display in [false, true] {
+                // Where the blur leaves the light as drawn, the pixel is the fogged whole colour.
+                for ((d, p), sp) in diffuse.iter().zip(&post).zip(&spec) {
+                    let whole = *d * *p + *sp;
+                    let spec_f = fogged(*sp, fog, s, display);
+                    let carried = fog_split(fogged(whole, fog, s, display), spec_f, *p);
+                    close(recombine(carried, *p, spec_f), fogged(whole, fog, s, display), &format!("as drawn, share {s}, display {display}"));
+                }
+            }
+            // Fog in linear light: the fog of the blurred colour, whatever the blur.
+            let carried: Vec3 = (0..3)
+                .map(|i| fog_split(fogged(diffuse[i] * post[i] + spec[i], fog, s, false), fogged(spec[i], fog, s, false), post[i]) * weights[i])
+                .sum();
+            let blurred: Vec3 = (0..3).map(|i| diffuse[i] * weights[i]).sum();
+            close(
+                recombine(carried, post[0], fogged(spec[0], fog, s, false)),
+                fogged(blurred * post[0] + spec[0], fog, s, false),
+                &format!("blurred, share {s}"),
+            );
+        }
+        // Full fog: the fog's colour on any skin, not the fog's colour times the skin's.
+        for display in [false, true] {
+            let spec_f = fogged(spec[2], fog, 1.0, display);
+            let carried = fog_split(fogged(diffuse[2] * post[2] + spec[2], fog, 1.0, display), spec_f, post[2]);
+            close(recombine(carried, post[2], spec_f), fog, &format!("full fog, display {display}"));
+        }
+    }
+
     #[test]
     fn the_hook_mark_is_what_the_pass_reads() {
         let hook = include_str!("hook.rs");
         assert!(hook.contains("let nvf_skin_spec_hdr = view_bindings::view.exposure * nvf_skin_spec;"));
         assert!(hook.contains("output_color = vec4(max(output_color.rgb - nvf_skin_spec_hdr, vec3(0.0)) / nvf_skin_post, -1.0);"));
+        // #6854: the fog's split, as `fog_split` and `recombine` above mirror it.
+        let sss = include_str!("../sss.wesl");
+        assert!(sss.contains("return max(whole - spec, vec3(0.0)) / nvf_skin_split_post;"));
+        assert!(sss.contains("textureStore(nvf_skin_spec_buf, vec2<i32>(floor(frag_coord.xy)), vec4(max(spec, vec3(0.0)), 1.0));"));
+        assert_eq!(sss.matches("textureStore(nvf_skin_spec_buf,").count(), 1, "the specular buffer written once, fogged");
+        let material = include_str!("../../../nvf-assets/src/nif_material.wesl");
+        assert!(material.contains("out.color = vec4(nvf_skin_split_fogged(pbr_input.frag_coord, skin_whole, skin_spec), out.color.a);"));
         let shader = include_str!("../sss_screen.wesl");
         assert!(shader.contains("const SKIN_MARK: f32 = -0.5;"));
         assert!(shader.contains("if c.a > SKIN_MARK {"));
