@@ -728,6 +728,7 @@ pub fn write_text_sizes(ui: &mut Ui, menu: TileId, last: &mut SizesWritten, size
 /// for the fonts and the sizes both).
 pub fn write_text_sizes_of(ui: &mut Ui, tiles: &[TileId], last: &mut SizesWritten, size: &Size<'_>) -> usize {
     last.retain(|t, _| tiles.contains(t));
+    super::layout::mark_zoom_scaled_texts(ui, tiles);
     let mut written = 0;
     for &t in tiles {
         let tile = ui.tile(t);
@@ -747,9 +748,15 @@ pub fn write_text_sizes_of(ui: &mut Ui, tiles: &[TileId], last: &mut SizesWritte
                 continue;
             }
         }
-        // Main (empty text measured one space wide, one line high) supersedes
-        // the title-only branch this PR carried; scale is 1.0 off the gated
-        // mod path, so this is size(font, string, wrap) verbatim there.
+        // Every empty text tile is measured via size(font, "", wrap) (one space wide,
+        // one line high) [observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN
+        // 57.30 + JohnnyGuitar 5.28, 2026-12-08, GSDocMitchellHouse, pure vanilla
+        // FalloutNV.esm, isolated staging copy, tools/capture/text_metrics_probe.py:
+        // P6856_EmptyText (font 3, empty string) w=14 h=31, matching P6856_FullText
+        // ("A", font 3) w=14 h=31, and MM_Title (font 6) 14 x 38 in hud_menus
+        // 2026-10-31]. Main's measurement supersedes the title-only branch this PR
+        // carried; scale is 1.0 off the gated mod path, so this is
+        // size(font, string, wrap) verbatim there.
         let measured = {
             let (width, height) = size(font, &string, wrap.map(|w| w / scale));
             (width * scale, height * scale)
@@ -1269,7 +1276,28 @@ mod tests {
             check("ConditionLabelMax", "90", max_left, factor);
             assert!(matches!(by_name("CI_TitleText").look, Look::Text { ref string, scale, .. } if string == "CND" && scale == 0.8));
             assert_eq!(by_name("ConditionLabel").colour, [0.0, 0.0, 0.0, 1.0]);
+            assert!(ui.tile(by_name("ConditionLabel").tile).get(super::super::layout::ZOOM_SCALE_TEXT).is_some_and(fnv_ui::Value::truthy), "engine marks the mod runs");
         }
+    }
+
+    #[test]
+    fn stock_zoom_text_is_not_scaled_in_written_sizes_or_pieces() {
+        let source = MemSource::default().with(
+            "menu.xml",
+            r#"<menu name="HUDMainMenu"><text name="H2O"><string>H2O</string><zoom>75</zoom></text></menu>"#,
+        );
+        let mut ui = Ui::new();
+        let menu = ui.load_menu(&source, "menu.xml").unwrap();
+        let size = |_: f64, s: &str, _: Option<f64>| (s.len() as f64 * 10.0, 20.0);
+        let mut measured = SizesWritten::new();
+        assert_eq!(write_text_sizes(&mut ui, menu, &mut measured, &size), 1);
+        ui.update();
+        assert_eq!(ui.get_float("HUDMainMenu/H2O/width"), Some(30.0), "written at full size");
+        assert_eq!(ui.get_float("HUDMainMenu/H2O/height"), Some(20.0));
+        let (pieces, _) = pieces(&ui, menu, &size, Select::Whole { kept: &[], strip: None }, true);
+        let piece = pieces.iter().find(|p| ui.tile(p.tile).name == "H2O").unwrap();
+        assert!(matches!(piece.look, Look::Text { scale: 1.0, .. }), "stock zoom 75 drawn full-size (T12e)");
+        assert!(ui.tile(piece.tile).get(super::super::layout::ZOOM_SCALE_TEXT).is_none());
     }
 
     #[test]

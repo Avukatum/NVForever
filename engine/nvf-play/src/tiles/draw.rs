@@ -711,7 +711,9 @@ pub enum Look {
     Box,
     /// An `image`'s `filename`, read as `source` says, filling its box as `fit` says.
     Picture { name: String, source: Source, fit: Fit },
-    /// Scaled by `scale` (`layout::text_scale`).
+    /// At the font's own size, whatever the tile's `zoom` ([`layout::Text::zoom`]), times
+    /// `scale`: 1.0 unless the engine marked the tile for zoom scaling
+    /// (`layout::text_scale`, marked mod tiles only).
     Text { string: String, font: u8, wrap: Option<f64>, alignment: Alignment, scale: f32 },
     /// A `nif` tile's model, playing its `animation` (`super::model`), with the whole menu
     /// drawn only. Where it stands in its sequence is read by `super::model::animate`, so
