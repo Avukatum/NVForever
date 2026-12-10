@@ -29,7 +29,6 @@ pub enum ScaffoldRuntime {
     #[default]
     Wasm,
     Luau,
-    Js,
 }
 
 #[derive(Subcommand)]
@@ -234,49 +233,6 @@ fn scaffold(id: &str, runtime: ScaffoldRuntime) -> Result<Value> {
             std::fs::write(folder.join("main.luau"), main_luau)?;
             std::fs::write(folder.join("nvforever.d.luau"), d_luau)?;
             return Ok(json!({ "id": id, "runtime": "luau", "folder": folder }));
-        }
-        ScaffoldRuntime::Js => {
-            let manifest = format!(
-                "id = \"{id}\"\n\
-                 name = \"{id}\"\n\
-                 version = \"0.1.0\"\n\
-                 api = \"0.2\"\n\
-                 runtime = \"js\"\n\
-                 scripts = [\"main.js\"]\n\
-                 authors = [\"Code mod author\"]\n\
-                 license = \"MIT OR Apache-2.0\"\n\
-                 description = \"JavaScript code mod\"\n\
-                 permissions = [\"events\", \"script.functions\", \"save\"]\n\
-                 function-prefix = \"{prefix}\"\n"
-            );
-            Manifest::parse(&manifest)?;
-            let main_js = format!(
-                "let addId = 0;\n\n\
-                 function onInit() {{\n\
-                 \tnvforever.events.subscribe(\"game-loaded\");\n\
-                 \taddId = nvforever.script.registerFunction(\"{prefix}Add\", [\n\
-                 \t\t{{ name: \"a\", kind: \"int\" }},\n\
-                 \t\t{{ name: \"b\", kind: \"int\" }},\n\
-                 \t], \"int\");\n\
-                 }}\n\n\
-                 function onEvent(kind, _data) {{\n\
-                 \tif (kind === \"game-loaded\") {{\n\
-                 \t\tnvforever.log.info(\"Hello from QuickJS\");\n\
-                 \t}}\n\
-                 }}\n\n\
-                 function onCall(id, args, _context) {{\n\
-                 \tif (id !== addId) {{\n\
-                 \t\tthrow new Error(\"unknown function ID\");\n\
-                 \t}}\n\
-                 \treturn args[0] + args[1];\n\
-                 }}\n"
-            );
-            let d_ts = include_str!("../../fnv-codemod/assets/nvforever.d.ts");
-            std::fs::create_dir(&folder).with_context(|| folder.display().to_string())?;
-            std::fs::write(folder.join("codemod.toml"), manifest)?;
-            std::fs::write(folder.join("main.js"), main_js)?;
-            std::fs::write(folder.join("nvforever.d.ts"), d_ts)?;
-            return Ok(json!({ "id": id, "runtime": "js", "folder": folder }));
         }
         ScaffoldRuntime::Wasm => {}
     }

@@ -366,96 +366,23 @@ end
 }
 
 #[test]
-fn js_v01_script_loads_logs_calls_and_restores_storage() {
-    let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().join("codemods/hello-js");
-    fs::create_dir_all(&folder).unwrap();
-    let manifest = r#"
+fn js_manifests_are_rejected() {
+    let js_runtime = r#"
 id = "hello-js"
 name = "Hello JS"
 version = "0.1.0"
 api = "0.1"
-runtime = "script-host"
-scripts = ["helper.js", "main.js"]
+runtime = "js"
+scripts = ["main.js"]
 authors = ["Test"]
 license = "MIT"
-description = "JS 0.1 parity test"
-permissions = ["events", "script.functions", "save"]
+description = "JS runtime is unsupported"
 function-prefix = "HelloJs_"
 "#;
-    fs::write(folder.join("codemod.toml"), manifest).unwrap();
-    fs::write(folder.join("helper.js"), "function addNums(a, b) { return a + b; }\n").unwrap();
-    fs::write(
-        folder.join("main.js"),
-        r#"
-let addId;
-function onInit() {
-    if (nvforever.modScope !== undefined) {
-        throw new Error("0.1 JS must not expose modScope");
-    }
-    nvforever.events.subscribe("game-loaded");
-    addId = nvforever.script.registerFunction("HelloJs_Add", [
-        { name: "a", kind: "int" },
-        { name: "b", kind: "int" },
-    ], "int");
-}
-function onEvent(kind, _data) {
-    if (kind === "game-loaded") {
-        nvforever.log.info("Hello from QuickJS");
-    }
-}
-function onCall(id, args, _context) {
-    if (id !== addId) {
-        throw new Error("unknown function ID");
-    }
-    const total = addNums(args[0], args[1]);
-    const calls = Number(nvforever.storage.get("calls") || "0");
-    nvforever.storage.set("calls", String(calls + 1));
-    return total;
-}
-"#,
-    )
-    .unwrap();
-    let pkg = Package::open(&folder).unwrap();
-    host().check(&pkg).unwrap();
-
-    let log = Log::default();
-    let subscriber = tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .with_writer(log.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-    let fixture = WorldFixture::combat();
-    let mut game = fixture.game();
-    let initial = Arc::new(Mutex::new(host()));
-    initial
-        .lock()
-        .unwrap()
-        .load_package_in_game(&pkg, temp.path(), None, &mut game)
-        .unwrap();
-    Host::attach_to_game(Arc::clone(&initial), &mut game);
-    game.queue_code_mod_event(Event::GameLoaded);
-    game.run_code_mod_stage(None);
-    assert!(String::from_utf8_lossy(&log.0.lock().unwrap())
-        .contains("codemod[hello-js]: Hello from QuickJS"));
-    add(&mut game, "HelloJs_Add");
-    let snap = initial.lock().unwrap().snapshot();
-    assert_eq!(snap["hello-js"].storage["calls"], b"1");
-
-    let restored = Arc::new(Mutex::new(host()));
-    restored.lock().unwrap().restore(snap).unwrap();
-    restored
-        .lock()
-        .unwrap()
-        .load_package_in_game(&pkg, temp.path(), None, &mut game)
-        .unwrap();
-    Host::attach_to_game(Arc::clone(&restored), &mut game);
-    add(&mut game, "HelloJs_Add");
-    assert_eq!(
-        restored.lock().unwrap().snapshot()["hello-js"].storage["calls"],
-        b"2"
-    );
+    assert!(Manifest::parse(js_runtime).is_err());
+    let js_script = js_runtime.replace("runtime = \"js\"", "runtime = \"script-host\"");
+    let err = Manifest::parse(&js_script).unwrap_err();
+    assert!(err.to_string().contains(".lua, .luau"), "{err:#}");
 }
 
 #[test]

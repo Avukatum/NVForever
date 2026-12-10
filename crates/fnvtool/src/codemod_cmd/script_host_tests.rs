@@ -176,7 +176,7 @@ function-prefix = "WasmV02_"
 }
 
 #[test]
-fn luau_and_js_runtimes_check_and_package_cleanly() {
+fn luau_runtime_checks_and_packages_cleanly() {
     let temp = tempfile::tempdir().unwrap();
 
     for (id, runtime, file, source) in [
@@ -185,12 +185,6 @@ fn luau_and_js_runtimes_check_and_package_cleanly() {
             "luau",
             "main.luau",
             "--!strict\nfunction on_init()\n  local _c, _e = mod_scope.clear_layer('storm')\nend\n",
-        ),
-        (
-            "js-mod",
-            "js",
-            "main.mjs",
-            "export function onInit() { nvforever.modScope.clearLayer('storm'); }\n",
         ),
     ] {
         let dir = temp.path().join(id);

@@ -15,7 +15,6 @@ use std::path::Path;
 
 const SCOPE_WASM: &[u8] = include_bytes!("../../tests/fixtures/rust-sdk-v02/scope_fixture.wasm");
 const SCOPE_LUA: &str = include_str!("../../tests/fixtures/rust-sdk-v02/scope.lua");
-const SCOPE_JS: &str = include_str!("../../tests/fixtures/rust-sdk-v02/scope.js");
 const ID: &str = "scope-parity";
 
 fn manifest_v02() -> Manifest {
@@ -264,7 +263,6 @@ fn mod_scope_imports_map_errors_and_reject_hook_stage() {
 enum Guest {
     Rust,
     Luau,
-    Js,
 }
 
 fn scope_package(dir: &Path, guest: Guest) -> Package {
@@ -276,10 +274,6 @@ fn scope_package(dir: &Path, guest: Guest) -> Package {
         Guest::Luau => {
             fs::write(dir.join("main.luau"), SCOPE_LUA).unwrap();
             "runtime = \"luau\"\nscripts = [\"main.luau\"]".to_owned()
-        }
-        Guest::Js => {
-            fs::write(dir.join("main.js"), SCOPE_JS).unwrap();
-            "runtime = \"js\"\nscripts = [\"main.js\"]".to_owned()
         }
     };
     fs::write(
@@ -402,14 +396,11 @@ fn scope_scenario(guest: Guest) -> (Vec<ScopeEvent>, Vec<String>) {
 }
 
 #[test]
-fn rust_luau_and_js_v02_guests_produce_identical_mod_scope_traces() {
+fn rust_and_luau_v02_guests_produce_identical_mod_scope_traces() {
     let (rust_events, rust_results) = scope_scenario(Guest::Rust);
     let (luau_events, luau_results) = scope_scenario(Guest::Luau);
-    let (js_events, js_results) = scope_scenario(Guest::Js);
     assert_eq!(rust_results, luau_results);
     assert_eq!(rust_events, luau_events);
-    assert_eq!(rust_results, js_results);
-    assert_eq!(rust_events, js_events);
 
     assert_eq!(
         rust_results,
@@ -487,18 +478,10 @@ fn rust_v02_fixture_preflights_with_its_02_imports() {
 }
 
 #[test]
-fn unified_luau_and_js_hosts_gate_v02_apis_strictly_by_manifest_version() {
+fn unified_luau_host_gates_v02_apis_strictly_by_manifest_version() {
     assert_eq!(
-        script_host::bundled(crate::ScriptLanguage::Luau),
+        script_host::bundled(),
         include_bytes!("../../assets/luau_host.wasm")
-    );
-    assert_eq!(
-        script_host::bundled(crate::ScriptLanguage::Js),
-        include_bytes!("../../assets/js_host.wasm")
-    );
-    assert_ne!(
-        script_host::bundled(crate::ScriptLanguage::Luau),
-        script_host::bundled(crate::ScriptLanguage::Js)
     );
     let world = WorldFixture::combat();
     let mut game = world.game();
@@ -544,48 +527,13 @@ fn unified_luau_and_js_hosts_gate_v02_apis_strictly_by_manifest_version() {
         }
     }
 
-    // Test QuickJS across `runtime = "script-host"` (.js / .mjs) and `runtime = "js"`, for 0.1 & 0.2.
-    for (runtime, file, api, source) in [
-        (
-            "script-host",
-            "main.js",
-            "0.1",
-            "function onInit() { if (nvforever.modScope !== undefined) throw new Error('v01 JS leaked modScope'); }",
-        ),
-        (
-            "js",
-            "main.mjs",
-            "0.2",
-            "export function onInit() { if (typeof nvforever.modScope?.clearLayer !== 'function' || typeof nvforever.modScope?.releaseHandle !== 'function') throw new Error('v02 JS missing modScope'); }",
-        ),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(
-            dir.path().join("codemod.toml"),
-            format!(
-                "id = \"js-pick\"\nname = \"JS\"\nversion = \"1.0.0\"\napi = \"{api}\"\n\
-                 runtime = \"{runtime}\"\nscripts = [\"{file}\"]\nauthors = [\"T\"]\n\
-                 license = \"MIT\"\ndescription = \"d\"\nfunction-prefix = \"Js_\"\n"
-            ),
-        )
-        .unwrap();
-        fs::write(dir.path().join(file), source).unwrap();
-        let package = Package::open(dir.path()).unwrap();
-        host().check(&package).unwrap();
-        let mut runtime_host = host();
-        runtime_host
-            .load_package_in_game(&package, dir.path(), None, &mut game)
-            .unwrap_or_else(|e| panic!("js {api}: {e:#}"));
-        let data = runtime_host.mods[0].gameplay.as_mut().unwrap().store.data_mut();
-        assert_eq!(codemod::Host::api_version(data), api);
-    }
 }
 
 #[test]
 fn script_hosts_enforce_fuel_memory_rng_permissions_and_opaque_handles() {
     use wasmtime::Trap;
 
-    // 1. Mixed Luau + JS extensions under `runtime = "script-host"` must fail manifest validation.
+    // 1. A .js script under `runtime = "script-host"` must fail manifest validation.
     let mixed = r#"
 id = "mixed-scripts"
 name = "Mixed"
@@ -601,21 +549,15 @@ function-prefix = "Mix_"
     assert!(Manifest::parse(mixed)
         .unwrap_err()
         .to_string()
-        .contains("cannot mix Luau"));
+        .contains(".lua, .luau"));
 
-    // 2. Fuel exhaustion disables only the offending mod on BOTH Luau and QuickJS.
+    // 2. Fuel exhaustion disables only the offending mod.
     for (runtime, file, loop_body, ok_body) in [
         (
             "luau",
             "main.luau",
             "function on_config_changed(_) while true do end end",
             "function on_config_changed(k) storage.set(k, 'ok') end",
-        ),
-        (
-            "js",
-            "main.js",
-            "function onConfigChanged(_) { while (true) {} }",
-            "function onConfigChanged(k) { nvforever.storage.set(k, 'ok'); }",
         ),
     ] {
         let bad_dir = tempfile::tempdir().unwrap();
@@ -658,19 +600,13 @@ function-prefix = "Mix_"
         assert_eq!(h.snapshot()["good-mod"].storage["ping"], b"ok");
     }
 
-    // 3. Memory exhaustion traps cleanly and disables only the offending mod on BOTH Luau and QuickJS.
+    // 3. Memory exhaustion traps cleanly and disables only the offending mod.
     for (runtime, file, alloc_body, ok_body) in [
         (
             "luau",
             "main.luau",
             "local big\nfunction on_config_changed(_) big = buffer.create(10 * 1024 * 1024) end",
             "function on_config_changed(k) storage.set(k, 'alive') end",
-        ),
-        (
-            "js",
-            "main.js",
-            "let big;\nfunction onConfigChanged(_) { big = new Uint8Array(10 * 1024 * 1024); }",
-            "function onConfigChanged(k) { nvforever.storage.set(k, 'alive'); }",
         ),
     ] {
         let bad_dir = tempfile::tempdir().unwrap();
@@ -717,17 +653,12 @@ function-prefix = "Mix_"
         assert_eq!(h.snapshot()["good-mem"].storage["ping"], b"alive");
     }
 
-    // 4. Deterministic RNG (random.next_u32 / math.random / Math.random) matches across reloads.
+    // 4. Deterministic RNG (random.next_u32 / math.random) matches across reloads.
     for (runtime, file, rng_body) in [
         (
             "luau",
             "main.luau",
             "function on_config_changed(k) storage.set(k, tostring(random.next_u32()) .. ':' .. tostring(math.random())) end",
-        ),
-        (
-            "js",
-            "main.js",
-            "function onConfigChanged(k) { nvforever.storage.set(k, String(nvforever.random.nextU32()) + ':' + String(Math.random())); }",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -766,19 +697,13 @@ function-prefix = "Mix_"
         assert_eq!(h3.snapshot()["rng-det"].storage["r2"], r2);
     }
 
-    // 5. Permission enforcement + forged plain-object handle rejection on BOTH Luau and QuickJS.
+    // 5. Permission enforcement + forged plain-object handle rejection.
     for (runtime, file, denied_body, forged_body) in [
         (
             "luau",
             "main.luau",
             "function on_init() globals.set(100, 1) end",
             "function on_init() mod_scope.release_handle({ token = 1, kind = 'light' }) end",
-        ),
-        (
-            "js",
-            "main.js",
-            "function onInit() { nvforever.globals.set(100, 1); }",
-            "function onInit() { nvforever.modScope.releaseHandle({ token: 1, kind: 'light' }); }",
         ),
     ] {
         let dir = tempfile::tempdir().unwrap();

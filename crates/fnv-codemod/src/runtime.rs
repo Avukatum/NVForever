@@ -599,10 +599,8 @@ impl Host {
         );
         let (component, cache_hit) = match &self.cache {
             Some(cache) => cache.compile(self.engine, bytes)?,
-            None => match source.script_language() {
-                Some(lang) => (script_host::component(self.engine, lang)?, false),
-                None => (Component::new(self.engine, bytes)?, false),
-            },
+            None if source.scripts().is_some() => (script_host::component(self.engine)?, false),
+            None => (Component::new(self.engine, bytes)?, false),
         };
         let is_script_host = source.scripts().is_some();
         // Trusted bundled script hosts import the unified 0.2 world and gate 0.2
