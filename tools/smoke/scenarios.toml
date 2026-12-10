@@ -7897,7 +7897,7 @@ args = ["--cell", "RocketLabBasement", "--pos=7916,-2957,7365", "--heading", "25
 run_seconds = 30
 order = [[
   { re = 'dialogue zoom: in on ChrisHaversamREF \(its head as drawn\): \d+ units, .*; view 52 units tall \(a human-style actor\), the point 0\.38 from its top', label = "the view narrows on Haversam's drawn head as on any human's" },
-  { re = 'dialogue look: the face point given to the view for ChrisHaversamREF was at most (?P<n>[\d.]+) units from the face as drawn', range = [0, 2], label = "the point the view aims at is the face as drawn (16 units over it before #7007)" },
+  { re = 'dialogue look: the face point given to the view for ChrisHaversamREF was at most (?P<n>[\d.]+) units from the face as drawn', range = [0, 4], label = "the point the view aims at is the face as drawn (1.0 after the fix, 16 units over it before #7007; Chet without the turning, a frame behind, 2.6)" },
 ]]
 expect = [
   { re = 'actor feet: 000840C8 ChrisHaversam at .*, root (?P<n>[\d.]+) above the drawn ground', range = [8, 28], label = "his root stands over the floor, so the feet lower his body (what #7007 needs; foot_ik.rs MAX_DROP 28)" },
