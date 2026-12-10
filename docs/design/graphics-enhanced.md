@@ -5732,8 +5732,8 @@ Community Shaders code was read or used (the clean-room rule of #1503).
   perspective blend in display values too and should behave alike [hypothesis: the
   aerial's sun lobe not worked through]. The hairline shade still multiplies the finished
   pixel, its fog included, as before. No smoke scenario covers the linear interior fog:
-  `physical-skin-fog-screen` and `physical-skin-fog` stand outdoors under a weather the
-  master file carries (DLC01PittWthrBasic01), used only for its thick near fog (23 % at
+  `physical-skin-fog-screen` and `physical-skin-fog` stand outdoors under a weather
+  FalloutNV.esm carries (DLC01PittWthrBasic01), used only for its thick near fog (23 % at
   1,000 units; under the dust storm's 1 % their stills showed no difference [observed]),
   by the code under the aerial perspective LUT [hypothesis]. Run on 2026-12-10 (RTX 5070
   Ti, 1280x720) with Sunny turned to the camera, at 600 units, inside the blur's reach,
