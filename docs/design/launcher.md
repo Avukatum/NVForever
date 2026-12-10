@@ -225,7 +225,7 @@ in the dropdown and kept across updates; `[Launcher] Theme=custom:<name>`. While
   KDE's kdialog first on KDE, else zenity, then the other, then yad), and opens a path box
   (`src/path_box.rs`) only when none of them is installed or the one started fails; macOS goes
   straight to the box [design]. zenity's and yad's options are from their own `--help`
-  [observed: `zenity --help-file-selection`, `yad --help-file`]; kdialog's
+  [observed: `zenity --help-file-selection` and `--help-general`, `yad --help-file`, `--help-general` and `--help-all`]; kdialog's
   (`--getopenfilename`, `--getexistingdirectory`, `--title`) are [hypothesis] (not installed
   where this was written). Exit 0 with a path is a pick, 1 a cancel, and for yad 252 too (Escape
   or the window closed) [documented: zenity's help, "Exit Codes"; yad(1), "EXIT STATUS"];
