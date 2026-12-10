@@ -8,6 +8,11 @@ engine does the merge itself, inside its own virtual file system (#1526): point 
 instance and a profile, and the profile's enabled mods' loose files are read as if they sat in
 `Data`, the overwrite folder last, and the profile's `plugins.txt` decides the load order.
 
+The `[documented: MO2 …]` citations in this page name MO2's source code, read as documentation
+when it was written; that is not a precedent (docs/spec-notes/mod-organizer-profile.md, "Not a
+precedent for new notes"). New MO2 facts cite MO2's public documentation or are `[observed]` on
+a running MO2.
+
 The instance and the profile stay MO2's: installing mods, ordering them and ticking plugins is
 still done in MO2 (on Windows, or in a Windows install shared with a Linux one). NVForever
 only reads the profile. Nothing is written into the game folder or into MO2's folders.
