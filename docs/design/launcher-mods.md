@@ -31,7 +31,9 @@ come from MO2; its code does not. Only this page changes.
   - Mod: a tick box and the mod's name.
   - Type: read from the mod's files (data, game-root or both), or `linked` for a folder
     added in place. Mod Organizer 2's own `meta.ini` at the top of a folder is not a
-    game-root file.
+    game-root file, and it is not counted in conflicts either. A folder with no plugin, no
+    archive and no file below a folder the game reads in `Data` (`meshes`, `sound`,
+    `interface`, `nvse` and the like) is marked "no game files".
   - Tags: the mod's own labels, kept in a launcher-side file that follows a
     renamed mod.
   - Conflicts: how many other mods this one wins and loses files against.
