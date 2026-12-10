@@ -27,9 +27,9 @@ name: ci
 on:
   push:
     branches: [main]
-    # Not for docs/ and *.md alone, except a *.md under tools/ (a tool's input; later
+    # Not for docs/ and *.md alone, except tools/*.md and the host notice (later
     # patterns override earlier ones).
-    paths: ["**", "!docs/**", "!**/*.md", "tools/**/*.md"]
+    paths: ["**", "!docs/**", "!**/*.md", "tools/**/*.md", "crates/fnv-codemod/assets/SCRIPT-HOST-NOTICES.md"]
   pull_request:
   workflow_dispatch:
 
