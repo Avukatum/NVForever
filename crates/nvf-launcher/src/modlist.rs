@@ -27,23 +27,40 @@ pub fn new_mod_position(rows: usize, below: Option<usize>) -> usize {
     below.map_or(rows, |i| i.saturating_add(1).min(rows))
 }
 
-/// What a folder holds, for the line under its name.
+/// The folders a mod puts below `Data` whose files the game (or a script extender) reads loose
+/// [design: the installer's list, used for "does this hold game files" and "where is the mod's
+/// root"]. It is wider than the engine's file-system list: `config`, `uio` and `plugins` are
+/// taken to hold files the extenders read [hypothesis].
+pub const DATA_FOLDERS: &[&str] = &[
+    "meshes", "textures", "sound", "music", "video", "menus", "interface", "scripts", "facegen", "shaders", "lodsettings", "trees", "materials", "distantlod", "lsdata", "nvse", "config", "uio", "plugins",
+];
+
+/// `name` is one of [`DATA_FOLDERS`], without regard to case.
+pub fn is_data_folder(name: &str) -> bool {
+    DATA_FOLDERS.iter().any(|n| n.eq_ignore_ascii_case(name))
+}
+
+/// A plugin or an archive: a file the game loads from the top of `Data`.
+pub fn is_plugin_or_archive(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
+    l.ends_with(".esm") || l.ends_with(".esp") || l.ends_with(".bsa") || l.ends_with(".ba2")
+}
+
+/// What a folder holds, for the line under its name. `files` are Data-relative keys
+/// (`mod_file_keys`). A folder holds game files when it has a plugin or an archive, or a file
+/// below one of [`DATA_FOLDERS`]; a sound-only, interface-only or NVSE-only mod is not "no game
+/// files".
 pub fn folder_kind(files: &[String]) -> &'static str {
     if files.is_empty() {
         return "empty";
     }
-    let plugin = files.iter().any(|f| {
-        let n = f.rsplit(['/', '\\']).next().unwrap_or(f);
-        let n = n.to_ascii_lowercase();
-        n.ends_with(".esm") || n.ends_with(".esp")
+    let game = files.iter().any(|f| {
+        let mut parts = f.split(['/', '\\']);
+        let first = parts.next().unwrap_or(f);
+        let last = f.rsplit(['/', '\\']).next().unwrap_or(f);
+        is_plugin_or_archive(last) || (parts.next().is_some() && is_data_folder(first))
     });
-    let mesh = files.iter().any(|f| f.to_ascii_lowercase().contains("meshes/"));
-    let texture = files.iter().any(|f| f.to_ascii_lowercase().contains("textures/"));
-    if !plugin && !mesh && !texture {
-        "no game files"
-    } else {
-        ""
-    }
+    if game { "" } else { "no game files" }
 }
 
 /// What a mod's folder holds for the game: `data` for files the game reads below `Data`,
@@ -550,6 +567,14 @@ mod tests {
         assert_eq!(folder_kind(&[]), "empty");
         assert_eq!(folder_kind(&["readme.txt".into()]), "no game files");
         assert_eq!(folder_kind(&["meshes/a.nif".into()]), "");
+        // Mods with no plugin, mesh or texture still hold game files.
+        assert_eq!(folder_kind(&["sound/fx/gun.wav".into()]), "");
+        assert_eq!(folder_kind(&["menus/prefabs/a.xml".into()]), "");
+        assert_eq!(folder_kind(&["nvse/plugins/thing.dll".into()]), "");
+        assert_eq!(folder_kind(&["Archive - Main.bsa".into()]), "");
+        // A readme in a folder named like one, or a loose file with such a name, does not.
+        assert_eq!(folder_kind(&["docs/readme.txt".into(), "sound".into()]), "no game files");
+        assert_eq!(folder_kind(&["fomod/moduleconfig.xml".into()]), "no game files");
     }
 
     #[test]

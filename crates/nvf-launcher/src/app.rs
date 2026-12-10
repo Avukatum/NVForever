@@ -2202,7 +2202,10 @@ fn mod_file_keys(folder: &Path) -> Vec<String> {
             }
             let Ok(rel) = path.strip_prefix(&root) else { continue };
             let key = rel.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-            if !key.is_empty() {
+            // MO2's record of the mod at its top (`meta.ini`) is not a file for the game, so two
+            // mods installed by MO2 do not conflict over it [observed: an MO2-installed mod's
+            // folder holds one, docs/spec-notes/ext-jg-nif-camera.md]. One deeper down is kept.
+            if !key.is_empty() && !crate::modlist::is_mo2_meta(&key) {
                 out.push(key);
             }
         }
@@ -9140,6 +9143,20 @@ fn preview(body: &str, open: bool) -> (&str, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mo2s_meta_ini_at_the_top_is_not_a_mod_file() {
+        let t = std::env::temp_dir().join(format!("nvf-app-metaini-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(t.join("sound").join("fx")).unwrap();
+        std::fs::create_dir_all(t.join("fomod")).unwrap();
+        std::fs::write(t.join("meta.ini"), "[General]\n").unwrap();
+        std::fs::write(t.join("sound").join("fx").join("meta.ini"), "").unwrap();
+        std::fs::write(t.join("fomod").join("info.xml"), "").unwrap();
+        std::fs::write(t.join("readme.txt"), "").unwrap();
+        assert_eq!(mod_file_keys(&t), ["fomod/info.xml", "readme.txt", "sound/fx/meta.ini"]);
+        std::fs::remove_dir_all(&t).ok();
+    }
 
     #[test]
     fn a_dot_folder_in_the_mods_folder_is_not_searched_for_mods() {
