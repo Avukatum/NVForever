@@ -4027,11 +4027,12 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
     rig.pipboy_clip = pipboy.as_ref().map(|(c, _)| (c.path.clone(), c.clip.clone()));
     let covered = special.covers();
     // Once per idle that covers the rig with the weapon holstered: where the weapon hangs.
-    let idle_serial = special.cur.as_ref().filter(|_| covered && !f.hands.in_hand && rig.weapon_node.is_some()).map(|c| c.serial);
-    if let Some(serial) = idle_serial.filter(|s| rig.idle_weapon_logged != Some(*s)) {
+    let idle_serial = special.cur.as_ref().filter(|_| covered && !f.hands.in_hand).map(|c| c.serial);
+    if let (Some(serial), Some(n)) = (idle_serial.filter(|s| rig.idle_weapon_logged != Some(*s)), rig.weapon_node) {
         rig.idle_weapon_logged = Some(serial);
         let on = rig.weapon_parent.and_then(|b| skel.names.get(b).cloned().flatten()).unwrap_or_default();
-        let place = if rig.holstered_weapon.is_some() { "at the holster clip's place" } else { "at its bind transform" };
+        let rest = rig.animator.rest_pose(n);
+        let place = if rest.is_some() && rest == rig.holstered_weapon { "at the holster clip's place" } else { "at its bind transform" };
         info!("player {:?} rig: during an idle, the holstered weapon hangs from {on} {place}", rig.view);
     }
     let a = &mut rig.animator;
