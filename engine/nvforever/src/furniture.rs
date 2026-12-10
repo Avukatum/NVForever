@@ -563,6 +563,9 @@ pub struct OnFurniture {
     /// The actor's parent's place in game space (its own transform is relative to it).
     origin: Vec3,
     stay_left: Option<f32>,
+    /// Where in its loop the stay clip started (`fnv_actor::furniture::stay_offset`):
+    /// the actor's own place when it was put on at once, 0 after a getting-on clip.
+    stay_offset: f32,
 }
 
 /// Drawn actors not yet told to sit.
@@ -712,6 +715,13 @@ pub fn drive_actors(
                 } else {
                     (Stage::Approach(Approach::new(from, Frame { pos: plan.entry.pos, heading: plan.entry.heading })), None)
                 };
+                // Put on at once, no getting-on clip ends on the loop's first pose: the
+                // loop starts at the actor's own place, so two actors drawn on like
+                // furniture in one frame do not lean in step (#7148).
+                let stay_offset = if at_once { furn::stay_offset(rig.reference) } else { 0.0 };
+                if let Some(c) = plan.stay.as_ref().filter(|_| at_once) {
+                    info!("furniture: {:08X} starts its {} loop {:.0}% in (on at once)", rig.reference, c.name, stay_offset * 100.0);
+                }
                 // Its body is the furniture's now: a conversation turns only its head.
                 commands.entity(e).remove::<SitRefused>().insert(crate::dialogue_look::BodyHeld).insert(OnFurniture {
                     plan,
@@ -724,6 +734,7 @@ pub fn drive_actors(
                     exit_frame: None,
                     origin,
                     stay_left: sit.stay,
+                    stay_offset,
                 });
             }
             Err(why) => {
@@ -830,10 +841,7 @@ pub fn drive_actors(
                     }
                     Phase::On => {
                         on.pose = Some(match &on.stay {
-                            Some(stay) => {
-                                let len = stay.clip.length().max(1e-3);
-                                (stay.clone(), (usage.t / len).fract())
-                            }
+                            Some(stay) => (stay.clone(), furn::stay_phase(usage.t, stay.clip.length(), on.stay_offset)),
                             // No loop for this furniture: the getting-on clip's last pose.
                             None => (on.get_on.clone(), 0.999),
                         });
@@ -1195,7 +1203,7 @@ mod tests {
             let usage = Use::begin(FormId(plan.furniture), FormId(plan.base), ENTRY, 0.0);
             let on = OnFurniture {
                 plan, who: Who { reference: ACTOR.0, base: rig.base, female: false }, stage: Stage::Using(usage),
-                pose: None, get_on: bound.clone(), stay: Some(bound), get_off: None, exit_frame: None, origin: ORIGIN, stay_left: None,
+                pose: None, get_on: bound.clone(), stay: Some(bound), get_off: None, exit_frame: None, origin: ORIGIN, stay_left: None, stay_offset: 0.0,
             };
             let parent = app.world_mut().spawn(Transform::from_translation(ORIGIN)).id();
             let entity = app.world_mut().spawn((rig, Transform::default(), ChildOf(parent), on)).id();

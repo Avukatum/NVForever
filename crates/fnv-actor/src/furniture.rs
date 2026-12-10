@@ -690,9 +690,64 @@ impl Use {
     }
 }
 
+/// Where in its loop (0-1) an actor's stay clip starts when it is put on its furniture
+/// at once, with no getting-on clip to end on the loop's first pose (a cell drawn with
+/// the actor already on it): its own place, from its reference, so that two actors put
+/// on like furniture in the same frame do not play the same loop in step [design: #7148,
+/// the Atomic Wrangler's two barkeepers, both put back on their BarKeep in one frame, leaned
+/// on the bar in lockstep for minutes; whether the original offsets them is observer check
+/// `observer-checks/7148-barkeeper-idles.md`]. The same reference always gets the same
+/// place (a reload looks the same).
+pub fn stay_offset(actor_ref: u32) -> f32 {
+    // A 32-bit mix (every input bit reaches every output bit), so neighbouring
+    // references (0x0010D8E6 and 0x0010D8E8) land far apart.
+    let mut x = actor_ref.wrapping_add(0x9E37_79B9);
+    x = (x ^ (x >> 16)).wrapping_mul(0x85EB_CA6B);
+    x = (x ^ (x >> 13)).wrapping_mul(0xC2B2_AE35);
+    x ^= x >> 16;
+    (x >> 8) as f32 / (1u32 << 24) as f32
+}
+
+/// The place (0-1) in a stay loop of `len` seconds, `t` seconds after the actor got on,
+/// for a loop started `offset` ([`stay_offset`]) of the way in.
+pub fn stay_phase(t: f32, len: f32, offset: f32) -> f32 {
+    let p = (t.max(0.0) / len.max(1e-3) + offset).fract();
+    if p.is_finite() { p } else { 0.0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_actors_put_on_at_once_start_their_loops_apart() {
+        // The Atomic Wrangler's barkeepers (#7148): neighbouring references.
+        let (a, b) = (stay_offset(0x0010_D8E6), stay_offset(0x0010_D8E8));
+        let apart = (a - b).abs().min(1.0 - (a - b).abs());
+        assert!(apart >= 0.1, "{a} {b}");
+        // The same actor, the same place; always within the loop.
+        assert_eq!(stay_offset(0x0010_D8E6), a);
+        let mut seen = std::collections::BTreeSet::new();
+        for r in 0x0010_D800..0x0010_D900u32 {
+            let o = stay_offset(r);
+            assert!((0.0..1.0).contains(&o));
+            seen.insert((o * 10.0) as u32);
+        }
+        // Spread over the loop, not bunched.
+        assert_eq!(seen.len(), 10);
+    }
+
+    #[test]
+    fn the_stay_phase_loops_from_the_offset() {
+        assert_eq!(stay_phase(0.0, 4.0, 0.0), 0.0);
+        assert!((stay_phase(1.0, 4.0, 0.0) - 0.25).abs() < 1e-6);
+        assert!((stay_phase(1.0, 4.0, 0.5) - 0.75).abs() < 1e-6);
+        assert!((stay_phase(3.0, 4.0, 0.5) - 0.25).abs() < 1e-6);
+        // Two actors on the same clip at the same time stay the offset apart.
+        let (a, b) = (stay_phase(7.3, 4.0, 0.1), stay_phase(7.3, 4.0, 0.6));
+        assert!(((a - b).abs() - 0.5).abs() < 1e-5);
+        assert_eq!(stay_phase(1.0, 0.0, f32::NAN), 0.0);
+    }
 
     fn user(state: u8, marker_id: u8) -> User {
         User {

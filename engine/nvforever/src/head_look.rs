@@ -42,7 +42,7 @@ use crate::limbs::ActorRig;
 use crate::locomotion::Dying;
 use crate::ragdoll::Corpse;
 use bevy::prelude::*;
-use fnv_actor::head_look::{choose, limited_leaning, shares, sided, wrap, yaw_limit, yaw_pitch, Ease, Seen, Target, KEEP_RADIUS};
+use fnv_actor::head_look::{choose, leaning_yaw_limit, limited_leaning, shares, sided, wrap, yaw_limit, yaw_pitch, Ease, Seen, Target, KEEP_RADIUS};
 use fnv_sim::FormId;
 use nvf_play::combat::{is_dead, Combat};
 use nvf_play::player::Player;
@@ -146,6 +146,8 @@ pub struct HeadLook {
     /// Per bone of the chain: the local rotation the animation gave it and the one
     /// written over it last frame ([`animated_rotation`]).
     written: [Option<(Quat, Quat)>; MAX_CHAIN],
+    /// The log has said that a lean narrows this actor's turn (once per actor).
+    lean_noted: bool,
 }
 
 impl HeadLook {
@@ -453,6 +455,7 @@ fn attach(
             distance: 0.0,
             aim: None,
             written: [None; MAX_CHAIN],
+            lean_noted: false,
         });
     }
 }
@@ -638,6 +641,17 @@ pub(crate) fn track(
                 let yaw = sided(s.yaw, look.side);
                 look.side = Some(yaw);
                 let to = limited_leaning((yaw, s.pitch), h.yaw_limit, lean);
+                let narrowed = leaning_yaw_limit(h.yaw_limit, lean);
+                if !look.lean_noted && narrowed < h.yaw_limit.abs() - 1e-3 {
+                    look.lean_noted = true;
+                    info!(
+                        "head tracking: {:08X} leans {:.0}° from upright: its head turns at most {:.0}° to the side (of {:.0}°)",
+                        rig.reference,
+                        lean.abs().to_degrees(),
+                        narrowed.to_degrees(),
+                        h.yaw_limit.abs().to_degrees()
+                    );
+                }
                 (wrap(to.0 - from.0), to.1 - from.1)
             }
             None => {
