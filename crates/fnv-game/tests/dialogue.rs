@@ -2773,13 +2773,46 @@ fn leaving_cuts_the_line_without_its_end_script() {
     assert_eq!(out(&g), 1.0);
     assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::LineEnded { cut: true, .. })));
     assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::DialogueEnded { reason: "left", .. })));
-    // An actor that is gone ends it as well.
+    // An actor that is gone ends it as well: between lines at once (with a line being said,
+    // after it: `a_speaker_killed_by_its_own_line_finishes_the_line_with_its_end_script`).
     let mut h = game(&f);
     h.start_dialogue(actor(), None).unwrap();
+    listen(&mut h);
+    assert!(h.dialogue.as_ref().is_some_and(|c| c.line.is_none() && !c.choices.is_empty()));
     h.extra.entry(actor()).or_default().dead = true;
     h.tick();
     assert!(h.dialogue.is_none());
+    assert!(h.events.iter().any(|e| matches!(e.kind, EventKind::DialogueEnded { reason: "actor_gone", .. })));
     assert!(h.start_dialogue(actor(), None).is_err());
+}
+
+/// Issue #7220: a line whose begin script kills its own speaker (Benny's in the Tops
+/// suite, INFO 0x0014785A, `BennyREF.KillActor`) is still said to its end and its end
+/// script runs (there it is the only thing that lets the scene's blackout lift); then the
+/// conversation ends, with no choices or follow-up for the dead actor. Disabled the same.
+#[test]
+fn a_speaker_killed_by_its_own_line_finishes_the_line_with_its_end_script() {
+    let f = fixture();
+    for disabled in [false, true] {
+        let mut g = game(&f);
+        // The greeting's begin script ran (TestOut 1); the speaker goes as it starts.
+        g.start_dialogue(actor(), None).unwrap();
+        assert_eq!(out(&g), 1.0);
+        if disabled {
+            g.world.set_enabled(actor(), false).unwrap();
+        } else {
+            g.extra.entry(actor()).or_default().dead = true;
+        }
+        g.tick();
+        let ctx = if disabled { "disabled" } else { "killed" };
+        assert!(g.dialogue.as_ref().is_some_and(|c| c.line.is_some()), "{ctx}: the line goes on being said");
+        listen(&mut g);
+        assert!(g.dialogue.is_none(), "{ctx}: the conversation ends after the line");
+        assert_eq!(out(&g), 2.0, "{ctx}: the line's end script ran");
+        assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::LineEnded { cut: false, .. })), "{ctx}: the line was not cut");
+        assert!(!g.events.iter().any(|e| matches!(e.kind, EventKind::ChoicesOffered { .. })), "{ctx}: nothing offered to a speaker that is gone");
+        assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::DialogueEnded { reason: "actor_gone", .. })), "{ctx}");
+    }
 }
 
 #[test]
