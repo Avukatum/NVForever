@@ -2862,6 +2862,7 @@ fn hold_breath_asked(hold_breath: bool, scope_on: bool, shift_held: bool, breath
 /// go. In god mode nothing is paid.
 fn hold_breath(
     time: Res<Time>,
+    state: Res<State<crate::PlayState>>,
     tweaks: Res<TweakSettings>,
     keys: Res<ButtonInput<KeyCode>>,
     control: crate::bindings::ControlInput,
@@ -2877,7 +2878,10 @@ fn hold_breath(
         control.pressed(crate::bindings::Control::Activate),
     );
     let mut held = asked;
-    if asked && !crate::combat::god_mode() && tweaks.breath_ap > 0.0 {
+    // Nothing is paid while a menu holds game logic: its frames still carry seconds under
+    // `--menu-pause living` (`crate::pause::game_logic_held`, issue #7009).
+    let held_logic = crate::pause::game_logic_held_in(*state.get(), script.as_deref());
+    if asked && !held_logic && !crate::combat::god_mode() && tweaks.breath_ap > 0.0 {
         if let (Some(rt), Some(mut sim)) = (script.as_deref_mut().and_then(|s| s.rt.as_mut()), sim) {
             let cost = f64::from(tweaks.breath_ap * time.delta_secs());
             held = crate::script::with_world(rt, &mut sim, |rt| {
