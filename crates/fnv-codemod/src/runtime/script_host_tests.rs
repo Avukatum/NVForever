@@ -405,7 +405,9 @@ fn package_source_admits_luau_aliases_and_rejects_js_bypass() {
         let mut pkg = Package::open(dir.path()).unwrap();
         fs::write(dir.path().join("main.js"), "function onInit() {}\n").unwrap();
         pkg.manifest.scripts = vec!["main.js".to_string()];
-        let err = script_host::PackageSource::read(&pkg, None).unwrap_err();
+        let err = script_host::PackageSource::read(&pkg, None)
+            .err()
+            .expect("JavaScript payload must be rejected");
         assert!(err.to_string().contains(".lua"), "{runtime} bypass: {err:#}");
     }
 }
