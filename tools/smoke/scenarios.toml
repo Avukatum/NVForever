@@ -40998,9 +40998,9 @@ expect = [
   { re = 'test aid: script MoveTo\("SunnyRef", "player", \[0\.0, 300\.0, 0\.0\]\)(?!:)', count = 1, label = "Sunny is put 300 units north of the player, split" },
   { re = 'test aid: script MoveTo\("SunnyRef", "player", \[0\.0, 800\.0, 0\.0\]\)(?!:)', count = 1, label = "Sunny is put 800 units north of the player, split" },
   { re = 'test aid: script MoveTo\("SunnyRef", "player", \[0\.0, 1500\.0, 0\.0\]\)(?!:)', count = 1, label = "Sunny is put 1,500 units north of the player, split" },
-  { re = 'test aid: screenshot .*skin_fog_screen_300\.png', label = "the still at 300 units is saved, split" },
-  { re = 'test aid: screenshot .*skin_fog_screen_800\.png', label = "the still at 800 units is saved, split" },
-  { re = 'test aid: screenshot .*skin_fog_screen_1500\.png', label = "the still at 1,500 units is saved, split" },
+  { re = 'test aid: screenshot .*skin_fog_screen_300\.png', label = "the still at 300 units is taken, split" },
+  { re = 'test aid: screenshot .*skin_fog_screen_800\.png', label = "the still at 800 units is taken, split" },
+  { re = 'test aid: screenshot .*skin_fog_screen_1500\.png', label = "the still at 1,500 units is taken, split" },
 ]
 forbid = [
   { re = 'test aid: script (Call|MoveTo)\(.*\): \S', label = "no placement step failed (SetRestrained, MoveTo), split" },
@@ -41029,9 +41029,9 @@ expect = [
   { re = 'test aid: script MoveTo\("SunnyRef", "player", \[0\.0, 300\.0, 0\.0\]\)(?!:)', count = 1, label = "Sunny is put 300 units north of the player, multisampled" },
   { re = 'test aid: script MoveTo\("SunnyRef", "player", \[0\.0, 800\.0, 0\.0\]\)(?!:)', count = 1, label = "Sunny is put 800 units north of the player, multisampled" },
   { re = 'test aid: script MoveTo\("SunnyRef", "player", \[0\.0, 1500\.0, 0\.0\]\)(?!:)', count = 1, label = "Sunny is put 1,500 units north of the player, multisampled" },
-  { re = 'test aid: screenshot .*skin_fog_300\.png', label = "the still at 300 units is saved, multisampled" },
-  { re = 'test aid: screenshot .*skin_fog_800\.png', label = "the still at 800 units is saved, multisampled" },
-  { re = 'test aid: screenshot .*skin_fog_1500\.png', label = "the still at 1,500 units is saved, multisampled" },
+  { re = 'test aid: screenshot .*skin_fog_300\.png', label = "the still at 300 units is taken, multisampled" },
+  { re = 'test aid: screenshot .*skin_fog_800\.png', label = "the still at 800 units is taken, multisampled" },
+  { re = 'test aid: screenshot .*skin_fog_1500\.png', label = "the still at 1,500 units is taken, multisampled" },
 ]
 forbid = [
   { re = 'test aid: script (Call|MoveTo)\(.*\): \S', label = "no placement step failed (SetRestrained, MoveTo), multisampled" },

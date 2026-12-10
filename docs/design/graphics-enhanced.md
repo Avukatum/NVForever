@@ -5709,12 +5709,12 @@ Community Shaders code was read or used (the clean-room rule of #1503).
   transmittance + in-scatter). Under Physical lighting, which the split needs, that LUT
   takes the game fog's place outdoors whenever it is made (physical_aerial.rs
   `update_physical_aerial`: not indoors, an atmospheric fog, the LUT ready;
-  physical_aerial_hook.rs puts its call ahead of the game fog's) [hypothesis: read from
+  physical_aerial_hook.rs compiles its call in place of the game fog's) [hypothesis: read from
   the code, not run], so the split's skin is normally fogged exactly indoors and out. The
   fog blended in display values (fog.rs `GAME_FOG`, outdoors where the LUT is not there)
   is concave in the colour, so there the blurred skin comes out darker than the fog of
   the blurred colour by the gap between them: fog share 0.3, fog display value 0.75, two
-  taps at half weight with whole colours 0.01 and 1 and no specular light give 0.459
+  taps at half weight with whole colours 0.01 and 1 and no specular light give 0.460
   against 0.513, about 10 % darker in linear light, and a 2:1 step between the taps
   under 1 %. The desert haze and the display-value aerial perspective blend in display
   values too and should behave alike [hypothesis: the aerial's sun lobe not worked

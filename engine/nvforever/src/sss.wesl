@@ -89,7 +89,7 @@ const NVF_MARK_STRAND: f32 = 0.4;
 //   display values (outdoors without the LUT, fog.rs `GAME_FOG`) is concave in the colour,
 //   so there blur(f(W)) lies below f(blur(W)): skin under the blur comes out darker by
 //   that gap. Fog share 0.3, fog
-//   display value 0.75, two taps at half weight of W 0.01 and 1, S 0: 0.459 against
+//   display value 0.75, two taps at half weight of W 0.01 and 1, S 0: 0.460 against
 //   0.513, about 10 % darker in linear light; taps of W 0.25 and 0.5 (a 2:1 step), the
 //   same fog, under 1 %. The desert haze and the display-value aerial perspective blend in
 //   display values too and behave alike [hypothesis: the aerial's sun lobe not worked

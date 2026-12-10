@@ -714,7 +714,7 @@ mod tests {
     /// blur: each tap is fogged before the blur, so the pass draws the blur of the fogged
     /// colours, which that fog, concave in the colour, puts below the fog of the blurred
     /// colour (Jensen's inequality) [design]. The worked example of sss.wesl's note: fog share 0.3, fog display value
-    /// 0.75, two taps at half weight of whole colour 0.01 and 1, no specular light: 0.459
+    /// 0.75, two taps at half weight of whole colour 0.01 and 1, no specular light: 0.460
     /// against 0.513, under 11 % darker; a 2:1 step between the taps stays within 1 %.
     #[test]
     fn display_fog_under_the_blur_is_the_blur_of_the_fogged_colours() {
