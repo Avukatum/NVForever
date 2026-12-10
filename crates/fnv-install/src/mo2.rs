@@ -1,6 +1,10 @@
 //! Starts from Mod Organizer 2: its profile's plugins, not NVForever's own list
 //! (owner request 2026-10-18; docs/mod-organizer-2.md).
 //!
+//! The `[documented: MO2 …]` facts in this module were read from MO2's source code. They are
+//! not a precedent: new MO2 facts cite MO2's public documentation or are observed on a
+//! running MO2 (docs/spec-notes/mod-organizer-profile.md, its opening note; #7235).
+//!
 //! Mod Organizer 2 (MO2) starts a program with its file system hook, usvfs, injected
 //! [documented: MO2 source, `OrganizerCore::beforeRun`/`fileMapping`]. The hook shows the
 //! program the game's `Data` folder with the active mods' files merged into it, and puts
@@ -356,8 +360,9 @@ impl Layout {
 
     /// The files' roots, lowest precedence first, as usvfs merges them over `Data`: the
     /// enabled mods from the lowest priority up, then the overwrite folder on top
-    /// [documented: MO2 `Profile::doWriteModlist` writes the highest priority first;
-    /// observed: the owner's profile]. Mods whose folder is absent are skipped (a list can
+    /// [documented: MO2 `Profile::doWriteModlist` writes the highest priority first (read
+    /// from MO2's source before #7235; new facts cite MO2's public docs, see
+    /// docs/spec-notes/mod-organizer-profile.md); observed: the owner's profile]. Mods whose folder is absent are skipped (a list can
     /// outlive a deleted mod).
     pub fn mod_roots(&self) -> Vec<PathBuf> {
         let modlist = std::fs::read_to_string(self.profile.join("modlist.txt")).unwrap_or_default();

@@ -1,5 +1,12 @@
 # Spec note: a Mod Organizer 2 instance and profile
 
+> **Not a precedent for new notes** (umbrella #7235, 2026-12-10). The sources listed below
+> are MO2's source code, read as documentation when this note was written. New facts about
+> MO2, here or in any other note, cite MO2's public documentation (the MO2 wiki on GitHub,
+> the STEP "Guide:Mod Organizer") or are `[observed]` on a running MO2; MO2's source is not
+> read for them. This note's existing facts stand until a public source or an observation
+> replaces each one.
+
 Clean-room description in plain language of the files NVForever reads when it merges a Mod
 Organizer 2 profile itself (#1526). Confidence tags: **[documented]** cites a public source,
 **[observed]** was checked on this host, **[hypothesis]** needs verification.
