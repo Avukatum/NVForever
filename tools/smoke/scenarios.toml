@@ -19471,7 +19471,7 @@ expect = [
 ]
 order = [[
   "vats mode: AP regeneration held",
-  "pipboy: down",
+  "menu: close",
   "vats mode: AP regeneration goes on",
 ]]
 
