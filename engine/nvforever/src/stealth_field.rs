@@ -153,7 +153,7 @@ pub(crate) fn apply(
                     continue;
                 }
                 let Ok(mut handle) = meshes.get_mut(e) else { continue };
-                if field.wrap(e, &mut handle.0, &mut materials) { fresh += 1; }
+                if field.wrap(e, &mut handle.0, &mut *materials) { fresh += 1; }
             }
         }
         if !field.on {
