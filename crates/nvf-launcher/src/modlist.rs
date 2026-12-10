@@ -389,6 +389,52 @@ pub fn append_log(path: &Path, line: &str) -> Result<(), String> {
     writeln!(file, "{line}").map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Each plugin's mod index, in list order: its place among the plugins that load (on, and not
+/// `left_out`: missing, unreadable or left out for its masters), counted from 0, which is the first byte of the form IDs it adds.
+/// `None` for a plugin that does not load, and for one past the 255th: 0xFE is the last index a
+/// plugin can get, since IDs starting FF are the forms made at run time (the mod index is a
+/// loaded form ID's top byte: docs/spec-notes/esm.md "FormIDs and load order",
+/// ext-forms.md §3; loading more than 255 plugins is #1758). `active` and `left_out` are the
+/// same length as the list.
+pub fn load_indices(active: &[bool], left_out: &[bool]) -> Vec<Option<u8>> {
+    let mut next: usize = 0;
+    active
+        .iter()
+        .enumerate()
+        .map(|(i, &on)| {
+            if !on || left_out.get(i).copied().unwrap_or(false) {
+                return None;
+            }
+            let here = next;
+            next += 1;
+            u8::try_from(here).ok().filter(|&b| b <= 0xFE)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod load_index_tests {
+    use super::load_indices;
+
+    #[test]
+    fn only_plugins_that_load_take_an_index() {
+        let active = [true, false, true, true];
+        let left_out = [false, false, true, false];
+        // The off plugin and the one left out for its masters have none; the others count on.
+        assert_eq!(load_indices(&active, &left_out), [Some(0), None, None, Some(1)]);
+    }
+
+    #[test]
+    fn past_the_last_index_there_is_none() {
+        let active = vec![true; 257];
+        let left_out = vec![false; 257];
+        let got = load_indices(&active, &left_out);
+        assert_eq!(got[254], Some(0xFE));
+        assert_eq!(got[255], None);
+        assert_eq!(got[256], None);
+    }
+}
+
 #[cfg(test)]
 mod master_check_tests {
     use super::{check_masters, plugins_left_out, MasterCheck, MasterProblem};
