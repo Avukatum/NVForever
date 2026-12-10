@@ -12,14 +12,13 @@ runtime = "script-host"
 scripts = ["main.lua"]
 ```
 
-Write UTF-8 Luau/Lua (`.luau` / `.lua`) or ES2023+ JavaScript (`.js` / `.mjs`) scripts.
-Set `runtime = "luau"` for Luau, `runtime = "js"` for QuickJS, or `runtime = "script-host"`
-to select the bundled host automatically from the script extensions (mixing Luau and
-JavaScript files in one package is not allowed). List additional scripts in the order they
-should load. Use forward slashes for paths within the package. A package can list 32 scripts
-with up to 128 KiB per file and 512 KiB total. IDE type declarations ship alongside the
-bundled hosts (`crates/fnv-codemod/assets/nvforever.d.luau` and `nvforever.d.ts`), and
-`fnvtool codemod init <id> --runtime luau|js` scaffolds a starter project with them.
+Write UTF-8 Luau/Lua (`.luau` / `.lua`) scripts. Set `runtime = "luau"`, or
+`runtime = "script-host"` to select the bundled host automatically from the script
+extensions. List additional scripts in the order they should load. Use forward
+slashes for paths within the package. A package can list 32 scripts with up to
+128 KiB per file and 512 KiB total. IDE type declarations ship alongside the
+bundled host (`crates/fnv-codemod/assets/nvforever.d.luau`), and
+`fnvtool codemod init` with `--runtime luau` scaffolds a starter project with them.
 
 1. Run `fnvtool codemod check <folder>` to check manifest fields and compile
    Lua syntax in the bundled component.
@@ -60,10 +59,7 @@ Luau runs in sandbox mode (`table`, `string`, `math`, `bit32`, `utf8`, `buffer`,
 `ipairs`, `next`, `pcall`, `xpcall`, `select`, `unpack`, `assert`, `error`, `type`, `typeof`,
 `tostring`, `tonumber`) with `math.random` routed through the mod's deterministic host RNG
 and wall-clock/OS/I/O globals removed. Use `random.next_u32()` or `random.next_f32()` for
-the mod's deterministic random stream. JavaScript mods (`runtime = "js"`) run on QuickJS
-with `globalThis.nvforever` (camelCase mirrors of the same modules, plus `nvforever.modScope`
-under `api = "0.2"`), deterministic `Math.random()`, and lifecycle callbacks `onInit`,
-`onEvent`, `onCall`, `onHook`, and `onConfigChanged`.
+the mod's deterministic random stream.
 
 ## Host bindings and permissions
 

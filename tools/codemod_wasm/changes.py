@@ -4,7 +4,7 @@ import sys
 
 def relevant(path):
     exact = {'.github/workflows/ci.yml', '.cargo/config', '.cargo/config.toml', 'rust-toolchain', 'rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', 'deny.toml'}
-    prefixes = ('tools/codemod_wasm/', 'crates/fnv-codemod/js-host/', 'crates/fnv-codemod/luau-host/',
+    prefixes = ('tools/codemod_wasm/', 'crates/fnv-codemod/luau-host/',
                 'crates/fnv-codemod/tests/fixtures/', 'crates/fnv-codemod/assets/',
                 'crates/nvforever-codemod/', 'schemas/codemod/')
     example_guest = path.startswith('examples/codemods/') and (path.endswith(('.rs', '.wasm', '.wit')) or path.rsplit('/', 1)[-1] in ('Cargo.toml', 'Cargo.lock'))

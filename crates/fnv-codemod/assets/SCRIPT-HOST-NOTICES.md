@@ -1,10 +1,9 @@
 # Bundled Script Host Notices
 
-NVForever ships two unified `wasm32-wasip2` script-host components serving both
+NVForever ships one unified `wasm32-wasip2` script-host component serving both
 `api = "0.1"` and `api = "0.2"` code mods:
 
 - `luau_host.wasm`: corresponding source: [the Luau Script Host guest](../luau-host/) (`mlua 0.12.3`, `luau0-src 0.24.1+luau748`, `wit-bindgen 0.64.0`)
-- `js_host.wasm`: corresponding source: [the QuickJS Script Host guest](../js-host/) (`rquickjs 0.15.0`, `rquickjs-sys 0.15.0`, `wit-bindgen 0.64.0`)
 
 Each guest package's `Cargo.lock` pins its exact dependency tree. This file records third-party notices for components in the locked host dependency
 graphs and candidate toolchain runtime inputs. The exact linked contents and
@@ -67,60 +66,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## QuickJS / quickjs-ng (`rquickjs-sys 0.15.0`)
-
-```text
-MIT License
-
-Copyright (c) 2017-2021 Fabrice Bellard
-Copyright (c) 2017-2021 Charlie Gordon
-Copyright (c) 2023-2026 Ben Noordhuis and quickjs-ng contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
-of the Software, and to permit persons to whom the Software is furnished to do
-so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## rquickjs-0.15.0, rquickjs-core-0.15.0, rquickjs-macro-0.15.0
-
-```text
-MIT License
-
-Copyright (c) 2020-2026 K. <kayo@illumium.org> and Mees Delzenne
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
-of the Software, and to permit persons to whom the Software is furnished to do
-so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ## wit-bindgen-0.64.0 and Supporting Rust Crates (`bitflags`, `bstr`, `cfg-if`, `either`, `hashbrown`, `memchr`, `num-traits`, `parking_lot`, `rustc-hash`, `smallvec`)
 
 Licensed under MIT OR Apache-2.0 (see [Apache-2.0](../../nvforever-codemod/LICENSE-APACHE) and [MIT](../../nvforever-codemod/LICENSE-MIT)).
@@ -128,7 +73,7 @@ Licensed under MIT OR Apache-2.0 (see [Apache-2.0](../../nvforever-codemod/LICEN
 
 ## foldhash 0.2.0
 
-The locked QuickJS host dependency graph includes `foldhash 0.2.0` (Zlib). Its source notice follows.
+The locked Luau host dependency graph includes `foldhash 0.2.0` (Zlib). Its source notice follows.
 
 ```text
 Copyright (c) 2024 Orson Peters

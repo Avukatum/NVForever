@@ -21,7 +21,7 @@ license_inputs = load('license_inputs')
 
 class Controls(unittest.TestCase):
     def test_paths_trigger_guests_toolchain_fixtures_and_workflow(self):
-        for path in ['crates/fnv-codemod/js-host/src/lib.rs', 'crates/nvforever-codemod/wit-v02/world.wit',
+        for path in ['crates/fnv-codemod/luau-host/src/lib.rs', 'crates/nvforever-codemod/wit-v02/world.wit',
                      'crates/fnv-codemod/tests/fixtures/new/Cargo.lock', 'new/guest.wasm', 'rust-toolchain.toml',
                      '.github/workflows/ci.yml', 'tools/codemod_wasm/build.sh', 'examples/codemods/cape/test-component.wasm']:
             self.assertTrue(changes.relevant(path), path)
@@ -31,12 +31,14 @@ class Controls(unittest.TestCase):
     def test_rename_out_of_watched_directory_is_a_deletion(self):
         workflow = (HERE.parent.parent/'.github/workflows/ci.yml').read_text(encoding='utf-8')
         self.assertIn('git diff --no-renames --name-only -z "$base" HEAD', workflow)
+        self.assertIn('needs: [changes, core, engine, engine-game-tests, engine-play-tests, engine-clippy, windows-clippy, tools]', workflow)
+        self.assertNotIn('codemod-wasm', workflow.split('needs: [changes, core')[1].split('\n')[0])
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             def git(*args):
                 return subprocess.check_output(['git', '-C', str(root), *args], stderr=subprocess.DEVNULL)
             git('init', '-q')
-            watched = root/'crates/fnv-codemod/js-host/src/guest.rs'
+            watched = root/'crates/fnv-codemod/luau-host/src/guest.rs'
             watched.parent.mkdir(parents=True)
             watched.write_text('guest source\n', encoding='utf-8')
             git('add', '.')
@@ -46,7 +48,7 @@ class Controls(unittest.TestCase):
             watched.rename(moved)
             git('add', '-A')
             paths = git('diff', '--cached', '--no-renames', '--name-only', '-z').decode().split('\0')
-            self.assertIn('crates/fnv-codemod/js-host/src/guest.rs', paths)
+            self.assertIn('crates/fnv-codemod/luau-host/src/guest.rs', paths)
             self.assertTrue(any(changes.relevant(path) for path in paths))
 
     @unittest.skipUnless(shutil.which('bash'), 'bash required for shell control')
@@ -88,26 +90,26 @@ class Controls(unittest.TestCase):
     def test_verifier_end_to_end_success_drift_and_unknown_fixture(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            tracked = 'crates/fnv-codemod/assets/js_host.wasm'
+            tracked = 'crates/fnv-codemod/assets/luau_host.wasm'
             for path, content in {
                 tracked: b'good-wasm',
                 'crates/fnv-codemod/assets/SCRIPT-HOST-NOTICES.md': b'foldhash\nlicense\nexception',
-                'crates/fnv-codemod/js-host/Cargo.lock': ('[[package]]\nname="foldhash"\nversion="0.2.0"\nchecksum="' + verify.FOLDHASH_ARCHIVE_SHA + '"\n').encode(),
+                'crates/fnv-codemod/luau-host/Cargo.lock': ('[[package]]\nname="foldhash"\nversion="0.2.0"\nchecksum="' + verify.FOLDHASH_ARCHIVE_SHA + '"\n').encode(),
                 'tools/codemod_wasm/llvm-exception.txt': b'exception',
                 'crates/fnv-codemod/assets/script-host-licenses/wasi-LICENSE-APACHE-LLVM': b'linked license',
-                'output/js_host.wasm': b'good-wasm', 'fold-license': b'license',
+                'output/luau_host.wasm': b'good-wasm', 'fold-license': b'license',
             }.items():
                 dest = root/path
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(content)
             args = ['verify.py', '--built', str(root/'output'), '--foldhash-license', str(root/'fold-license'), '--report', str(root/'report.json')]
-            with patch.object(verify, 'ROOT', root), patch.object(verify, 'ARTIFACTS', {'js_host.wasm': tracked}), \
+            with patch.object(verify, 'ROOT', root), patch.object(verify, 'ARTIFACTS', {'luau_host.wasm': tracked}), \
                  patch.object(verify, 'FOLDHASH_LICENSE_SHA', verify.sha(b'license')), patch.object(verify, 'LLVM_EXCEPTION_SHA', verify.sha(b'exception')), \
                  patch.object(sys, 'argv', args), patch.object(verify.subprocess, 'check_output', return_value=tracked.encode()+b'\0'):
                 self.assertEqual(verify.main(), 0)
-                (root/'output/js_host.wasm').write_bytes(b'drift')
+                (root/'output/luau_host.wasm').write_bytes(b'drift')
                 self.assertEqual(verify.main(), 1)
-                (root/'output/js_host.wasm').write_bytes(b'good-wasm')
+                (root/'output/luau_host.wasm').write_bytes(b'good-wasm')
                 with patch.object(verify.subprocess, 'check_output', return_value=tracked.encode()+b'\0crates/fnv-codemod/tests/fixtures/new/unknown.wasm\0'):
                     self.assertEqual(verify.main(), 1)
 

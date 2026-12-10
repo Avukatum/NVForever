@@ -2,8 +2,8 @@
 
 **Status: approved by the owner 2026-11-02 (#1398), with every §17 recommendation taken;
 revised the same day after the review on #1399 (fuel limits, bone overrides, authoring
-tools, script host).** §17 records the rulings and the one
-open decision (item 8, not needed before M5). Implementation follows in phases
+tools, script host).** §17 records the rulings (item 8 ruled 2026-12-10: Luau is the
+script-host language). Implementation follows in phases
 (§16), each on its own issue and branch.
 
 ## 1. Goal
@@ -800,14 +800,14 @@ another reload. The console lists time from the last completed script frame.
   (new functions, new event kinds, new hooks) are minor releases. Changing or removing
   anything is a major release.
 - **Deliberate `0.1` + `0.2` compatibility window [design].** The host accepts both
-  `api = "0.1"` and `api = "0.2"` for `runtime = "wasm"`, `runtime = "luau"`,
-  `runtime = "js"`, and `runtime = "script-host"`.
+  `api = "0.1"` and `api = "0.2"` for `runtime = "wasm"`, `runtime = "luau"`, and
+  `runtime = "script-host"`.
   `0.1` WIT and compiled `.wasm` compatibility stays frozen byte for byte
   (`schemas/codemod/wit/world.wit` and the SDK's `wit/`) and keeps its own linker,
   preflight policy and legacy `storage.remove` shim. `0.2` is a separate package root
   (`schemas/codemod/wit-v02/`) that includes the `0.1` worlds unchanged, with its own linker.
-  Both `0.1` and `0.2` script mods run on two unified bundled `wasm32-wasip2` script hosts
-  (`assets/luau_host.wasm` for `.luau`/`.lua` and `assets/js_host.wasm` for `.js`/`.mjs`),
+  Both `0.1` and `0.2` script mods run on the unified bundled `wasm32-wasip2` Luau
+  script host (`assets/luau_host.wasm` for `.luau`/`.lua`),
   strictly gating `0.2` APIs on `codemod.api-version()`. Neither version falls back to the
   other at load. See [code-mods-0.2.md](code-mods-0.2.md) for the `0.2` contract,
   capabilities, layered modifiers, owned handles and the `runtime_forms_v1` save envelope.
@@ -815,6 +815,9 @@ another reload. The console lists time from the last completed script frame.
   events and hooks are delivered only to mods whose API version knows them. The host keeps
   one binding per supported minor version [hypothesis: to confirm how wasmtime's bindgen
   handles linking older worlds; M1 checks it].
+- **API stability [design]:** APIs `0.2` and `0.3` are unstable until a named
+  release freezes them. Mods built against them may need changes between
+  releases; only `0.1` carries the frozen compatibility window above.
 - Deprecations stay for one major version and log once per mod.
 
 ## 12. SDK and authoring
@@ -839,8 +842,8 @@ Most Fallout: New Vegas modders come from GECK and xNVSE script, not Rust (revie
 #1399). NVForever ships one prebuilt code mod, the **script host**. It embeds an
 interpreter and runs the script files in an author's code mod folder.
 
-- **Manifest:** the author's mod names a script runtime (`runtime = "luau"`,
-  `runtime = "js"`, or `runtime = "script-host"` with extension-based dispatch) and its
+- **Manifest:** the author's mod names a script runtime (`runtime = "luau"` or
+  `runtime = "script-host"`, both selecting the bundled Luau host) and its
   script files. Each script mod is its own instance of the host component, with its own
   id, permissions, storage and limits.
 - **Permissions:** the engine links the trusted bundled interpreter's shared imports.
@@ -854,11 +857,11 @@ interpreter and runs the script files in an author's code mod folder.
   the interpreter's work.
 - **Scope:** events, hooks, quests, UI and config, the bulk of gameplay mods. Heavy
   per-frame work (cape physics) stays in Rust.
-- **Languages:** NVForever ships two sandboxed, deterministic `wasm32-wasip2` script hosts:
-  **Luau** (`assets/luau_host.wasm`, built on `mlua` + vendored Luau for `.luau`/`.lua`) and
-  **QuickJS** (`assets/js_host.wasm`, built on `rquickjs` for ES2023+ `.js`/`.mjs`). Both
-  hosts serve `api = "0.1"` and `api = "0.2"` manifests with strict API-version gating and
-  ship IDE declaration files (`nvforever.d.luau` and `nvforever.d.ts`). See
+- **Language:** NVForever ships one sandboxed, deterministic `wasm32-wasip2`
+  script host: **Luau** (`assets/luau_host.wasm`, built on `mlua` + vendored Luau
+  for `.luau`/`.lua`). It serves `api = "0.1"` and `api = "0.2"` manifests with
+  strict API-version gating and ships the IDE declaration file
+  (`nvforever.d.luau`). See
   [Script Host authoring](../codemods/script-host.md) for the supported features and
   author workflow.
 - **Phase:** M5, after the API has settled, so the host's bindings are written once.
@@ -930,7 +933,7 @@ M1 does not depend on the extender work. M2 shares the registry-by-name change w
 extender Phase 1/2, so whichever comes first builds it. M3's events are as complete as
 the dispatcher's firing points are at the time.
 
-## 17. Owner decisions (items 1-7 ruled 2026-11-02, item 8 open)
+## 17. Owner decisions (items 1-7 ruled 2026-11-02, item 8 ruled 2026-12-10)
 
 The owner took the recommendation on items 1-7. Item 3 had no recommendation, so the
 list the spec already proposed (§8.7) stands.
@@ -962,12 +965,15 @@ list the spec already proposed (§8.7) stands.
    builds it.
 7. **No native-DLL tier is planned.** Revisit only when a real mod cannot be done in
    WebAssembly.
-8. **Script host language** (§12.1). *Open, added 2026-11-02 after the review on #1399.*
-   - **Lua** (proposed in the review): small, widely known, easy to embed and to compile
-     to WebAssembly.
-   - **GECK/xNVSE-style script**, built from NVForever's own compiler (extender-compat
-     Phase 1) for WebAssembly: the language these modders already write. It depends on
-     the compiler being finished.
+8. **Script host language** (§12.1). *Ruled 2026-12-10 (owner).*
+   - **Luau is the script-host language.** The bundled Luau host serves both
+     `runtime = "luau"` and the `runtime = "script-host"` alias for `.lua`/`.luau`
+     scripts. It was the language proposed in the review on #1399: small, widely
+     known, easy to embed and to compile to WebAssembly.
+   - The GECK/xNVSE-style script option (built from NVForever's own compiler,
+     extender-compat Phase 1) was not taken; it depends on the compiler being
+     finished. A JavaScript/QuickJS host was also built and has been removed;
+     JavaScript is not a supported script-host language.
 
    A related option: expose hooks to ESP scripts the way extender event handlers are,
    which serves the same modders without a host. Not needed before M5.

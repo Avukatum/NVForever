@@ -9,7 +9,6 @@ import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 ARTIFACTS = {
-    'js_host.wasm': 'crates/fnv-codemod/assets/js_host.wasm',
     'luau_host.wasm': 'crates/fnv-codemod/assets/luau_host.wasm',
     'scope_fixture.wasm': 'crates/fnv-codemod/tests/fixtures/rust-sdk-v02/scope_fixture.wasm',
 }
@@ -63,7 +62,7 @@ def main():
         linked = ROOT/'crates/fnv-codemod/assets/script-host-licenses/wasi-LICENSE-APACHE-LLVM'
         report['notice_checks'] = check_notice(
             (ROOT/'crates/fnv-codemod/assets/SCRIPT-HOST-NOTICES.md').read_bytes(),
-            (ROOT/'crates/fnv-codemod/js-host/Cargo.lock').read_text(encoding='utf-8'),
+            (ROOT/'crates/fnv-codemod/luau-host/Cargo.lock').read_text(encoding='utf-8'),
             args.foldhash_license.read_bytes(),
             (ROOT/'tools/codemod_wasm/llvm-exception.txt').read_bytes(),
             linked.read_bytes() if linked.is_file() else b'')
