@@ -319,8 +319,9 @@ pub struct App {
     /// The open path box (off Windows, where there is no file picker) and what it is for.
     path_box: Option<PathBox<PathFor>>,
     /// The desktop's file dialog while one is open (off Windows, `system_dialog.rs`), on a thread
-    /// of its own, with the path box to open instead when no dialog could be shown.
-    path_dialog: Option<(std::thread::JoinHandle<system_dialog::Answer>, PathBox<PathFor>)>,
+    /// of its own, with the path box to open instead when no dialog could be shown. Dropping it
+    /// (the launcher closing) closes the dialog program too.
+    path_dialog: Option<(system_dialog::Dialog, PathBox<PathFor>)>,
     /// The Downloads tab's archives, from the home's `downloads` folder.
     downloads_list: Option<Vec<(String, u64)>>,
     /// The download the Downloads tab is asking to remove.
@@ -5780,10 +5781,10 @@ impl App {
         let start = Some(PathBuf::from(ask.text.trim())).filter(|p| p.is_absolute());
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
         let commands = system_dialog::dialog_commands(ask.kind, &ask.title, start.as_deref(), &desktop);
-        match std::thread::Builder::new().name("file-dialog".into()).spawn(move || system_dialog::run(&commands)) {
-            Ok(thread) => {
+        match system_dialog::Dialog::start(commands) {
+            Ok(dialog) => {
                 self.path_box = None;
-                self.path_dialog = Some((thread, ask));
+                self.path_dialog = Some((dialog, ask));
             }
             Err(_) => self.path_box = Some(ask),
         }
@@ -5792,12 +5793,12 @@ impl App {
     /// The file dialog's answer once it is in, and the path box while one is open: either answer
     /// runs what the picker's answer runs on Windows.
     fn path_box_window(&mut self, ctx: &egui::Context) {
-        if let Some((thread, _)) = &self.path_dialog {
-            if !thread.is_finished() {
+        if let Some((dialog, _)) = &self.path_dialog {
+            if !dialog.is_finished() {
                 // Nothing else wakes the window when the dialog closes.
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
-            } else if let Some((thread, ask)) = self.path_dialog.take() {
-                match thread.join().unwrap_or(system_dialog::Answer::Failed) {
+            } else if let Some((dialog, ask)) = self.path_dialog.take() {
+                match dialog.answer() {
                     system_dialog::Answer::Picked(path) => self.path_answer(ask.purpose, path),
                     system_dialog::Answer::Cancelled => {}
                     system_dialog::Answer::Failed => self.path_box = Some(ask),

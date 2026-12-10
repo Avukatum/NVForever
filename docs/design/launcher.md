@@ -227,7 +227,10 @@ in the dropdown and kept across updates; `[Launcher] Theme=custom:<name>`. While
   straight to the box [design]. zenity's and yad's options are from their own `--help`
   [observed: `zenity --help-file-selection`, `yad --help-file`]; kdialog's
   (`--getopenfilename`, `--getexistingdirectory`, `--title`) are [hypothesis] (not installed
-  where this was written). In the path box the path is typed or pasted (`~` is the home folder),
+  where this was written). Exit 0 with a path is a pick, 1 a cancel, and for yad 252 too (Escape
+  or the window closed) [documented: zenity's help, "Exit Codes"; yad(1), "EXIT STATUS"];
+  kdialog's codes are [hypothesis]. A dialog still open when the launcher closes is closed
+  with it [design]. In the path box the path is typed or pasted (`~` is the home folder),
   checked, and taken as a pick would be. The buttons: the Mods page's Install mod…; the Tools
   tab's Add a tool…, a row's Locate… and the tool editor's Locate…; the NVForever.ini card's
   Choose… beside Game program; and the Game folder page's Browse… (the game folder) and Choose
