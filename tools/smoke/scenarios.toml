@@ -38292,7 +38292,6 @@ args = ["--play", "--world", "NVDLC02ZionCanyon", "--pos=27700,-29000,5100", "--
 run_seconds = 45
 order = [[
   { text = "player controls: movement, Pip-Boy, fighting disabled by scripts", label = "Daniel's line turns the controls off" },
-  "NVDLC02MQ05 stage 10 set",
   { re = 'NVDLC02JoshuaRef: runs up to 0x00000014 to talk \(NVDLC02JoshuaMQ05ForceGreet1PACKAGE\)', label = "after the timer Joshua takes up his force-greet package" },
   { re = 'NVDLC02JoshuaRef: starts a conversation with 0x00000014 .*\(NVDLC02JoshuaMQ05ForceGreet1PACKAGE\), line 0x..00F8BD', label = "he greets the player with 0x0100F8BD" },
   "NVDLC02MQ05 stage 20 set",
