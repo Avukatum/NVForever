@@ -220,8 +220,14 @@ in the dropdown and kept across updates; `[Launcher] Theme=custom:<name>`. While
   saved but the news cache, and nothing is run. An update adds two more (the release's
   `SHA256SUMS.txt` and its archive, `https://` only), only when the player presses Update now;
   the archive is saved in the cache and run only after its checksum matched.
-- Off Windows, where it has no file picker, every button that opens one on Windows opens a
-  path box instead (`src/path_box.rs`): the path is typed or pasted (`~` is the home folder),
+- Off Windows, where it has no file picker library, every button that opens one on Windows starts
+  the desktop's own file dialog as an outside program on a thread of its own (`src/system_dialog.rs`;
+  KDE's kdialog first on KDE, else zenity, then the other, then yad), and opens a path box
+  (`src/path_box.rs`) only when none of them is installed or the one started fails; macOS goes
+  straight to the box [design]. zenity's and yad's options are from their own `--help`
+  [observed: `zenity --help-file-selection`, `yad --help-file`]; kdialog's
+  (`--getopenfilename`, `--getexistingdirectory`, `--title`) are [hypothesis] (not installed
+  where this was written). In the path box the path is typed or pasted (`~` is the home folder),
   checked, and taken as a pick would be. The buttons: the Mods page's Install mod…; the Tools
   tab's Add a tool…, a row's Locate… and the tool editor's Locate…; the NVForever.ini card's
   Choose… beside Game program; and the Game folder page's Browse… (the game folder) and Choose
