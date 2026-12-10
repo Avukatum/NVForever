@@ -38359,8 +38359,8 @@ expect = [
 
 [[scenario]]
 name = "fp-sights-reinforced-leather-pads"
-source = "#5839 (player report): with Leather Armor, Reinforced worn, aiming the 9mm Pistol down its sights showed a brown leather piece filling the bottom of the view. Its model mark2leather.nif keeps the right sleeve as partition 5 of Armor:0, beside both shoulder pads (5000, 3000) and torso (0); the arms rig drew none of Armor:0 (no right sleeve) and the third-person body kept all of it, sleeve and pads, in front of the eye with the body in first person on (first_person::limb_in_other_shape: the arms now draw that shape's partition 5 alone)"
-note = "the player wears Leather Armor, Reinforced (0x001264FE) in Goodsprings with the 9mm Pistol (0x000E3778, the report's gun) down its sights from 6 s; frames at 9 and 10 s: the pistol, the right forearm sleeved in leather to the glove, no shoulder pad in the view"
+source = "#5839 (player report): with Leather Armor, Reinforced worn, aiming the 9mm Pistol down its sights showed a brown leather piece filling the bottom of the view. Its model mark2leather.nif keeps the right sleeve as partition 5 of Armor:0, beside both shoulder pads (5000, 3000) and torso (0); the arms rig drew none of Armor:0 (no right sleeve) and the third-person body kept all of it, sleeve and pads, in front of the eye with the body in first person on (first_person::limb_in_other_shape: the arms now draw that shape's partition 5 alone). The log says whether the body in first person is on"
+note = "the player wears Leather Armor, Reinforced (0x001264FE) in Goodsprings with the 9mm Pistol (0x000E3778, the report's gun) down its sights from 6 s; frames at 9 and 10 s: the rear sight and, under it across the bottom middle, the two leather-gloved hands on the grip (LeatherArmorGloveR/L), no shoulder pad. The same frame with plain Leather Armor shows the same gloves the same way (2026-12-10): the brown piece of the report is most likely the gloves (observer check 5839-reinforced-leather-first-person-sleeve)"
 areas = ["actors", "player-body"]
 paths = ["crates/fnv-actor/src/first_person.rs", "engine/nvforever/src/player_body.rs"]
 env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "001264FE,000E3778", NVF_PLAY_TEST_CONTROL = "3:weapon,6:aim", NVF_PLAY_TEST_SHOTS = "9:fp_sights_reinforced_leather.png,10:fp_sights_reinforced_leather_b.png" }
@@ -38377,7 +38377,7 @@ expect = [
 [[scenario]]
 name = "fp-sights-reinforced-leather-pads-body"
 source = "#5839 (player report), as fp-sights-reinforced-leather-pads with the body in first person on (--first-person-body): the third-person body keeps Armor:0's shoulder pads and torso, its right sleeve (partition 5) goes to the arms rig, so no sleeve of the body's own aiming arm comes up in front of the eye"
-note = "the player wears Leather Armor, Reinforced (0x001264FE) in Goodsprings with the 9mm Pistol (0x000E3778) down its sights from 6 s, the body in first person on; frames at 9 and 10 s: the pistol and the sleeved right forearm, no leather piece across the bottom of the view"
+note = "the player wears Leather Armor, Reinforced (0x001264FE) in Goodsprings with the 9mm Pistol (0x000E3778) down its sights from 6 s, the body in first person on; frames at 9 and 10 s: the same as with the body off, the gloved hands under the rear sight and nothing of the body's shoulders or arms"
 areas = ["actors", "player-body"]
 paths = ["crates/fnv-actor/src/first_person.rs", "engine/nvforever/src/player_body.rs"]
 env = { RUST_LOG = "info,nvforever::player_body=debug", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_EQUIP = "001264FE,000E3778", NVF_PLAY_TEST_CONTROL = "3:weapon,6:aim", NVF_PLAY_TEST_SHOTS = "9:fp_sights_reinforced_leather_body.png,10:fp_sights_reinforced_leather_body_b.png" }
