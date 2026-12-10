@@ -71,10 +71,7 @@ home's `logs/` folder. See [Windows launch console](../spec-notes/windows-launch
   default, 55; it is the launcher's own key, not a row of the
   NVForever.ini card). Above the list: the profile switch, Save, Apply (after a confirm),
   Refresh and a menu with Open mods folder… and Profiles…; under the lists: Install mod…,
-  Add staged mod… and Catch new files (the last two not built yet). Off Windows every button
-  that opens a file picker there (Install mod…, Add a tool…, a tool's Locate…, Browse… for the
-  game folder, the game program's Choose…) opens a path box instead: the path is typed or
-  pasted (`~` is the home folder), checked, and taken as a pick would be [design]. Ctrl+F focuses the search
+  Add staged mod… and Catch new files (the last two not built yet). Ctrl+F focuses the search
   box, and the list beside it filters All, On, Off, Conflicts and Has plugin. Drag a row
   anywhere but its box to move it, with a gold line where it lands. The tabs are **Plugins**
   (NVForever's own `plugins.txt`: turn a plugin on and off with the box or a click on the name;
@@ -223,6 +220,12 @@ in the dropdown and kept across updates; `[Launcher] Theme=custom:<name>`. While
   saved but the news cache, and nothing is run. An update adds two more (the release's
   `SHA256SUMS.txt` and its archive, `https://` only), only when the player presses Update now;
   the archive is saved in the cache and run only after its checksum matched.
+- Off Windows, where it has no file picker, every button that opens one on Windows opens a
+  path box instead (`src/path_box.rs`): the path is typed or pasted (`~` is the home folder),
+  checked, and taken as a pick would be. The buttons: the Mods page's Install mod…; the Tools
+  tab's Add a tool…, a row's Locate… and the tool editor's Locate…; the NVForever.ini card's
+  Choose… beside Game program; and the Game folder page's Browse… (the game folder) and Choose
+  the game program… [design].
 - Opens only `https://` pages in the browser (`launch::open_url`): the news, release and
   update links come from the network, and the system's opener would also run a program, a
   `\\host\share` path or a `file:` link; only URL characters pass (no spaces, quotes,

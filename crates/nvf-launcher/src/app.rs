@@ -635,12 +635,13 @@ enum ModAct {
     Backup,
 }
 
-/// What a click on a Tools tab row asked for. Applied after the rows are drawn.
 /// What the path box's answer is for: the action a picked file would have run on Windows.
 enum PathFor {
     InstallMod,
     AddTool,
-    LocateTool(usize),
+    /// A tool row's Locate…: its row and its stored path, so a row removed or edited while the
+    /// box is open drops the answer instead of moving another tool (as `tool_ask` does).
+    LocateTool(usize, String),
     /// The tool editor's Program box.
     ToolEditPath,
     /// The NVForever.ini card's Game program box.
@@ -651,6 +652,7 @@ enum PathFor {
     LauncherExe,
 }
 
+/// What a click on a Tools tab row asked for. Applied after the rows are drawn.
 enum ToolAct {
     Run(usize),
     Locate(usize),
@@ -1886,7 +1888,7 @@ fn manual_nodes(ui: &mut egui::Ui, node: &mut crate::fomod::ManFile, prefix: &st
     }
 }
 
-fn fit_to_screen(ctx: &egui::Context) -> Vec2 {
+pub(crate) fn fit_to_screen(ctx: &egui::Context) -> Vec2 {
     let size = ctx.viewport_rect().size();
     Vec2::new((size.x - 32.0).max(280.0), (size.y - 32.0).max(200.0))
 }
@@ -4383,8 +4385,9 @@ impl App {
                     if ui.add_enabled(found, egui::Button::new("Run")).on_hover_text("Starts the program with the arguments on its row.").clicked() {
                         act = Some(ToolAct::Run(index));
                     }
-                    let hover = if cfg!(windows) { "Pick where the program is now." } else { "Type the path where the program is now." };
-                    if !found && ui.button("Locate…").on_hover_text(hover).clicked() {
+                    let locate = if found { None } else { Some(ui.button("Locate…")) };
+                    let locate = if cfg!(windows) { locate } else { locate.map(|b| b.on_hover_text("Type the path where the program is now.")) };
+                    if locate.is_some_and(|b| b.clicked()) {
                         act = Some(ToolAct::Locate(index));
                     }
                     if ui.button("Edit…").clicked() {
@@ -4415,7 +4418,8 @@ impl App {
                         self.set_tool_path(index, &path);
                     }
                 } else {
-                    self.path_box = Some(PathBox::new("Locate the tool", PathKind::File, PathFor::LocateTool(index)));
+                    let stored = self.tools.get(index).map(|t| t.path.trim().to_string()).unwrap_or_default();
+                    self.path_box = Some(PathBox::new("Locate the tool", PathKind::File, PathFor::LocateTool(index, stored)));
                 }
             }
             Some(ToolAct::Edit(index)) => self.begin_tool_edit(index),
@@ -5766,7 +5770,11 @@ impl App {
                 match done.purpose {
                     PathFor::InstallMod => self.begin_install(path),
                     PathFor::AddTool => self.add_tool(&path),
-                    PathFor::LocateTool(index) => self.set_tool_path(index, &path),
+                    PathFor::LocateTool(index, stored) => {
+                        if self.tools.get(index).is_some_and(|t| t.path.trim() == stored) {
+                            self.set_tool_path(index, &path);
+                        }
+                    }
                     PathFor::ToolEditPath => {
                         let game_root = self.game().map(|g| g.root);
                         self.tool_edit_path = tools::stored_path(&path, game_root.as_deref());

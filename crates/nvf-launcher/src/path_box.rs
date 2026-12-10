@@ -37,7 +37,7 @@ fn check_with_home(text: &str, kind: PathKind, home: Option<&Path>) -> Result<Pa
         _ => PathBuf::from(text),
     };
     if !path.is_absolute() {
-        return Err("That is not a full path: start it at the top folder, such as /home/….".into());
+        return Err("That is not a full path: start it with / (or ~ for your home folder).".into());
     }
     let Ok(meta) = std::fs::metadata(&path) else {
         return Err("That path was not found.".into());
@@ -93,6 +93,7 @@ impl<T> PathBox<T> {
             .collapsible(false)
             .resizable(false)
             .constrain(true)
+            .max_size(crate::app::fit_to_screen(ctx))
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .open(&mut open)
             .show(ctx, |ui| {
