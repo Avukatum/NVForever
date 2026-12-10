@@ -331,11 +331,25 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             zero
         }
         "getnilodlevel" => XVal::Num(g.other.jg7.lod_level.unwrap_or(-1) as f64),
-        // `on`: per plugin, the plugin of the calling script's form (its reference or
-        // quest) [documented: ToggleDisableSaves, "stored on a per-mod basis"; hypothesis:
-        // the form's load-order index names the mod]. Loading a save clears it.
+        // `on`: per mod, the plugin whose script calls it [documented: ToggleDisableSaves,
+        // "stored on a per-mod basis"]. The owner is the calling script's plugin (the one
+        // whose code made this call, `Game::other::plugin`), by its load-order index — not
+        // the reference the script runs on, which a key-handler or main-loop callback has
+        // none of (#7229: JAM's bullet time runs ToggleDisableSaves from a key handler and a
+        // main-loop callback, neither with a quest or self_ref, so the old reference-based
+        // owner keyed both to 0xFF and the block never cleared). The console and a query have
+        // no plugin, so they keep the reference-based key (its load-order byte, else 0xFF).
+        // Loading a save clears it.
         "toggledisablesaves" => {
-            let owner = ctx.quest.or(ctx.self_ref).map_or(0xFF, |f| (f.0 >> 24) as u8);
+            let owner = if g.other.plugin.is_empty() {
+                ctx.quest.or(ctx.self_ref).map_or(0xFF, |f| (f.0 >> 24) as u8)
+            } else {
+                g.data
+                    .load_order
+                    .iter()
+                    .position(|l| l.eq_ignore_ascii_case(&g.other.plugin))
+                    .map_or(0xFF, |i| i as u8)
+            };
             if num(args, 0, 0.0) != 0.0 {
                 g.other.jg7.saves_disabled_by.insert(owner);
             } else {
@@ -591,3 +605,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
 #[cfg(test)]
 #[path = "w6d8_yield_timer_tests.rs"]
 mod w6d8_yield_timer_tests;
+
+#[cfg(test)]
+#[path = "w6d8_toggle_disable_saves_tests.rs"]
+mod w6d8_toggle_disable_saves_tests;
