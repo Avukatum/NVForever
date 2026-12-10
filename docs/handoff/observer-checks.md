@@ -4370,3 +4370,18 @@ capture setup, so every part of a check that needs an interior is still open.
      started), (b) after his greeting (VMS16 at stage 10), (c) after leaving and coming
      back in through the door. Record any GuardTrespass line, weapon draw and attack.
      The smoke scenario `ringo-gas-station-owned` is the same set-up in NVForever.
+
+## Added 2026-12-09 (Tab at a line's own choices, #7006)
+
+298. **What does Tab do at a line's own choices when every Goodbye offered runs a
+     script?** (P2; #7006, `docs/spec-notes/dialogue.md` §5 GOODBYE,
+     `docs/design/dialogue-play.md` §2.) On a new game, at VCG01 stage 115 Doc Mitchell
+     gives the Pip-Boy and the jumpsuit (INFO 0x001057E4, then 0x001057E5 or 0x001057E6)
+     and offers VCG01DocMitchellTopic083, 084 and 085; all three lead to his farewell
+     0x001057E7, whose begin script makes his front door usable again
+     (`GSDocMitchellHouseIntDoorREF.SetDestroyed 0`). Press Tab (and, separately, the
+     Pip-Boy key) at those choices and say whether the menu stays, a choice is taken
+     (which), or the conversation ends; if it ends, whether the front door can then be
+     used. Also Tab at one of the psych test's answers (Doc's chair, VCG01 stage 80).
+     Ours [design]: Tab is refused at a line's own choices unless a Goodbye that only
+     leaves is offered; the player chooses, so the farewell's scripts run.
