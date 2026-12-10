@@ -882,7 +882,7 @@ mod tests {
         // Each folded or overflow map keeps its own format and the shared flip flag.
         assert_eq!(w[4], 0b10 | 0b11 << 2 | 0b10 << 4 | 0b11 << 6);
         let reverse = DetailQuadrant { base_two_component: true, overlays: vec![(5, Some(6), false), (8, Some(9), true)], folded: 1, flip_y: false, ..q.clone() }.words();
-        assert_eq!(reverse[4], 0b01 | 0b00 << 2 | 0b01 << 4, "BC5 base, three-component folded normal and BC5 overflow without flip");
+        assert_eq!(reverse[4], 0b01_00_01, "BC5 base, three-component folded normal and BC5 overflow without flip");
         assert_eq!((f32::from_bits(w[5]), f32::from_bits(w[7]), f32::from_bits(w[12]), f32::from_bits(w[13]), f32::from_bits(w[14])), (0.5, 1.0, 0.25, -0.5, 256.0));
         assert_eq!((w[15], w[16], w[17], w[18]), (5 | 6 << 16, 7, 8 | 9 << 16, 0));
         assert_eq!(f32::from_bits(w[27]), -1.0, "the tangents' handedness");
