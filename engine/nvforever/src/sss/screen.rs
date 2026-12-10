@@ -39,7 +39,7 @@
 //! Each tap is fogged before the blur: under a fog affine in the colour (linear light
 //! indoors, the Physical aerial perspective LUT outdoors) that is the fog of the blurred
 //! colour, for any skin; under the fog blended in display values (outdoors without the
-//! LUT) the blurred skin comes out a little darker where its post-scatter colour and
+//! LUT) the blurred skin comes out darker where its post-scatter colour and
 //! specular light are the same across the kernel, and darker or brighter where they change
 //! between taps (a mole, the lips; sss.wesl, the worked examples) [design].
 //!

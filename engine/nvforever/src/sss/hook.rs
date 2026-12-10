@@ -93,7 +93,7 @@ const SKIN_SPEC_TEXT: &str = "    @if(NVF_SKIN_SSS && NVF_SKIN_SPLIT)
 ";
 
 /// Physical PBR: the skin's mark in the picture's alpha, which the screen-space scattering
-/// reads and puts back to 1 (sss/screen.rs `SKIN_MARK`): -1.0 for skin; the diffuse share is
+/// reads and puts back to 1 (sss_screen.wesl `SKIN_MARK`): -1.0 for skin; the diffuse share is
 /// written to the main target divided by its post-scatter colour (`nvf_skin_post_scatter`,
 /// which keeps that colour and the full HDR RGB specular light for the fog). The material's
 /// post-lighting step then fogs the recombined colour and the specular light, and writes the
