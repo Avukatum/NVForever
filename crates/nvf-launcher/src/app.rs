@@ -642,8 +642,9 @@ enum PathFor {
     /// A tool row's Locate…: its row and its stored path, so a row removed or edited while the
     /// box is open drops the answer instead of moving another tool (as `tool_ask` does).
     LocateTool(usize, String),
-    /// The tool editor's Program box.
-    ToolEditPath,
+    /// The tool editor's Program box, for the tool whose editor opened it: an answer after the
+    /// editor closed or moved to another tool is dropped.
+    ToolEditPath(usize),
     /// The NVForever.ini card's Game program box.
     IniExe,
     /// The Game page's game folder box.
@@ -4457,7 +4458,7 @@ impl App {
                         // The box takes full paths: a stored path relative to the game folder is shown resolved.
                         let game_root = self.game().map(|g| g.root);
                         let shown = if self.tool_edit_path.trim().is_empty() { String::new() } else { tools::resolved_path(&self.tool_edit_path, game_root.as_deref()).display().to_string() };
-                        self.path_box = Some(PathBox::new("Locate the tool", PathKind::File, PathFor::ToolEditPath).with_text(&shown));
+                        self.path_box = Some(PathBox::new("Locate the tool", PathKind::File, PathFor::ToolEditPath(index)).with_text(&shown));
                     }
                 }
             });
@@ -5775,10 +5776,11 @@ impl App {
                             self.set_tool_path(index, &path);
                         }
                     }
-                    PathFor::ToolEditPath => {
+                    PathFor::ToolEditPath(index) if self.tool_edit == Some(index) => {
                         let game_root = self.game().map(|g| g.root);
                         self.tool_edit_path = tools::stored_path(&path, game_root.as_deref());
                     }
+                    PathFor::ToolEditPath(_) => {}
                     PathFor::IniExe => self.ini.exe = path.display().to_string(),
                     PathFor::GameFolder => self.game_edit = path.display().to_string(),
                     PathFor::LauncherExe => self.set_launcher_key("Exe", &path.display().to_string()),
