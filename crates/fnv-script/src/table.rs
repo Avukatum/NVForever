@@ -424,8 +424,12 @@ impl FunctionTable {
         for (&opcode, name) in &t.ext_names {
             let function = &t.unnumbered[&name.to_ascii_lowercase()];
             // SpawnTempParticle's native payload is explicitly deferred (#5737).
-            // No classic layout is established here for untagged axis or actor-value arguments.
-            if opcode == 0x40DE || function.params.iter().any(|param| matches!(param.kind.as_str(), "axis" | "actor_value")) {
+            // No classic layout is established here for untagged axis or actor-value
+            // arguments, nor for kinds the catalogue cannot place (`unknown`,
+            // `other`, `array`, `variable`): a guessed layout must not dispatch.
+            if opcode == 0x40DE || function.params.iter().any(|param| {
+                matches!(param.kind.as_str(), "axis" | "actor_value" | "unknown" | "other" | "array" | "variable")
+            }) {
                 continue;
             }
             let encodings = function.params.iter().map(|param| {

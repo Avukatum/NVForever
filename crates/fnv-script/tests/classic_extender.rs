@@ -141,6 +141,35 @@ fn unsupported_classic_axis_payload_stays_raw_and_does_not_dispatch() {
 }
 
 #[test]
+fn classic_extender_params_of_unplaceable_kinds_stay_raw_and_do_not_dispatch() {
+    let table = table();
+    // Catalogue examples, one per kind the catalogue cannot place: GetAttackDamage
+    // (`unknown`), ActorHasEffect (`other`), Ar_Copy (`array`), DebugPrintVar
+    // (`variable`). Each takes that single param, encoded here as one raw byte
+    // after the one-operand parameter block, as in the axis case above.
+    let cases: [(u16, &str); 4] = [
+        (0x140F, "GetAttackDamage"),
+        (0x2321, "ActorHasEffect"),
+        (0x1560, "Ar_Copy"),
+        (0x165C, "DebugPrintVar"),
+    ];
+    for (opcode, name) in cases {
+        let mut host = HostState::default();
+        let mut bytes = opcode.to_le_bytes().to_vec();
+        bytes.extend_from_slice(b"\x03\0\x01\0X");
+        assert_eq!(table.ext_name(opcode), Some(name), "{name}");
+        let report = fnv_script::decode(&bytes, &table).report;
+        assert_eq!(report.raw_args, 1, "{name}");
+        assert!(
+            matches!(run(&table, &mut host, &bytes), Err(VmError::UnknownOpcode(op)) if op == opcode),
+            "{name}"
+        );
+        assert!(host.calls.is_empty(), "{name}");
+        assert!(host.call_names.is_empty(), "{name}");
+    }
+}
+
+#[test]
 fn classic_extender_parameters_and_receivers_keep_the_vm_admission_rules() {
     let table = table();
     let mut host = HostState::default();

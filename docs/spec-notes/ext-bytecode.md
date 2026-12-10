@@ -187,13 +187,18 @@ SetLightTraitNumeric, SetLightFlag, MoveToCell). Opcode identities are the
 corresponding entries in `schemas/script/command_opcodes.json`. These are
 compiled game-script records.
 
-[design] For classic extender calls, the opcode catalogue supplies the command
-name and the function catalogue supplies the string positions. Each declared
-string is length-prefixed. Other operands, including additional format arguments,
-use the classic value tags. The decoder preserves the raw payload for commands
-with axis or actor-value operands whose extender encoding is unverified, and
+[hypothesis] The same layout holds for every extender command; [observed] for
+the eleven Megaton calls above.
+
+[design] NVForever chooses to decode classic extender calls with it: the
+opcode catalogue supplies the command name and the function catalogue
+supplies the string positions. Each declared string is length-prefixed. Other
+operands, including additional format arguments, use the classic value tags.
+The decoder preserves the raw payload for commands
+with axis, actor-value, unknown, other, array or variable operands, whose
+classic extender encoding the catalogue does not establish, and
 continues to defer SpawnTempParticle's native layout (`ext-itr.md`, #5737).
-The observed Megaton calls exercise this rule. Decoded arguments go to the
+Decoded arguments go to the
 existing named implementations. A classic statement can call an extender that
 returns text. A classic numeric expression still applies vanilla value conversion
 and cannot consume a text result directly.

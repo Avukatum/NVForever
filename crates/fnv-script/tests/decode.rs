@@ -118,7 +118,6 @@ fn text(t: &FunctionTable, u: &ScriptUnit, d: &Decoded) -> Vec<String> {
 fn catalogue_layouts_preserve_the_observed_megaton_call_shapes() {
     let t = table();
     let cases = [
-        (0x14A0, "PrintToConsole", vec![string("Value %g"), n(3)], vec![Arg::String("Value %g".into()), Arg::Int(3)]),
         (0x2201, "FileExists", vec![string("test.ini"), n(0)], vec![Arg::String("test.ini".into()), Arg::Int(0)]),
         (
             0x2694,
@@ -159,6 +158,16 @@ fn catalogue_layouts_preserve_the_observed_megaton_call_shapes() {
         let [Stmt::Call { call }] = decoded.program.top.as_slice() else { panic!("expected one {name} call") };
         assert_eq!(call.args, expected, "{name}");
     }
+
+    // PrintToConsole is the eleventh observed Megaton call, but its variadic
+    // formatting param is kind `unknown` in the catalogue, so it now stays raw
+    // like the other unplaceable kinds rather than risk a guessed layout.
+    let encoded = [string("Value %g"), n(3)].concat();
+    let decoded = run(&t, &st(0x14A0, &params(2, &encoded)));
+    assert_eq!(t.ext_name(0x14A0), Some("PrintToConsole"));
+    assert_eq!(decoded.report.raw_args, 1);
+    let [Stmt::Call { call }] = decoded.program.top.as_slice() else { panic!("expected one PrintToConsole call") };
+    assert!(matches!(call.args.as_slice(), [Arg::Raw(_)]));
 }
 
 #[test]
