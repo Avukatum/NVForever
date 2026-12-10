@@ -45,6 +45,15 @@ impl BoundSurfaces {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    /// A native Pip-Boy menu taking this surface needs its underlying material as the restore
+    /// target because a projection can be withdrawn while the menu is up.
+    pub(crate) fn underlying_material(&self, entity: Entity, current: &Handle<NifMaterial>) -> Option<Handle<NifMaterial>> {
+        self.entries
+            .get(&entity)
+            .filter(|surface| surface.owned == *current)
+            .map(|surface| surface.original.clone())
+    }
 }
 
 type TreeNodes<'w, 's> = Query<
@@ -164,6 +173,11 @@ fn bind(
                 matching_meshes(root, &target.block, &tree, &rig, &mut matched);
             }
             for entity in matched.drain(..) {
+                // An active device menu owns the wrist surface; any held projection can bind again
+                // when the menu releases the surface.
+                if mesh_mats.get(entity).is_ok_and(|handle| materials.get(&handle.0).is_some_and(|material| material.extension.pipboy_screen)) {
+                    continue;
+                }
                 desired.insert(entity, output.image.clone());
             }
         }
