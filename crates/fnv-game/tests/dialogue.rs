@@ -1792,6 +1792,27 @@ fn say_once_lines_are_said_once_per_actor() {
     assert_eq!(g.start_dialogue(actor(), None), Ok(FormId(A_LATER)));
 }
 
+/// A conversation the world breaks off (co-op: this player down, a loading screen, the
+/// player and the speaker apart) before the player answered the Say Once line's choices
+/// leaves the line unspent: the next talk says it again and offers its choices (#7170:
+/// Sunny Smiles' stage-65 greeting is the one way to stage 70). The player leaving keeps
+/// spending it (`say_once_lines_are_said_once_per_actor`).
+#[test]
+fn a_say_once_line_the_world_breaks_off_unanswered_may_be_said_again() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(g.start_dialogue(actor(), None), Ok(FormId(A_FIRST)));
+    listen(&mut g);
+    assert!(g.break_off_dialogue());
+    assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::DialogueEnded { reason: "broken", .. })));
+    assert_eq!(g.start_dialogue(actor(), None), Ok(FormId(A_FIRST)));
+    // Answered, then broken off: the line was answered, so it stays spent.
+    listen(&mut g);
+    assert_eq!(pick(&mut g, T_ASK), FormId(B_ASK));
+    assert!(g.break_off_dialogue());
+    assert_eq!(g.start_dialogue(actor(), None), Ok(FormId(A_LATER)));
+}
+
 /// A Say Once line another actor said is not said again (observer check 31: the Yes Man
 /// mainframe did not repeat the Tops Yes Man's first-meeting greeting; #1113).
 #[test]
