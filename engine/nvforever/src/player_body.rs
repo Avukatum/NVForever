@@ -3488,6 +3488,10 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
             commands.entity(entity).insert(BipedShape::new(slots[part]));
         }
     }
+    // `SwapTexture Player …` draws on these (texture_swap.rs).
+    for &entity in &spawned.drawn {
+        commands.entity(entity).insert(crate::texture_swap::PlayerShape);
+    }
     let mut spawned_forms: Vec<FormId> = Vec::new();
     for &p in &spawned.part_of {
         let form = a.parts[part_index[p]].form;
