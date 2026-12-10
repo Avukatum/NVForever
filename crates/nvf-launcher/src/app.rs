@@ -276,6 +276,9 @@ pub struct App {
     mod_notes: HashMap<String, String>,
     /// Each mod's install source line, from the last folder scan: the row's tooltip.
     mod_sources: HashMap<String, String>,
+    /// The `mod-order.txt` lines already logged as not a mod this run, so a reload does not
+    /// write the same line into `mods.log` again.
+    not_mods_logged: HashSet<String>,
     /// The mod table's optional columns: priority and plugin count. Both start hidden.
     mod_col_priority: bool,
     mod_col_plugins: bool,
@@ -931,6 +934,7 @@ impl App {
             folder_types: HashMap::new(),
             mod_notes: HashMap::new(),
             mod_sources: HashMap::new(),
+            not_mods_logged: HashSet::new(),
             mod_col_priority: false,
             mod_col_plugins: false,
             clashes: HashMap::new(),
@@ -3715,6 +3719,12 @@ impl App {
         self.mods = std::fs::read_to_string(home.plugins_file()).ok().map(|t| plugins::PluginList::parse(&t));
         self.drop_gone_plugins();
         self.mod_rows = load_mod_rows(&home);
+        let listed = std::fs::read_to_string(home.root.join("mod-order.txt")).unwrap_or_default();
+        for row in fnv_install::mod_order::read_mod_order(&listed) {
+            if !row.separator && fnv_install::plugins::not_a_mod_folder(&row.name) && self.not_mods_logged.insert(row.name.to_ascii_lowercase()) {
+                self.log_mod(&format!("left {} out of the mod list: a folder the game writes or an asset folder, not a mod", row.name));
+            }
+        }
         self.mod_tags = std::fs::read_to_string(home.root.join(MOD_TAGS)).ok().map(|text| fnv_install::mod_tags::read_tags(&text)).unwrap_or_default();
         self.tools = std::fs::read_to_string(home.root.join(TOOLS)).ok().map(|text| tools::read_tools(&text)).unwrap_or_default();
         self.tool_acks = std::fs::read_to_string(home.root.join(TOOL_ACKS)).ok().map(|text| tools::read_acks(&text)).unwrap_or_default();
@@ -6906,6 +6916,11 @@ impl App {
                 return;
             }
         };
+        // A folder by such a name is not listed as a mod, so the renamed mod would vanish.
+        if fnv_install::plugins::not_a_mod_folder(&to) {
+            self.message = Some((format!("{to} is a name the game uses for its own folders in the mods folder. Pick another name."), true));
+            return;
+        }
         let Some(home) = self.home.clone() else { return };
         match Self::rename_mod_dir(&home.mods(), &from, &to) {
             Ok(()) => {
