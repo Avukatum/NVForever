@@ -44,7 +44,9 @@ come from MO2; its code does not. Only this page changes.
 - **Search.** The search box matches name, type, tag and note. A filter list beside it
   picks All, On, Off, Conflicts or Has plugin.
 - **Tabs.**
-  - Plugins: the load order and backups.
+  - Plugins: the load order and backups. Each row shows its mod index in hex, counted only
+    over the plugins that load (on, found, readable and not left out for their masters), as the form IDs in a
+    save use it; a plugin that does not load, or one past the 255th, shows a dash.
   - Conflicts: which mod wins each file.
   - Overwrite: every file below the launcher home's `overwrite` folder, with its size and a
     **Make a mod from it** button that moves them into a new mod at the bottom of the list, the

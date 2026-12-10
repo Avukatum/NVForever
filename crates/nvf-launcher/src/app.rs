@@ -5417,6 +5417,21 @@ impl App {
         let find = self.plugin_find.trim().to_ascii_lowercase();
         let present = self.mods_present.clone();
         let is_esm: Vec<bool> = list.entries.iter().map(|e| e.name.to_ascii_lowercase().ends_with(".esm")).collect();
+        // Not loading: a master problem, no file the game can open (checked once the files are
+        // known), or a header that cannot be read [hypothesis: the engine fails to open it too].
+        let files_known = self.master_files_key.is_some();
+        let left_out: Vec<bool> = list
+            .entries
+            .iter()
+            .map(|e| {
+                let key = e.name.to_ascii_lowercase();
+                matches!(self.master_checks.get(&key), Some(crate::modlist::MasterCheck::Problems(_)))
+                    || (files_known && !self.plugin_files.contains(&key))
+                    || matches!(self.plugin_masters.get(&key), Some(plugins::Masters::Unreadable))
+            })
+            .collect();
+        let active: Vec<bool> = list.entries.iter().map(|e| e.active).collect();
+        let load_index = crate::modlist::load_indices(&active, &left_out);
         let n = list.entries.len();
         let is_base: Vec<bool> = list.entries.iter().map(|e| e.name.eq_ignore_ascii_case("FalloutNV.esm")).collect();
         let fixed = is_base.iter().take_while(|b| **b).count();
@@ -5467,7 +5482,10 @@ impl App {
                             }
                             let place = if sorted { "Load position. A higher number loads later." } else { "Priority. A plugin lower in this list loads later." };
                             ui.label(RichText::new(format!("{i:02}")).small().monospace().color(theme::p().weak)).on_hover_text(place);
-                            ui.label(RichText::new(format!("{:02X}", i)).monospace().color(theme::p().weak)).on_hover_text("Mod index.");
+                            match load_index.get(i).copied().flatten() {
+                                Some(index) => ui.label(RichText::new(format!("{index:02X}")).monospace().color(theme::p().weak)).on_hover_text("Mod index: the plugin's place among the plugins that load, the first two digits of its form IDs in a save."),
+                                None => ui.label(RichText::new("—").monospace().color(theme::p().weak)).on_hover_text("No mod index: this plugin does not load (it is off, its file is not found or cannot be read, it is left out for its masters, or it is past the 255th)."),
+                            };
                             if ui.add_enabled(!base, egui::Checkbox::without_text(&mut e.active)).changed() {
                                 self.mods_dirty = true;
                                 toggled = true;
