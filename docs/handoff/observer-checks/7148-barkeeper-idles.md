@@ -8,7 +8,9 @@ back", [actors.md](../../spec-notes/actors.md) §12.2 (Frame)
 
 Ours (since #7148): an actor put back on its furniture at once (a cell drawn with it
 already on it) starts its loop at its own place, from its reference
-(`fnv_actor::furniture::stay_offset`) [design]; the head's turn to the side narrows as
+(`fnv_actor::furniture::stay_offset`), and one walking onto a BarKeep, whose getting-on
+clip is the loop itself, plays that clip from the same place (`loop_start`) [design]; the
+head's turn to the side narrows as
 the bone above the neck leans past 30°, to none at 70° (`leaning_yaw_limit`) [design].
 Before, both Garrets started `SpecialIdle_barkeeper03` from its beginning in the same
 frame and looped it in step, and the one leaning down had his head twisted sideways

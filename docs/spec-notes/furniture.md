@@ -281,9 +281,13 @@ Code: `engine/nvforever/src/furniture.rs` (actors and the player), `nvf_play::fu
   play the same loop in step [design, #7148: the Atomic Wrangler's barkeepers James and
   Francine Garret (0x0010D8E6, 0x0010D8E8), both put back on their BarKeep in the same
   frame with the clip `SpecialIdle_barkeeper03`, leaned on the bar in lockstep for
-  minutes; observed in a player report, 0.9.2]. After a getting-on clip the loop still
-  starts at its beginning, where that clip ends. Whether the original offsets or varies
-  them: [observer check](../handoff/observer-checks/7148-barkeeper-idles.md).
+  minutes; observed in a player report, 0.9.2]. Walked up to furniture whose getting-on
+  clip is the loop itself (BarKeep: `SpecialIdle_barkeeper03` both ways), that clip
+  starts at the same place and ends at the loop's beginning (`loop_start`; log: `… (the
+  loop gets it on)`) [design; observed in NVForever, smoke `barkeepers-out-of-step`
+  before this: on a fresh `--cell FreesideAtomicWrangler` load both Garrets walked on
+  0.26 s apart]. After any other getting-on clip the loop starts at its beginning, where
+  that clip ends. Whether the original offsets or varies them: [observer check](../handoff/observer-checks/7148-barkeeper-idles.md).
 - **A refused resident** [design, #1506; an NVForever choice, not checked against the
   original game]. `Furnishings::plan` says why it refuses (`furniture_retry::Refusal`);
   the words stay those of the log and the player's message. `drive_actors` takes the

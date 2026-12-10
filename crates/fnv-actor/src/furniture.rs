@@ -708,6 +708,30 @@ pub fn stay_offset(actor_ref: u32) -> f32 {
     (x >> 8) as f32 / (1u32 << 24) as f32
 }
 
+/// Where an actor's first pass of its furniture loop starts: the place (0-1) its
+/// getting-on clip starts at, and the place its stay loop starts at once on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LoopStart {
+    pub get_on_from: f32,
+    pub stay_offset: f32,
+}
+
+/// [`LoopStart`] for actor `actor_ref`: put on at once, the stay loop starts at
+/// [`stay_offset`]; walked up to furniture whose getting-on clip is the loop itself (the
+/// BarKeep's `SpecialIdle_barkeeper03` both ways), the getting-on clip starts there
+/// instead and ends at the loop's beginning, so the loop goes on without a jump; any
+/// other getting-on clip plays whole and the loop starts at its beginning, where that
+/// clip ends [design: #7148, the Garrets walked onto their BarKeep a quarter of a second
+/// apart on a fresh cell load, as near in step as when put back on].
+pub fn loop_start(actor_ref: u32, at_once: bool, get_on_is_loop: bool) -> LoopStart {
+    let o = stay_offset(actor_ref);
+    match (at_once, get_on_is_loop) {
+        (true, _) => LoopStart { get_on_from: 0.0, stay_offset: o },
+        (false, true) => LoopStart { get_on_from: o, stay_offset: 0.0 },
+        (false, false) => LoopStart { get_on_from: 0.0, stay_offset: 0.0 },
+    }
+}
+
 /// The place (0-1) in a stay loop of `len` seconds, `t` seconds after the actor got on,
 /// for a loop started `offset` ([`stay_offset`]) of the way in.
 pub fn stay_phase(t: f32, len: f32, offset: f32) -> f32 {
@@ -735,6 +759,18 @@ mod tests {
         }
         // Spread over the loop, not bunched.
         assert_eq!(seen.len(), 10);
+    }
+
+    #[test]
+    fn the_first_pass_starts_at_the_actors_place() {
+        let r = 0x0010_D8E6;
+        let o = stay_offset(r);
+        assert_eq!(loop_start(r, true, true), LoopStart { get_on_from: 0.0, stay_offset: o });
+        assert_eq!(loop_start(r, true, false), LoopStart { get_on_from: 0.0, stay_offset: o });
+        // Walked up, the loop as its own getting-on clip: that clip starts at the place.
+        assert_eq!(loop_start(r, false, true), LoopStart { get_on_from: o, stay_offset: 0.0 });
+        // A getting-on clip of its own plays whole.
+        assert_eq!(loop_start(r, false, false), LoopStart { get_on_from: 0.0, stay_offset: 0.0 });
     }
 
     #[test]

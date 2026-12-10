@@ -3184,7 +3184,9 @@ turn is made against (§12.3): yaw to either side of straight ahead, pitch up an
   that bone's up axis, which a deep lean tips forward, so a full turn rolls the face to
   the side rather than turning it [design, #7148: a barkeeper leaning on the bar of the
   Atomic Wrangler had his head twisted sideways towards the player; observed in a player
-  report, 0.9.2]. Whether the original lets a leaning actor head-track: [observer
+  report, 0.9.2]. `SpecialIdle_barkeeper03` leans that bone 30° to 55° over its loop, so
+  a barkeeper's turn narrows to about 22° at the deepest [observed in NVForever: smoke
+  `barkeepers-out-of-step`, the lean lines]. Whether the original lets a leaning actor head-track: [observer
   check](../handoff/observer-checks/7148-barkeeper-idles.md).
 - **On top of the animation**: each frame, after `locomotion::drive` has posed the
   skeleton and before transforms are propagated, the animated direction of the head is

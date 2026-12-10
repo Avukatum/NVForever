@@ -146,8 +146,9 @@ pub struct HeadLook {
     /// Per bone of the chain: the local rotation the animation gave it and the one
     /// written over it last frame ([`animated_rotation`]).
     written: [Option<(Quat, Quat)>; MAX_CHAIN],
-    /// The log has said that a lean narrows this actor's turn (once per actor).
-    lean_noted: bool,
+    /// The deepest lean the log has said narrows this actor's turn, radians (a line
+    /// each time it leans 10° deeper).
+    lean_noted: f32,
 }
 
 impl HeadLook {
@@ -455,7 +456,7 @@ fn attach(
             distance: 0.0,
             aim: None,
             written: [None; MAX_CHAIN],
-            lean_noted: false,
+            lean_noted: 0.0,
         });
     }
 }
@@ -642,8 +643,8 @@ pub(crate) fn track(
                 look.side = Some(yaw);
                 let to = limited_leaning((yaw, s.pitch), h.yaw_limit, lean);
                 let narrowed = leaning_yaw_limit(h.yaw_limit, lean);
-                if !look.lean_noted && narrowed < h.yaw_limit.abs() - 1e-3 {
-                    look.lean_noted = true;
+                if narrowed < h.yaw_limit.abs() - 1e-3 && lean.abs() >= look.lean_noted + 10f32.to_radians() {
+                    look.lean_noted = lean.abs();
                     info!(
                         "head tracking: {:08X} leans {:.0}° from upright: its head turns at most {:.0}° to the side (of {:.0}°)",
                         rig.reference,
