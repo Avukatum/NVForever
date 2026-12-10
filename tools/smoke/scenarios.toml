@@ -1087,6 +1087,20 @@ expect = [
 ]
 
 [[scenario]]
+name = "physics-rate-120-jumps"
+source = "issue #7152 (player report: at 120 Hz jumps and starting to move felt heavier than at 60), docs/spec-notes/physics.md §5.4: at --physics-hz 120 with the frame cap at 120 (the reporter's settings) two standing jumps and a running jump land at the take-off speed, sqrt(2·g·61.6) = 291 units/s, as at 60; the unit tests player::rate_feel_tests compare the heights over time"
+areas = ["physics"]
+paths = ["crates/fnv-phys/src/air.rs", "crates/fnv-phys/src/character.rs", "engine/nvf-play/src/player.rs", "engine/nvf-play/src/phys_rate.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_CONTROL = "6:jump,8:jump,10.5:jump", NVF_PLAY_TEST_MOVE = "10:1:0,12:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "14", "--physics-hz", "120", "--frame-cap", "120"]
+run_seconds = 14
+note = "The view logs the fastest fall it saw at the end of a frame's steps, a little under the touchdown speed (up to a step's gravity, 5.7 units/s at 120 Hz); Goodsprings' ground is not level, so a landing a few units lower or higher lands a few units/s faster or slower"
+expect = [
+  { re = 'phys: physics rate 120 Hz \(--physics-hz 120\)', count = 1, label = "at 120 Hz" },
+  { re = 'player view: landed at (2[6-9]\d|30\d) units/s', min = 3, label = "three jumps land at about the take-off speed (291 units/s), the full jump height" },
+]
+
+[[scenario]]
 name = "physics-rate-display"
 source = "docs/spec-notes/physics.md §5 (the physics rate): --physics-hz display follows the frame rate the display's pace holds (the cap in effect, else the refresh rate), within 60 to 160"
 areas = ["physics"]
