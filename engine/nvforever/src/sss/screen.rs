@@ -12,15 +12,17 @@
 //! Scattering").
 //!
 //! 1. The skin's shaders (nif_material.rs `skin_split_applies`, def `NVF_SKIN_SPLIT`) leave
-//!    their light unblurred and write alpha `-1 - s`, `s` the luminance of the skin's
-//!    specular light as drawn (sss/hook.rs: the diffuse light of each light and of the
-//!    image-based light is added up apart; the rest is specular).
+//!    their light unblurred and write alpha -1 (any alpha below sss_screen.wesl `SKIN_MARK`
+//!    is skin) and, as their colour, only the diffuse share with the post-scatter colour
+//!    divided out (sss/hook.rs: the diffuse light of each light and of the image-based
+//!    light is added up apart; the rest is specular); the full RGB specular light goes to
+//!    bevy_pbr's binding 52 (sss.wesl `nvf_skin_spec_buf`), the pass's binding 4.
 //! 2. `blur_h` (after the opaque pass, before the transmissive pass and FSR's capture of the
-//!    opaque picture): the diffuse share, the colour less `s`, blurred along x into a
-//!    half-float texture that keeps `s`.
-//! 3. `blur_v`: blurred along y, multiplied by the skin's post-scatter colour, `s` added
-//!    back, drawn over the main texture's skin with alpha 1, so nothing after this pass sees
-//!    the mark.
+//!    opaque picture): the diffuse share blurred along x into a half-float texture (alpha 0
+//!    on the skin, -1 off it).
+//! 3. `blur_v`: blurred along y, multiplied by the skin's post-scatter colour, the specular
+//!    light added back, times the hairline's shade, drawn over the main texture's skin with
+//!    alpha 1, so nothing after this pass sees the mark.
 //!
 //! The colour is split before and after the blur (Jimenez et al. 2015, pre- and
 //! post-scatter texturing; sss.wesl `nvf_skin_post_scatter`): the skin's fragments draw their
@@ -36,8 +38,10 @@
 //! and its colour is never multiplied by the skin's (the tests' `fog_split` mirrors it).
 //! Each tap is fogged before the blur: under a fog affine in the colour (linear light
 //! indoors, the Physical aerial perspective LUT outdoors) that is the fog of the blurred
-//! colour; under the fog blended in display values (outdoors without the LUT) the blurred
-//! skin comes out a little darker (sss.wesl, the worked example) [design].
+//! colour, for any skin; under the fog blended in display values (outdoors without the
+//! LUT) the blurred skin comes out a little darker where its post-scatter colour and
+//! specular light are the same across the kernel, and darker or brighter where they change
+//! between taps (a mole, the lips; sss.wesl, the worked examples) [design].
 //!
 //! The taps are read between pixels along the blur's axis (two texels, each checked for
 //! skin and depth on its own, mixed by the fraction), so the narrow green and blue taps
@@ -711,11 +715,14 @@ mod tests {
     }
 
     /// #6854, the fog blended in display values (outdoors without the aerial LUT) under the
-    /// blur: each tap is fogged before the blur, so the pass draws the blur of the fogged
-    /// colours, which that fog, concave in the colour, puts below the fog of the blurred
-    /// colour (Jensen's inequality) [design]. The worked example of sss.wesl's note: fog share 0.3, fog display value
-    /// 0.75, two taps at half weight of whole colour 0.01 and 1, no specular light: 0.460
-    /// against 0.513, under 11 % darker; a 2:1 step between the taps stays within 1 %.
+    /// blur, for one skin colour (the post-scatter colour and the specular light the same
+    /// at every tap): each tap is fogged before the blur, so the pass draws the blur of the
+    /// fogged colours, which that fog, concave in the colour, puts below, never above, the
+    /// fog of the blurred colour (Jensen's inequality) [design]. Where the post-scatter
+    /// colour changes between taps this does not hold (the next test). The worked example
+    /// of sss.wesl's note: fog share 0.3, fog display value 0.75, two taps at half weight
+    /// of whole colour 0.01 and 1, no specular light: 0.460 against 0.513, under 11 %
+    /// darker; a 2:1 step between the taps stays within 1 %.
     #[test]
     fn display_fog_under_the_blur_is_the_blur_of_the_fogged_colours() {
         let fog = Vec3::splat(0.75f32.powf(2.2));
@@ -732,7 +739,7 @@ mod tests {
         assert!((drawn.x - 0.4596).abs() < 1e-3 && (exact.x - 0.5127).abs() < 1e-3, "the worked example: {drawn} against {exact}");
         assert!(drawn.max_element() < exact.min_element(), "darker than the fog of the blurred colour: {drawn} against {exact}");
         assert!(drawn.min_element() > 0.89 * exact.max_element(), "within 11 %: {drawn} against {exact}");
-        // Below, never above, at any share and step; a 2:1 step within 1 %.
+        // One skin colour: below, never above, at any share and step; a 2:1 step within 1 %.
         for s in [0.1, 0.3, 0.6, 0.9] {
             for (a, b) in [(0.01, 1.0), (0.1, 1.0), (0.25, 0.5), (0.5, 1.0)] {
                 let drawn = pass(a, b, s).x;
@@ -742,6 +749,39 @@ mod tests {
                     assert!(drawn > 0.99 * exact, "share {s}, taps {a} and {b}: {drawn} more than 1 % below {exact}");
                 }
             }
+        }
+    }
+
+    /// #6854, the counter-case to the test above: under the fog blended in display values a
+    /// post-scatter colour P that changes between taps can come out brighter than the fog
+    /// of the blurred colour. Each tap carries (f(P D + S) - f(S)) / P, D times f's slope
+    /// from S to P D + S, which is steeper on darker skin, and the pass multiplies the blur
+    /// by the centre's P. sss.wesl's second worked example: the same fog, diffuse share 1
+    /// and no specular light at both taps, a centre of P 0.6 tapping P 0.2 (a mole, the
+    /// lips) at half weight: 0.674 against 0.579, about 16 % brighter; the other way round
+    /// 0.250 against 0.281, about 11 % darker. The fog in linear light, affine, gives the
+    /// same taps exactly. The pass's formulas are the mirrors above (`fog_split`,
+    /// `recombine`), not the shader itself [design].
+    #[test]
+    fn display_fog_under_the_blur_with_a_changing_skin_colour_takes_either_sign() {
+        let fog = Vec3::splat(0.75f32.powf(2.2));
+        // Two taps of diffuse share 1, no specular light, post-scatter colours `centre` and
+        // `other`, at half weight: what the pass draws at the centre, and the fog of the
+        // colour it draws unfogged (the centre's P times the blurred share 1).
+        let pass = |centre: f32, other: f32, display: bool| {
+            let spec_f = fogged(Vec3::ZERO, fog, 0.3, display);
+            let carried = [centre, other].map(|p| fog_split(fogged(Vec3::splat(p), fog, 0.3, display), spec_f, Vec3::splat(p)) * 0.5);
+            (recombine(carried[0] + carried[1], Vec3::splat(centre), spec_f).x, fogged(Vec3::splat(centre), fog, 0.3, display).x)
+        };
+        let (drawn, exact) = pass(0.6, 0.2, true);
+        assert!((drawn - 0.6737).abs() < 1e-3 && (exact - 0.5788).abs() < 1e-3, "the bright centre: {drawn} against {exact}");
+        assert!(drawn > 1.15 * exact, "a bright centre tapping dark skin comes out brighter: {drawn} against {exact}");
+        let (drawn, exact) = pass(0.2, 0.6, true);
+        assert!((drawn - 0.2496).abs() < 1e-3 && (exact - 0.2813).abs() < 1e-3, "the dark centre: {drawn} against {exact}");
+        assert!(drawn < 0.9 * exact, "a dark centre tapping bright skin comes out darker: {drawn} against {exact}");
+        for (centre, other) in [(0.6, 0.2), (0.2, 0.6)] {
+            let (drawn, exact) = pass(centre, other, false);
+            assert!((drawn - exact).abs() < 1e-5 * (1.0 + exact), "linear fog, P {centre} tapping {other}: {drawn} against {exact}");
         }
     }
 

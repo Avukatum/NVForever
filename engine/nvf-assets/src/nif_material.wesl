@@ -1659,9 +1659,10 @@ fn nif_fragment(
     // (nvforever sss.wesl `nvf_skin_split_fogged`), so the fog is applied once, to the
     // recombined colour, and never multiplied by the skin's colour. A fragment without the
     // mark (an unlit one) takes the step as above. The step here is the fog (and the
-    // occlusion debug view, a constant the difference keeps): the split never runs with
-    // tone mapping or dithering in the shader (nif_material.rs
-    // `skin_split_applies` excludes TONEMAP_IN_SHADER), which the difference would not undo.
+    // occlusion debug view, a constant the difference keeps, though the pass still
+    // multiplies it by the hairline's shade beside hair): the split never runs with tone
+    // mapping or dithering in the shader (nif_material.rs `skin_split_applies` excludes
+    // TONEMAP_IN_SHADER), which the difference would not undo.
     @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !BLEND_PREMULTIPLIED_ALPHA && NVF_SKIN_SSS && NVF_SKIN_SPLIT) if out.color.a < -0.5 {
         let skin_whole = main_pass_post_lighting_processing(pbr_input, vec4(out.color.rgb * nvf_skin_split_post + nvf_skin_split_spec, 1.0)).rgb;
         let skin_spec = main_pass_post_lighting_processing(pbr_input, vec4(nvf_skin_split_spec, 1.0)).rgb;

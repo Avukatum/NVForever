@@ -93,8 +93,9 @@ fn skin_sss_compiles_across_both_lighting_modes() {
 /// sss/screen.rs): the diffuse light kept apart per light composes with the image-based
 /// light on and off and the ambient occlusion on and off, baked curvature or not, with the
 /// distance fog and without (#6854: the fog goes on the recombined colour, nvforever sss.wesl
-/// `nvf_skin_split_fogged`). The split needs a depth prepass and the skin's colour buffer
-/// (nvf_assets nif_material.rs `skin_split_applies`), which its fragments write at bindings 50-51.
+/// `nvf_skin_split_fogged`), and with the Physical aerial perspective LUT in the fog's
+/// place. The split needs a depth prepass and the skin's colour buffer (nvf_assets
+/// nif_material.rs `skin_split_applies`), which its fragments write at bindings 51-52.
 #[test]
 fn split_skin_composes_with_its_diffuse_share() {
     let mut compiler = Compiler::with_sss(true);
@@ -125,6 +126,13 @@ fn split_skin_composes_with_its_diffuse_share() {
             assert_eq!(has_fn(&compiled, "nvf_skin_sky"), env_map, "{defs:?}: the sky's light on skin");
             assert!(has_fn(&compiled, "nvf_skin_split_fogged"), "{defs:?}: the fog on the recombined colour");
         }
+        // The aerial perspective LUT (nvforever physical_aerial_hook.rs), which compiles
+        // its call in place of the game fog's: the split's fog step goes through it alike.
+        let defs = [base, &["NVF_PHYSICAL_PBR", "DISTANCE_FOG", "NVF_AERIAL_LUT"][..]].concat();
+        let compiled = compiler.compile("nvf_assets/nif_material.wesl", &defs);
+        assert!(has_fn(&compiled, "nvf_skin_split_fogged"), "{defs:?}: the fog on the recombined colour");
+        assert!(has_fn(&compiled, "nvf_apply_physical_aerial"), "{defs:?}: the aerial perspective LUT");
+        assert!(binds(&compiled, 51) && binds(&compiled, 52) && binds(&compiled, 53), "{defs:?}: the skin's buffers and the aerial LUT");
     }
     for fog in [false, true] {
         let mut defs = vec!["NVF_SKIN_SSS", "NVF_PHYSICAL_PBR", "DEPTH_PREPASS"];

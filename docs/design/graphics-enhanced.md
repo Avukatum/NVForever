@@ -5694,10 +5694,13 @@ Community Shaders code was read or used (the clean-room rule of #1503).
   specular light, and a fog that keeps the order of colours keeps it so), and the specular
   buffer holds the fogged specular light (sss.wesl `nvf_skin_split_fogged`). What the pass
   then draws [design; the arithmetic in sss/screen.rs tests
-  `the_skin_split_fogs_the_recombined_colour_once` and
-  `display_fog_under_the_blur_is_the_blur_of_the_fogged_colours`]: where the blur leaves
-  the light as drawn (always once the kernel spans under half a pixel, at a distance,
-  sss_screen.wesl `px_per_mm`), the fogged whole colour, up to the 8-bit post-scatter
+  `the_skin_split_fogs_the_recombined_colour_once`,
+  `display_fog_under_the_blur_is_the_blur_of_the_fogged_colours` and
+  `display_fog_under_the_blur_with_a_changing_skin_colour_takes_either_sign`]: where the
+  blur leaves the light as drawn (always once the kernel's 8 mm spans under half a pixel,
+  sss_screen.wesl `px_per_mm`: beyond about 700 units of view depth at 720 lines drawn
+  and the default `--fov 75` [design: computed from the code, sss/screen.rs `prepare`'s
+  focal length over `MM_PER_UNIT`, not measured]), the fogged whole colour, up to the 8-bit post-scatter
   colour (binding 51 keeps its square root in 8 bits). Under the blur each tap's share
   comes fogged, the fog applied before the blur, so the pixel is the blur of the fogged
   colours, not the fog of the blurred colour. The two are the same, for any blur, under a
@@ -5712,11 +5715,19 @@ Community Shaders code was read or used (the clean-room rule of #1503).
   physical_aerial_hook.rs compiles its call in place of the game fog's) [hypothesis: read from
   the code, not run], so the split's skin is normally fogged exactly indoors and out. The
   fog blended in display values (fog.rs `GAME_FOG`, outdoors where the LUT is not there)
-  is concave in the colour, so there the blurred skin comes out darker than the fog of
-  the blurred colour by the gap between them: fog share 0.3, fog display value 0.75, two
-  taps at half weight with whole colours 0.01 and 1 and no specular light give 0.460
-  against 0.513, about 10 % darker in linear light, and a 2:1 step between the taps
-  under 1 %. The desert haze and the display-value aerial perspective blend in display
+  is concave in the colour. Where the skin's post-scatter colour and specular light are
+  the same across the kernel, the blurred skin there comes out darker than the fog of the
+  blurred colour, never brighter, by the gap between them: fog share 0.3, fog display
+  value 0.75, two taps at half weight with whole colours 0.01 and 1 and no specular light
+  give 0.460 against 0.513, about 10 % darker in linear light, and a 2:1 step between the
+  taps under 1 %. Where the post-scatter colour (or the specular light) changes between
+  taps the error takes either sign: each tap carries (fogged whole − fogged specular) over
+  its own post-scatter colour, the fog's slope from its specular light, steeper on darker
+  skin, and the pass multiplies the blur by the centre's colour, so a bright centre
+  tapping darker skin (a mole, the lips) comes out brighter: the same fog, diffuse share
+  1 and no specular light at both taps, post-scatter colour 0.6 at the centre tapping 0.2
+  at half weight, give 0.674 against 0.579, about 16 % brighter, and the other way round
+  0.250 against 0.281, about 11 % darker. The desert haze and the display-value aerial perspective blend in display
   values too and should behave alike [hypothesis: the aerial's sun lobe not worked
   through]. The hairline shade still multiplies the finished pixel, its fog included, as
   before. No smoke scenario covers the linear interior fog: `physical-skin-fog-screen`

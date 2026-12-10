@@ -76,24 +76,31 @@ const NVF_MARK_STRAND: f32 = 0.4;
 // - where the blur leaves the light as drawn, f(W), up to the 8-bit post-scatter colour
 //   (binding 51 keeps sqrt(P) in 8 bits and the pass squares it back); the fog's own colour
 //   rides with f(S), added once, never times the skin's colour;
-// - under the blur each tap's share comes fogged, the fog applied before the blur, so the
-//   pass draws the blur of the fogged colours, blur(f(W)) (about: P and S differ a little
-//   from tap to tap), not the fog of the blurred colour, f(blur(W)). For a fog affine in
-//   the colour, f(c) = T c + L with T the same over the few millimetres the blur reaches,
-//   the two are equal for any blur: the game's fog blended in linear light (indoors:
-//   sky.rs hands fog.rs `falloff` display = false for an interior, true outdoors
-//   [documented: sky.rs]) and the Physical aerial perspective LUT (physical_aerial.wesl
-//   `nvf_apply_physical_aerial`: colour x T + L), which under Physical lighting (the
-//   split's) takes the game fog's place outdoors whenever it is made (physical_aerial.rs
-//   `update_physical_aerial`) [hypothesis: read from the code, not run]. The fog blended in
-//   display values (outdoors without the LUT, fog.rs `GAME_FOG`) is concave in the colour,
-//   so there blur(f(W)) lies below f(blur(W)): skin under the blur comes out darker by
-//   that gap. Fog share 0.3, fog
-//   display value 0.75, two taps at half weight of W 0.01 and 1, S 0: 0.460 against
-//   0.513, about 10 % darker in linear light; taps of W 0.25 and 0.5 (a 2:1 step), the
-//   same fog, under 1 %. The desert haze and the display-value aerial perspective blend in
-//   display values too and behave alike [hypothesis: the aerial's sun lobe not worked
-//   through].
+// - under the blur each tap i carries d_i = (f(P_i D_i + S_i) - f(S_i)) / P_i (D_i its
+//   diffuse share), fogged before the blur, and the pass draws P_0 x blur(d) + f(S_0) with
+//   the centre's P_0 and S_0, where the exact pixel is the fog of what the pass draws
+//   unfogged, f(P_0 x blur(D) + S_0). For a fog affine in the colour, f(c) = T c + L with
+//   T the same over the few millimetres the blur reaches, d_i = T D_i whatever P_i and
+//   S_i, so the two are equal for any blur and any skin: the game's fog blended in linear
+//   light (indoors: sky.rs hands fog.rs `falloff` display = false for an interior, true
+//   outdoors [documented: sky.rs]) and the Physical aerial perspective LUT
+//   (physical_aerial.wesl `nvf_apply_physical_aerial`: colour x T + L), which under
+//   Physical lighting (the split's) takes the game fog's place outdoors whenever it is
+//   made (physical_aerial.rs `update_physical_aerial`) [hypothesis: read from the code,
+//   not run]. The fog blended in display values (outdoors without the LUT, fog.rs
+//   `GAME_FOG`) is concave in the colour. Where P and S are the same over the kernel the
+//   pass draws blur(f(W)), which lies below f(blur(W)): there skin under the blur comes
+//   out darker, never brighter, by that gap. Fog share 0.3, fog display value 0.75, two
+//   taps at half weight of W 0.01 and 1, S 0: 0.460 against 0.513, about 10 % darker in
+//   linear light; taps of W 0.25 and 0.5 (a 2:1 step), the same fog, under 1 %. Where P
+//   or S changes between taps the error takes either sign: d_i / D_i is f's slope from
+//   S_i to S_i + P_i D_i, which falls as P_i D_i grows, so a darker tap carries more
+//   diffuse share per unit of D than the centre's colour would, and a bright centre
+//   tapping darker skin (a mole, the lips) comes out brighter. The same fog, D 1 and S 0
+//   at both taps, P_0 0.6 tapping P_i 0.2 at half weight: 0.674 against 0.579, about
+//   16 % brighter; the other way round (P_0 0.2 tapping 0.6), 0.250 against 0.281, about
+//   11 % darker. The desert haze and the display-value aerial perspective blend in display
+//   values too and behave alike [hypothesis: the aerial's sun lobe not worked through].
 // - the hairline's shade still multiplies the finished, fogged pixel.
 @if(NVF_SKIN_SPLIT) var<private> nvf_skin_split_post: vec3<f32>;
 @if(NVF_SKIN_SPLIT) var<private> nvf_skin_split_spec: vec3<f32>;
