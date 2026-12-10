@@ -386,6 +386,31 @@ function-prefix = "HelloJs_"
 }
 
 #[test]
+fn package_source_admits_luau_aliases_and_rejects_js_bypass() {
+    for (runtime, file) in [("luau", "main.luau"), ("script-host", "main.lua")] {
+        let dir = tempfile::tempdir().unwrap();
+        let toml = format!(
+            "id = \"alias-pkg\"\nname = \"Alias\"\nversion = \"0.1.0\"\napi = \"0.1\"\n\
+             runtime = \"{runtime}\"\nscripts = [\"{file}\"]\nauthors = [\"T\"]\n\
+             license = \"MIT\"\ndescription = \"d\"\nfunction-prefix = \"Alias_\"\n"
+        );
+        fs::write(dir.path().join("codemod.toml"), &toml).unwrap();
+        fs::write(dir.path().join(file), "function on_init() end\n").unwrap();
+        let pkg = Package::open(dir.path()).unwrap();
+        assert!(
+            script_host::PackageSource::read(&pkg, None).is_ok(),
+            "{runtime} alias with {file} must read"
+        );
+        // Hand-built bypass: mutate the public manifest past `Manifest::parse`.
+        let mut pkg = Package::open(dir.path()).unwrap();
+        fs::write(dir.path().join("main.js"), "function onInit() {}\n").unwrap();
+        pkg.manifest.scripts = vec!["main.js".to_string()];
+        let err = script_host::PackageSource::read(&pkg, None).unwrap_err();
+        assert!(err.to_string().contains(".lua"), "{runtime} bypass: {err:#}");
+    }
+}
+
+#[test]
 #[ignore = "run after building the Rust SDK Wasm test fixture"]
 fn compiled_rust_sdk_template_handles_game_events_and_vm_calls() {
     let wasm = fs::read(std::env::var_os("NVF_RUST_SDK_COMPONENT").expect("SDK fixture component"))

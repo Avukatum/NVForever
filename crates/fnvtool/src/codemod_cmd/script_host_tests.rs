@@ -186,6 +186,12 @@ fn luau_runtime_checks_and_packages_cleanly() {
             "main.luau",
             "--!strict\nfunction on_init()\n  local _c, _e = mod_scope.clear_layer('storm')\nend\n",
         ),
+        (
+            "script-host-mod",
+            "script-host",
+            "main.lua",
+            "--!strict\nfunction on_init()\n  local _c, _e = mod_scope.clear_layer('storm')\nend\n",
+        ),
     ] {
         let dir = temp.path().join(id);
         std::fs::create_dir_all(&dir).unwrap();

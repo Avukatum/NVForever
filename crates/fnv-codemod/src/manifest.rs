@@ -32,7 +32,7 @@ impl Runtime {
 
 /// The script extension a script-host package may list, if any. Only Luau
 /// scripts (`.lua`/`.luau`) are admitted; other extensions are rejected.
-fn is_luau_script_path(path: &str) -> bool {
+pub(crate) fn is_luau_script_path(path: &str) -> bool {
     match Path::new(path).extension().and_then(|e| e.to_str()) {
         Some(ext) => ext.eq_ignore_ascii_case("lua") || ext.eq_ignore_ascii_case("luau"),
         None => false,

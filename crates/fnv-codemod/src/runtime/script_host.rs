@@ -30,6 +30,20 @@ impl PackageSource {
         match package.manifest.runtime {
             Runtime::Wasm => Ok(Self::Wasm(package.read_bytes(vfs)?)),
             Runtime::ScriptHost | Runtime::Luau => {
+                // Re-check the Luau extension allowlist here: `Manifest`
+                // fields are public and mutable, so a hand-built manifest
+                // could bypass `Manifest::parse` with a `.js`/`.mjs` path.
+                let allowed = if package.manifest.runtime == Runtime::Luau {
+                    ".lua or .luau"
+                } else {
+                    ".lua, .luau"
+                };
+                for script in &package.manifest.scripts {
+                    ensure!(
+                        crate::manifest::is_luau_script_path(script),
+                        "script {script:?} must be a relative {allowed} path inside the mod folder"
+                    );
+                }
                 let scripts = package.scripts()?;
                 ensure!(
                     !scripts.is_empty(),

@@ -559,6 +559,12 @@ function-prefix = "Mix_"
             "function on_config_changed(_) while true do end end",
             "function on_config_changed(k) storage.set(k, 'ok') end",
         ),
+        (
+            "script-host",
+            "main.lua",
+            "function on_config_changed(_) while true do end end",
+            "function on_config_changed(k) storage.set(k, 'ok') end",
+        ),
     ] {
         let bad_dir = tempfile::tempdir().unwrap();
         let good_dir = tempfile::tempdir().unwrap();
@@ -605,6 +611,12 @@ function-prefix = "Mix_"
         (
             "luau",
             "main.luau",
+            "local big\nfunction on_config_changed(_) big = buffer.create(10 * 1024 * 1024) end",
+            "function on_config_changed(k) storage.set(k, 'alive') end",
+        ),
+        (
+            "script-host",
+            "main.lua",
             "local big\nfunction on_config_changed(_) big = buffer.create(10 * 1024 * 1024) end",
             "function on_config_changed(k) storage.set(k, 'alive') end",
         ),
@@ -660,6 +672,11 @@ function-prefix = "Mix_"
             "main.luau",
             "function on_config_changed(k) storage.set(k, tostring(random.next_u32()) .. ':' .. tostring(math.random())) end",
         ),
+        (
+            "script-host",
+            "main.lua",
+            "function on_config_changed(k) storage.set(k, tostring(random.next_u32()) .. ':' .. tostring(math.random())) end",
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
@@ -702,6 +719,12 @@ function-prefix = "Mix_"
         (
             "luau",
             "main.luau",
+            "function on_init() globals.set(100, 1) end",
+            "function on_init() mod_scope.release_handle({ token = 1, kind = 'light' }) end",
+        ),
+        (
+            "script-host",
+            "main.lua",
             "function on_init() globals.set(100, 1) end",
             "function on_init() mod_scope.release_handle({ token = 1, kind = 'light' }) end",
         ),
