@@ -5160,6 +5160,8 @@ mod tests {
         };
         let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
         with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| {
+            // No load order: the player's AP is given a whole of 100.
+            fnv_game::functions::set_actor_value_current(&mut rt.game, FormId::PLAYER_REF, ACTION_POINTS, 100.0).unwrap();
             fnv_game::functions::add_actor_value_damage(&mut rt.game, FormId::PLAYER_REF, ACTION_POINTS, 40.0);
         });
         let spent = |script: &mut ScriptState, sim: &mut SimState| player_ap(Some(script), sim).expect("the player's AP").2;
@@ -5181,8 +5183,9 @@ mod tests {
         // Closed: the AP comes back again.
         let held = crate::pause::game_logic_held_in(PlayState::Playing, Some(&script));
         assert!(!held);
-        assert!(regenerate(Some(&mut script), &mut sim, RATE, regen_seconds(false, held, 1.0)).is_some());
-        assert!(spent(&mut script, &mut sim) < 40.0);
+        let m = regenerate(Some(&mut script), &mut sim, RATE, regen_seconds(false, held, 1.0));
+        let ap = player_ap(Some(&mut script), &mut sim);
+        assert!(m.is_some() && ap.unwrap().2 < 40.0, "{m:?} {ap:?}");
         // A sprint holds it as before.
         assert_eq!(regen_seconds(true, false, 1.0), 0.0);
         assert_eq!(regen_seconds(false, false, 0.5), 0.5);
