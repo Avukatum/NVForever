@@ -5689,17 +5689,40 @@ Community Shaders code was read or used (the clean-room rule of #1503).
   [hypothesis]. Now the material's post-lighting step, on a fragment carrying the skin's
   mark, fogs the whole colour (diffuse share × post-scatter colour + specular) and the
   specular light alone, each as every other surface is fogged (fog.rs, with the haze and
-  the aerial perspective); the diffuse share leaves as their difference over the
-  post-scatter colour, and the specular buffer holds the fogged specular light (sss.wesl
-  `nvf_skin_split_fogged`). Where the blur leaves the light as drawn (always once the
-  kernel spans under half a pixel, at a distance), the pixel is the fogged whole colour
-  exactly; under fog blended in linear light (indoors) it is the fog of the blurred colour
-  for any blur; under fog blended in display values (outdoors) the blurred diffuse light
-  is fogged at the slope between the fogged specular and the fogged whole colour [design;
-  the arithmetic in sss/screen.rs tests `the_skin_split_fogs_the_recombined_colour_once`]. The
-  hairline shade multiplies the finished pixel, its fog included, as before. Without the
-  split (multisampling, `NVF_SSSS=0`, Subsurface scattering off) the material's step is
-  the one line it was and none of this compiles.
+  the aerial perspective); the diffuse share leaves as max(fogged whole − fogged specular,
+  0) over the post-scatter colour (the clamp a guard: the whole colour is never below its
+  specular light, and a fog that keeps the order of colours keeps it so), and the specular
+  buffer holds the fogged specular light (sss.wesl `nvf_skin_split_fogged`). What the pass
+  then draws [design; the arithmetic in sss/screen.rs tests
+  `the_skin_split_fogs_the_recombined_colour_once` and
+  `display_fog_under_the_blur_is_the_blur_of_the_fogged_colours`]: where the blur leaves
+  the light as drawn (always once the kernel spans under half a pixel, at a distance,
+  sss_screen.wesl `px_per_mm`), the fogged whole colour, up to the 8-bit post-scatter
+  colour (binding 51 keeps its square root in 8 bits). Under the blur each tap's share
+  comes fogged, the fog applied before the blur, so the pixel is the blur of the fogged
+  colours, not the fog of the blurred colour. The two are the same, for any blur, under a
+  fog affine in the colour (colour × T + L, T the same over the few millimetres the blur
+  reaches): the game's fog blended in linear light, which is the interiors' (sky.rs
+  `apply_cell_fog_scaled` hands fog.rs `falloff` display = false for an interior cell's
+  fog, true for the weather's fog outdoors [documented: sky.rs]), and the Physical aerial
+  perspective LUT (physical_aerial.wesl `nvf_apply_physical_aerial`, colour ×
+  transmittance + in-scatter). Under Physical lighting, which the split needs, that LUT
+  takes the game fog's place outdoors whenever it is made (physical_aerial.rs
+  `update_physical_aerial`: not indoors, an atmospheric fog, the LUT ready;
+  physical_aerial_hook.rs puts its call ahead of the game fog's) [hypothesis: read from
+  the code, not run], so the split's skin is normally fogged exactly indoors and out. The
+  fog blended in display values (fog.rs `GAME_FOG`, outdoors where the LUT is not there)
+  is concave in the colour, so there the blurred skin comes out darker than the fog of
+  the blurred colour by the gap between them: fog share 0.3, fog display value 0.75, two
+  taps at half weight with whole colours 0.01 and 1 and no specular light give 0.459
+  against 0.513, about 10 % darker in linear light, and a 2:1 step between the taps
+  under 1 %. The desert haze and the display-value aerial perspective blend in display
+  values too and should behave alike [hypothesis: the aerial's sun lobe not worked
+  through]. The hairline shade still multiplies the finished pixel, its fog included, as
+  before. No smoke scenario covers the linear interior fog: `physical-skin-fog-screen`
+  and `physical-skin-fog` stand outdoors in a dust storm, by the code under the aerial
+  perspective LUT. Without the split (multisampling, `NVF_SSSS=0`, Subsurface scattering
+  off) the material's step is the one line it was and none of this compiles.
 - **Skin, revision of 2026-11-26** (experimental, the owner to tune by eye; the numbers
   are starting values from the owner's skin research notes, [hypothesis] unless the table
   says otherwise): the shadow is read on skin and hair to 30° past the terminator (the

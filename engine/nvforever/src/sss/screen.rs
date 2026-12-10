@@ -34,6 +34,10 @@
 //! over the post-scatter colour and the specular buffer holds the fogged specular light
 //! (sss.wesl `nvf_skin_split_fogged`), so the fog is applied once, to the recombined colour,
 //! and its colour is never multiplied by the skin's (the tests' `fog_split` mirrors it).
+//! Each tap is fogged before the blur: under a fog affine in the colour (linear light
+//! indoors, the Physical aerial perspective LUT outdoors) that is the fog of the blurred
+//! colour; under the fog blended in display values (outdoors without the LUT) the blurred
+//! skin comes out a little darker (sss.wesl, the worked example) [design].
 //!
 //! The taps are read between pixels along the blur's axis (two texels, each checked for
 //! skin and depth on its own, mixed by the fraction), so the narrow green and blue taps
@@ -706,6 +710,41 @@ mod tests {
         }
     }
 
+    /// #6854, the fog blended in display values (outdoors without the aerial LUT) under the
+    /// blur: each tap is fogged before the blur, so the pass draws the blur of the fogged
+    /// colours, which that fog, concave in the colour, puts below the fog of the blurred
+    /// colour (Jensen's inequality) [design]. The worked example of sss.wesl's note: fog share 0.3, fog display value
+    /// 0.75, two taps at half weight of whole colour 0.01 and 1, no specular light: 0.459
+    /// against 0.513, under 11 % darker; a 2:1 step between the taps stays within 1 %.
+    #[test]
+    fn display_fog_under_the_blur_is_the_blur_of_the_fogged_colours() {
+        let fog = Vec3::splat(0.75f32.powf(2.2));
+        let post = Vec3::new(0.62, 0.38, 0.30);
+        // Two taps of the same skin (post-scatter colour, no specular light) at half weight.
+        let pass = |a: f32, b: f32, s: f32| {
+            let spec_f = fogged(Vec3::ZERO, fog, s, true);
+            let carried = [a, b].map(|w| fog_split(fogged(Vec3::splat(w), fog, s, true), spec_f, post) * 0.5);
+            recombine(carried[0] + carried[1], post, spec_f)
+        };
+        let drawn = pass(0.01, 1.0, 0.3);
+        let exact = fogged(Vec3::splat(0.505), fog, 0.3, true);
+        close(drawn, (fogged(Vec3::splat(0.01), fog, 0.3, true) + fogged(Vec3::ONE, fog, 0.3, true)) * 0.5, "the blur of the fogged colours");
+        assert!((drawn.x - 0.4596).abs() < 1e-3 && (exact.x - 0.5127).abs() < 1e-3, "the worked example: {drawn} against {exact}");
+        assert!(drawn.max_element() < exact.min_element(), "darker than the fog of the blurred colour: {drawn} against {exact}");
+        assert!(drawn.min_element() > 0.89 * exact.max_element(), "within 11 %: {drawn} against {exact}");
+        // Below, never above, at any share and step; a 2:1 step within 1 %.
+        for s in [0.1, 0.3, 0.6, 0.9] {
+            for (a, b) in [(0.01, 1.0), (0.1, 1.0), (0.25, 0.5), (0.5, 1.0)] {
+                let drawn = pass(a, b, s).x;
+                let exact = fogged(Vec3::splat(0.5 * (a + b)), fog, s, true).x;
+                assert!(drawn <= exact * (1.0 + 1e-5), "share {s}, taps {a} and {b}: {drawn} above {exact}");
+                if b <= 2.0 * a {
+                    assert!(drawn > 0.99 * exact, "share {s}, taps {a} and {b}: {drawn} more than 1 % below {exact}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_hook_mark_is_what_the_pass_reads() {
         let hook = include_str!("hook.rs");
@@ -717,6 +756,8 @@ mod tests {
         assert!(sss.contains("textureStore(nvf_skin_spec_buf, vec2<i32>(floor(frag_coord.xy)), vec4(max(spec, vec3(0.0)), 1.0));"));
         assert_eq!(sss.matches("textureStore(nvf_skin_spec_buf,").count(), 1, "the specular buffer written once, fogged");
         let material = include_str!("../../../nvf-assets/src/nif_material.wesl");
+        assert!(material.contains("let skin_whole = main_pass_post_lighting_processing(pbr_input, vec4(out.color.rgb * nvf_skin_split_post + nvf_skin_split_spec, 1.0)).rgb;"));
+        assert!(material.contains("let skin_spec = main_pass_post_lighting_processing(pbr_input, vec4(nvf_skin_split_spec, 1.0)).rgb;"));
         assert!(material.contains("out.color = vec4(nvf_skin_split_fogged(pbr_input.frag_coord, skin_whole, skin_spec), out.color.a);"));
         let shader = include_str!("../sss_screen.wesl");
         assert!(shader.contains("const SKIN_MARK: f32 = -0.5;"));
