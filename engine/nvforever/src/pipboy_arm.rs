@@ -457,14 +457,14 @@ fn wear_materials((on, eligible, projected): (bool, impl Fn(Entity) -> bool, Opt
     }
     let before = [&swapped.menus, &swapped.glass].map(|c| c.as_ref().map(|c| c.source.id()));
     if let (None, Some((e, mut own))) = (&swapped.screen, model_screen) {
-        if let Some(source) = projected.and_then(|surfaces| surfaces.underlying_material(e, &own)) {
-            own = source;
-        }
         // Under a Stealth Boy the screen wears the field's see-through copy: take the real
         // material back, so neither the menus nor the screen afterwards refract.
         if let Some(original) = field.take_original(e, &own, materials) {
             own = original;
             if announce { info!("pipboy: the menus are on the screen drawn plain under the Stealth Boy"); }
+        }
+        if let Some(source) = projected.and_then(|surfaces| surfaces.underlying_material(e, &own)) {
+            own = source;
         }
         let menus = copy_of(&mut swapped.menus, &own, Some(image), materials, |source| menus_material(source, image.clone()));
         if let Ok((_, _, mut m)) = parts.get_mut(e) {
@@ -1545,7 +1545,7 @@ pub(crate) mod tests {
         copy.extension.refract = true;
         let copy = app.world_mut().resource_mut::<Assets<NifMaterial>>().add(copy);
         app.world_mut().get_mut::<MeshMaterial3d<NifMaterial>>(glare).unwrap().0 = copy.clone();
-        app.world_mut().resource_mut::<StealthField>().keep_original(glare, own_glare.clone());
+        app.world_mut().resource_mut::<StealthField>().keep_original(glare, own_glare.clone(), copy.clone());
         app.world_mut().insert_resource(On(true, Handle::default()));
         app.update();
         let materials = app.world().resource::<Assets<NifMaterial>>();
