@@ -3201,6 +3201,16 @@ turn is made against (§12.3): yaw to either side of straight ahead, pitch up an
   down; never narrower than upright, never past 75° up or 60° down against the bone
   (`fnv_actor::head_look::leaning_limits`) [design: owner report 2026-10-16, Doc
   Mitchell in the opening looked at the floor while speaking to the player].
+  The yaw limit narrows with the same lean, forward or back: whole up to 30° from
+  upright, then evenly to none at 70° (`leaning_yaw_limit`; log once per actor: `leans
+  N° from upright: its head turns at most M° to the side`). The yaw turns the head about
+  that bone's up axis, which a deep lean tips forward, so a full turn rolls the face to
+  the side rather than turning it [design, #7148: a barkeeper leaning on the bar of the
+  Atomic Wrangler had his head twisted sideways towards the player; observed in a player
+  report, 0.9.2]. `SpecialIdle_barkeeper03` leans that bone 30° to 55° over its loop, so
+  a barkeeper's turn narrows to about 22° at the deepest [observed in NVForever: smoke
+  `barkeepers-out-of-step`, the lean lines]. Whether the original lets a leaning actor head-track: [observer
+  check](../handoff/observer-checks/7148-barkeeper-idles.md).
 - **Lying down**: an actor whose bone above the chain leans more than 60° from upright
   (in bed, on a bedroll, on the ground) tracks nothing, not even a forced look (a
   conversation's, a script's `Look`); a turned head eases back to the animation, and
