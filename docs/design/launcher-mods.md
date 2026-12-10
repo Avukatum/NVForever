@@ -36,7 +36,8 @@ come from MO2; its code does not. Only this page changes.
     renamed mod.
   - Conflicts: how many other mods this one wins and loses files against.
 
-  Priority and plugin count are optional columns. A locked mod or a mod with a problem gets
+  Priority and plugin count are optional columns. Priority counts from 0 at the top (as MO2
+  numbers it [hypothesis: to confirm on a running MO2]); a higher number sits lower and wins. A locked mod or a mod with a problem gets
   an icon, and the details are in its tooltip. Separators are written as MO2's
   `Name_separator`. They can collapse, and dragging one moves its group with it. Dragging
   works only while the list is in priority order.
@@ -46,7 +47,10 @@ come from MO2; its code does not. Only this page changes.
   - Plugins: the load order and backups.
   - Conflicts: which mod wins each file.
   - Overwrite: every file below the launcher home's `overwrite` folder, with its size and a
-    **Make a mod from it** button that moves them into a new mod at the top of the list.
+    **Make a mod from it** button that moves them into a new mod at the bottom of the list, the
+    highest priority, where its files win. The game does not load this folder, so until then its files
+    win over no mod [design: only Make a mod reads `<home>/overwrite`; the engine writes into
+    the mods folder itself, `engine/nvf-play/src/script.rs`].
   - Downloads: the archives kept in the launcher home's `downloads` folder, with their size
     and the mod each one made. A copy of an archive (or of a single file installed by itself,
     such as a plugin) is put there after its install succeeds; one of another size under the

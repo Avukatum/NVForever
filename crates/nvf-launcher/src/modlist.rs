@@ -12,9 +12,19 @@ pub fn is_tool_dir(name: &str) -> bool {
     )
 }
 
-/// Higher number is lower in the list, and that mod wins a loose-file overwrite.
-pub fn priority(index: usize, len: usize) -> usize {
-    len.saturating_sub(index)
+/// A mod's priority as the Priority column shows it: 0 at the top, one more per mod down the
+/// list. A higher number sits lower and wins a loose-file overwrite (the page's rows are lowest
+/// priority first). [design] To read the same as MO2's column, where the top mod is 0 and the
+/// number grows downward [hypothesis: as MO2's public guides show it; to confirm on a running
+/// MO2].
+pub fn priority(index: usize) -> usize {
+    index
+}
+
+/// Where a new mod goes in a list of `rows` rows: under the row `below`, or at the bottom (the
+/// highest priority) when `below` is `None` or past the end.
+pub fn new_mod_position(rows: usize, below: Option<usize>) -> usize {
+    below.map_or(rows, |i| i.saturating_add(1).min(rows))
 }
 
 /// What a folder holds, for the line under its name.
@@ -472,8 +482,21 @@ mod tests {
 
     #[test]
     fn the_bottom_mod_has_the_higher_priority() {
-        assert_eq!(priority(0, 3), 3);
-        assert_eq!(priority(2, 3), 1);
+        // The rows are lowest priority first, so the top one (index 0) shows 0 and the bottom
+        // one, which wins, shows the highest number. This test asserted the reverse before
+        // (priority(0, 3) == 3), which put the highest number on the row that loses.
+        assert_eq!(priority(0), 0);
+        assert_eq!(priority(2), 2);
+        assert!(priority(2) > priority(0));
+    }
+
+    #[test]
+    fn a_new_mod_goes_under_its_row_or_to_the_bottom() {
+        assert_eq!(new_mod_position(3, None), 3);
+        assert_eq!(new_mod_position(3, Some(0)), 1);
+        assert_eq!(new_mod_position(3, Some(2)), 3);
+        assert_eq!(new_mod_position(3, Some(9)), 3);
+        assert_eq!(new_mod_position(0, None), 0);
     }
 
     #[test]

@@ -4272,7 +4272,7 @@ impl App {
         let files = self.overwrite_list.clone().unwrap_or_default();
         let total: u64 = files.iter().map(|(_, size)| *size).sum();
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Overwrite").small().color(theme::p().accent_text)).on_hover_text("Files the game or a tool wrote outside every mod. They beat the files of every mod in the list.");
+            ui.label(RichText::new("Overwrite").small().color(theme::p().accent_text)).on_hover_text("The launcher's overwrite folder. The game does not load it, so these files win over no mod until you make a mod from them.");
             let count = if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) };
             ui.label(RichText::new(count).small().color(theme::p().weak));
             if total > 0 {
@@ -4290,19 +4290,19 @@ impl App {
             let can_make = !running && !files.is_empty();
             let make = ui.add_enabled(can_make, egui::Button::new("Make a mod from it"));
             let make = if can_make {
-                make.on_hover_text("Moves everything here into a new mod at the top of the list, where these files keep winning.")
+                make.on_hover_text("Moves everything here into a new mod at the bottom of the list, where its files win.")
             } else if running {
                 make.on_disabled_hover_text("The game is running.")
             } else {
                 make.on_disabled_hover_text("Nothing to move yet: Overwrite is empty.")
             };
             if make.clicked() {
-                self.make_mod_from_overwrite(0);
+                self.make_mod_from_overwrite(None);
             }
         });
         egui::ScrollArea::both().id_salt("overwrite-files").auto_shrink([false, false]).show(ui, |ui| {
             if files.is_empty() {
-                ui.label(RichText::new("Nothing here. Files a tool writes while the game runs show up here.").small().color(theme::p().weak));
+                ui.label(RichText::new("Nothing here. The game and tools do not write here yet: a file put in this folder can be made into a mod.").small().color(theme::p().weak));
                 return;
             }
             egui::Grid::new("overwrite-grid").striped(true).num_columns(2).spacing([16.0, 2.0]).show(ui, |ui| {
@@ -5231,8 +5231,7 @@ impl App {
                                 });
                                 if self.mod_col_priority {
                                     let real_at = self.mod_rows.iter().take(i + 1).filter(|r| !r.separator).count();
-                                    let real_n = self.mod_rows.iter().filter(|r| !r.separator).count();
-                                    let prio = crate::modlist::priority(real_at.saturating_sub(1), real_n);
+                                    let prio = crate::modlist::priority(real_at.saturating_sub(1));
                                     mod_cell(ui, MOD_COL_PRIORITY, |ui| {
                                         ui.label(RichText::new(prio.to_string()).small().monospace().color(theme::p().weak)).on_hover_text("Priority. A higher number sits lower and wins a loose-file conflict.");
                                     });
@@ -6558,14 +6557,6 @@ impl App {
         }
         if ui.button("Separator below").on_hover_text("A named line in the mod list. Not a mod.").clicked() {
             *act = Some(ModAct::Separator(index, false));
-            ui.close();
-        }
-        if ui.button("Rename…").clicked() {
-            *act = Some(ModAct::Rename(index));
-            ui.close();
-        }
-        if ui.button("Remove…").clicked() {
-            *act = Some(ModAct::Recycle(index));
             ui.close();
         }
     }
@@ -8008,12 +7999,12 @@ impl App {
         if index >= self.mod_rows.len() {
             return;
         }
-        self.make_mod_from_overwrite(index.saturating_add(1));
+        self.make_mod_from_overwrite(Some(index));
     }
 
-    /// Moves the overwrite folder into a new mod at `at` in the list (0 is the top, where these
-    /// files go on beating every mod they share a file with).
-    fn make_mod_from_overwrite(&mut self, at: usize) {
+    /// Moves the overwrite folder into a new mod under the row `below`, or at the bottom of the
+    /// list (the highest priority, where its files win) when `below` is `None`.
+    fn make_mod_from_overwrite(&mut self, below: Option<usize>) {
         let Some(dir) = self.overwrite_dir() else {
             self.message = Some(("Overwrite is not available.".into(), true));
             return;
@@ -8037,12 +8028,13 @@ impl App {
         match std::fs::rename(&dir, &dest) {
             Ok(()) => {
                 let _ = std::fs::create_dir_all(&dir);
-                let at = at.min(self.mod_rows.len());
+                let at = crate::modlist::new_mod_position(self.mod_rows.len(), below);
+                let bottom = at == self.mod_rows.len();
                 self.mod_rows.insert(at, ModRow::module(name.clone(), true));
                 self.overwrite_list = None;
                 self.adopt_new_plugins();
                 self.log_mod(&format!("installed {name} from overwrite"));
-                let where_ = if at == 0 { "at the top of the list" } else { "under this row" };
+                let where_ = if bottom { "at the bottom of the list" } else { "under this row" };
                 self.message = Some((format!("Made {name} {where_}. The game folder was not used. Rename it from the menu if you want another name."), false));
             }
             Err(e) => self.message = Some((format!("{}: {e}", dir.display()), true)),
