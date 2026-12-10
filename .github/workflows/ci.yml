@@ -74,7 +74,7 @@ jobs:
             base=
           fi
           if [ -n "$base" ]; then
-            wasm=$(git diff --name-only -z "$base" HEAD | python3 tools/codemod_wasm/changes.py)
+            wasm=$(git diff --no-renames --name-only -z "$base" HEAD | python3 tools/codemod_wasm/changes.py)
           else
             wasm=true
           fi
@@ -82,9 +82,9 @@ jobs:
           if [ "$EVENT_NAME" != pull_request ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          changed=$(git diff --name-only HEAD^1 HEAD)
+          changed=$(git diff --no-renames --name-only HEAD^1 HEAD)
           # Code: anything but docs/ and *.md, and any *.md under tools/ (a tool's input).
-          if echo "$changed" | grep -qvE '^docs/|\.md$' || echo "$changed" | grep -qE '^tools/.*\.md$'; then
+          if grep -qvE '^docs/|\.md$' <<< "$changed" || grep -qE '^tools/.*\.md$' <<< "$changed"; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "Docs-only pull request: skipping the build (the Python self-tests still run)."

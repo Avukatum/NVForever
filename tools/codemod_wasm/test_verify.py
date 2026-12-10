@@ -1,5 +1,8 @@
 import importlib.util
+import json
 import pathlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,6 +17,7 @@ def load(name):
 
 changes = load('changes')
 verify = load('verify')
+license_inputs = load('license_inputs')
 
 class Controls(unittest.TestCase):
     def test_paths_trigger_guests_toolchain_fixtures_and_workflow(self):
@@ -23,6 +27,38 @@ class Controls(unittest.TestCase):
             self.assertTrue(changes.relevant(path), path)
         for path in ['engine/nvforever/src/main.rs', 'docs/readme.md', 'examples/codemods/bounty/README.md', 'examples/codemods/bounty/kiosk.glb']:
             self.assertFalse(changes.relevant(path), path)
+
+    def test_rename_out_of_watched_directory_is_a_deletion(self):
+        workflow = (HERE.parent.parent/'.github/workflows/ci.yml').read_text(encoding='utf-8')
+        self.assertIn('git diff --no-renames --name-only -z "$base" HEAD', workflow)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            def git(*args):
+                return subprocess.check_output(['git', '-C', str(root), *args], stderr=subprocess.DEVNULL)
+            git('init', '-q')
+            watched = root/'crates/fnv-codemod/js-host/src/guest.rs'
+            watched.parent.mkdir(parents=True)
+            watched.write_text('guest source\n', encoding='utf-8')
+            git('add', '.')
+            git('-c','commit.gpgsign=false','-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','base')
+            moved = root/'unrelated/guest.rs'
+            moved.parent.mkdir()
+            watched.rename(moved)
+            git('add', '-A')
+            paths = git('diff', '--cached', '--no-renames', '--name-only', '-z').decode().split('\0')
+            self.assertIn('crates/fnv-codemod/js-host/src/guest.rs', paths)
+            self.assertTrue(any(changes.relevant(path) for path in paths))
+
+    @unittest.skipUnless(shutil.which('bash'), 'bash required for shell control')
+    def test_large_changed_list_does_not_hide_code_under_pipefail(self):
+        workflow = (HERE.parent.parent/'.github/workflows/ci.yml').read_text(encoding='utf-8')
+        condition = next(line.strip() for line in workflow.splitlines() if line.strip().startswith("if grep -qvE '^docs/"))
+        script = 'set -euo pipefail\nchanged=$(cat)\n' + condition + '\necho true\nelse\necho false\nfi\n'
+        large = 'crates/fnv/src/lib.rs\n' + ('docs/a-long-entry.md\n' * 20000)
+        result = subprocess.run(['bash','-c',script], input=large, text=True, capture_output=True, check=True)
+        self.assertEqual(result.stdout.strip(), 'true')
+        result = subprocess.run(['bash','-c',script], input='docs/a.md\n', text=True, capture_output=True, check=True)
+        self.assertEqual(result.stdout.strip(), 'false')
 
     def test_bytes_compare_fails_on_drift(self):
         self.assertTrue(verify.compare(b'wasm', b'wasm')['identical'])
@@ -43,6 +79,11 @@ class Controls(unittest.TestCase):
         notice = b'foldhash\n' + license_bytes + b'\n' + exception
         with patch.object(verify, 'FOLDHASH_LICENSE_SHA', verify.sha(license_bytes)), patch.object(verify, 'LLVM_EXCEPTION_SHA', verify.sha(exception)):
             self.assertTrue(all(verify.check_notice(notice, lock, license_bytes, exception).values()))
+            linked = b'apache license\n' + exception
+            link_notice = b'foldhash\n' + license_bytes + b'\n(script-host-licenses/wasi-LICENSE-APACHE-LLVM)'
+            with patch.object(verify, 'WASI_LICENSE_SHA', verify.sha(linked)):
+                self.assertTrue(all(verify.check_notice(link_notice, lock, license_bytes, exception, linked).values()))
+                self.assertFalse(verify.check_notice(link_notice, lock, license_bytes, exception, b'wrong')['llvm_exception_full_text'])
 
     def test_verifier_end_to_end_success_drift_and_unknown_fixture(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -53,6 +94,7 @@ class Controls(unittest.TestCase):
                 'crates/fnv-codemod/assets/SCRIPT-HOST-NOTICES.md': b'foldhash\nlicense\nexception',
                 'crates/fnv-codemod/js-host/Cargo.lock': ('[[package]]\nname="foldhash"\nversion="0.2.0"\nchecksum="' + verify.FOLDHASH_ARCHIVE_SHA + '"\n').encode(),
                 'tools/codemod_wasm/llvm-exception.txt': b'exception',
+                'crates/fnv-codemod/assets/script-host-licenses/wasi-LICENSE-APACHE-LLVM': b'linked license',
                 'output/js_host.wasm': b'good-wasm', 'fold-license': b'license',
             }.items():
                 dest = root/path
@@ -68,6 +110,22 @@ class Controls(unittest.TestCase):
                 (root/'output/js_host.wasm').write_bytes(b'good-wasm')
                 with patch.object(verify.subprocess, 'check_output', return_value=tracked.encode()+b'\0crates/fnv-codemod/tests/fixtures/new/unknown.wasm\0'):
                     self.assertEqual(verify.main(), 1)
+
+    def test_license_inputs_are_attributed_but_not_claimed_linked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            crate = root/'crate'
+            crate.mkdir()
+            (crate/'LICENSE').write_bytes(b'license text')
+            metadata = root/'guest-metadata.json'
+            metadata.write_text('{"packages":[{"name":"demo","version":"1.0.0","manifest_path":' +
+                                json.dumps(str(crate/'Cargo.toml')) + ',"license":"MIT","source":null}]}', encoding='utf-8')
+            out = root/'out'
+            result = license_inputs.collect([metadata], out)
+            item = result['packages'][0]
+            self.assertEqual(item['name'], 'demo')
+            self.assertEqual((out/item['texts'][0]['artifact']).read_bytes(), b'license text')
+            self.assertIn('do not establish linked', result['note'])
 
 if __name__ == '__main__':
     unittest.main()
