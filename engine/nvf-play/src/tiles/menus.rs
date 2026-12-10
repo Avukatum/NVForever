@@ -754,9 +754,9 @@ pub fn write_text_sizes_of(ui: &mut Ui, tiles: &[TileId], last: &mut SizesWritte
         // FalloutNV.esm, isolated staging copy, tools/capture/text_metrics_probe.py:
         // P6856_EmptyText (font 3, empty string) w=14 h=31, matching P6856_FullText
         // ("A", font 3) w=14 h=31, and MM_Title (font 6) 14 x 38 in hud_menus
-        // 2026-10-31]. Main's measurement supersedes the title-only branch this PR
-        // carried; scale is 1.0 off the gated mod path, so this is
-        // size(font, string, wrap) verbatim there.
+        // 2026-10-31]. Off the gated mod path `scale` is 1.0, so this is
+        // size(font, string, wrap) verbatim there; on a marked tile the wrap
+        // is divided by `scale` and the measured size is multiplied by it.
         let measured = {
             let (width, height) = size(font, &string, wrap.map(|w| w / scale));
             (width * scale, height * scale)
