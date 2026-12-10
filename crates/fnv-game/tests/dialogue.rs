@@ -3055,6 +3055,7 @@ fn a_speech_check_counts_a_success_or_a_failure() {
 /// `[Speech]`); one run on the subject tests the speaker and gives none.
 #[test]
 fn a_skill_check_run_on_the_player_reference_gives_its_level() {
+    use fnv_game::cond::RunOn;
     use fnv_game::misc_stats::SPEECH_SUCCESSES;
     let mut f = fixture();
     let set_run_on = |f: &mut Fixture, run_on: RunOn| {
