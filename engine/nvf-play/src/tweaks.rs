@@ -2861,8 +2861,7 @@ fn hold_breath_asked(hold_breath: bool, scope_on: bool, shift_held: bool, breath
 /// paying [`TweakSettings::breath_ap`] Action Points a second; with none left it is let
 /// go. In god mode nothing is paid.
 fn hold_breath(
-    time: Res<Time>,
-    state: Res<State<crate::PlayState>>,
+    (time, state): (Res<Time>, Res<State<crate::PlayState>>),
     tweaks: Res<TweakSettings>,
     keys: Res<ButtonInput<KeyCode>>,
     control: crate::bindings::ControlInput,
