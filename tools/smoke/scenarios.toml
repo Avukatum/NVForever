@@ -42565,9 +42565,9 @@ env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "6:setcasino
 args = ["--cell", "ULCasino", "--play", "--hour", "21", "--no-voice", "--no-messages"]
 run_seconds = 140
 expect = [
-  { re = 'says \[GREETING\] 001602FB', label = "the floor manager comes with the Small Fry comp at level 1" },
+  { re = 'VMS18WhiteGloveFloorManagerREF says \[GREETING\] 0x001602FB ', label = "the floor manager comes with the Small Fry comp at level 1" },
   { re = 'casino: UltraLuxeCasinoData at winnings level 2: its winnings quest VCasinoCompsUltraLuxe starts', label = "level 2 starts the winnings quest again after the Small Fry line stopped it" },
-  { re = 'says \[GREETING\] 001602FC', label = "he comes again with the Big Winner comp at level 2" },
+  { re = 'VMS18WhiteGloveFloorManagerREF says \[GREETING\] 0x001602FC ', label = "he comes again with the Big Winner comp at level 2" },
 ]
 forbid = [
   { text = "panicked", label = "a panic" },
