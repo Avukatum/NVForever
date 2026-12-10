@@ -59,7 +59,11 @@ him first, at the meeting point 545 units from the marker, gets the same greetin
 Either way the objective ticks there, before the player goes into the building. NVForever
 runs these records as written. The smoke scenario `nipton-vulpes-recon-objective` checks
 that the greeting does not start from the south road's trigger, and that it starts at
-0x0016B095 and completes the objective.
+0x0016B095 and completes the objective. In its first run, Vulpes was enabled and walked to
+the meeting point as the player reached the south road's trigger, and he did not greet for
+the 27 s the player stayed there. Once the player was at 0x0016B095, his Dialogue package
+started the conversation in the same frame. Its GREETING line 0x0013AC1B completed
+objective 10 at the line's end, and the stage stayed 10 [observed: smoke run, 2026-12-10].
 
 Whether the original's greeting starts at the same place, and whether the objective ticks
 on it, is observer check 7010-nipton-vulpes-greeting-objective. Until that is answered the
