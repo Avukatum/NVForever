@@ -859,7 +859,7 @@ All of it is in `GameSnapshot`.
   is left as #1595's [design: Tab is the way out, never an order; how the original's
   Tab chooses among several Goodbyes is not checked]; at a line's own choices Tab is
   refused, as at a forced conversation's choices without a Goodbye, and the player
-  chooses (#7006) [design; observer check 297]. Breaking off there would cut the quest's
+  chooses (#7006) [design; observer check 298]. Breaking off there would cut the quest's
   line: Doc Mitchell's last choices after his Pip-Boy and jumpsuit lines (INFO 0x001057E5,
   0x001057E6) are VCG01DocMitchellTopic083, 084 and 085; 083's and 084's lines follow up
   into the farewell INFO 0x001057E7 (Goodbye, topic VCG01DocMitchellTopic076), and 085

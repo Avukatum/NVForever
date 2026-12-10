@@ -667,7 +667,7 @@ enum Act {
 /// line's own choices without one, forced (the aids), break off, else be refused: a
 /// forced conversation, whose choices may all lead to a line the quest needs (#7006: Doc
 /// Mitchell's last three choices all end in the farewell 0x001057E7, whose end script
-/// opens his door; breaking off there skipped it) [design; observer check 297 asks the
+/// opens his door; breaking off there skipped it) [design; observer check 298 asks the
 /// original].
 fn resolve(act: Act, leave: Option<usize>, topic_list: bool) -> Act {
     match (act, leave) {
