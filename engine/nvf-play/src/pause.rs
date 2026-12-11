@@ -7094,7 +7094,7 @@ mod tests {
         assert_eq!(c.held_secs(), 11.0);
         // A cut is a frame or two: the clock stands still for them only.
         assert_eq!(c.crossing(true, 20.0), None);
-        assert_eq!(c.crossing(false, 20.02), Some(0.02));
+        assert!(c.crossing(false, 20.02).is_some_and(|s| (s - 0.02).abs() < 1e-4));
         assert!((c.at(22.52).unwrap() - 11.5).abs() < 1e-4);
         // Without the other switches it holds the aids' clock alone.
         let mut alone = WorldAidClock::new(false).waiting_crossings(true);
