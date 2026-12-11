@@ -25,7 +25,7 @@ use bevy_render::{
         ComponentUniforms, DynamicUniformIndex, ExtractComponentPlugin, UniformComponentPlugin,
     },
     render_resource::*,
-    renderer::{RenderContext, RenderDevice, ViewQuery},
+    renderer::{RenderAdapter, RenderContext, RenderDevice, ViewQuery},
     texture::{CachedTexture, TextureCache},
     view::ViewTarget,
     GpuResourceAppExt, Render, RenderApp, RenderStartup, RenderSystems,
@@ -39,6 +39,28 @@ use upsampling_pipeline::{
 };
 
 const BLOOM_TEXTURE_FORMAT: TextureFormat = TextureFormat::Rg11b10Ufloat;
+
+// Legacy GL-003: all bloom pyramid levels must be renderable, filterable
+// and blendable. Prefer the stock packed HDR format, then RGBA16F. Check
+// both the physical adapter and the format capabilities enabled on the device.
+fn bloom_texture_format(adapter: &RenderAdapter, device: &RenderDevice) -> Option<TextureFormat> {
+    let required_usages = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
+    let required_flags = TextureFormatFeatureFlags::FILTERABLE | TextureFormatFeatureFlags::BLENDABLE;
+    [BLOOM_TEXTURE_FORMAT, TextureFormat::Rgba16Float]
+        .into_iter()
+        .find(|format| {
+            let actual = adapter.get_texture_format_features(*format);
+            let enabled = if device.features().contains(WgpuFeatures::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES) {
+                actual
+            } else {
+                format.guaranteed_format_features(device.features())
+            };
+            actual.allowed_usages.contains(required_usages)
+                && enabled.allowed_usages.contains(required_usages)
+                && actual.flags.contains(required_flags)
+                && enabled.flags.contains(required_flags)
+        })
+}
 
 #[derive(Default)]
 pub struct BloomPlugin;
@@ -319,7 +341,9 @@ fn prepare_bloom_textures(
     mut texture_cache: ResMut<TextureCache>,
     render_device: Res<RenderDevice>,
     views: Query<(Entity, &ExtractedCamera, &Bloom)>,
+    pipeline: Res<BloomDownsamplingPipeline>,
 ) {
+    let Some(format) = pipeline.texture_format else { return };
     for (entity, camera, bloom) in &views {
         if let Some(viewport) = camera.physical_viewport_size {
             // How many times we can halve the resolution minus one so we don't go unnecessarily low
@@ -340,7 +364,7 @@ fn prepare_bloom_textures(
                 mip_level_count: mip_count,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
-                format: BLOOM_TEXTURE_FORMAT,
+                format,
                 usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             };

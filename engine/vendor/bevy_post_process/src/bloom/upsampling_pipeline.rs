@@ -1,7 +1,7 @@
 use bevy_core_pipeline::FullscreenShader;
 
 use super::{
-    downsampling_pipeline::BloomUniforms, Bloom, BloomCompositeMode, BLOOM_TEXTURE_FORMAT,
+    downsampling_pipeline::{BloomDownsamplingPipeline, BloomUniforms}, Bloom, BloomCompositeMode,
 };
 use bevy_asset::{load_embedded_asset, AssetServer, Handle};
 use bevy_ecs::{
@@ -134,15 +134,17 @@ pub fn prepare_upsampling_pipeline(
     pipeline_cache: Res<PipelineCache>,
     mut pipelines: ResMut<SpecializedRenderPipelines<BloomUpsamplingPipeline>>,
     pipeline: Res<BloomUpsamplingPipeline>,
+    downsampling: Res<BloomDownsamplingPipeline>,
     views: Query<(&ExtractedView, Entity, &Bloom)>,
 ) {
+    let Some(texture_format) = downsampling.texture_format else { return };
     for (view, entity, bloom) in &views {
         let pipeline_id = pipelines.specialize(
             &pipeline_cache,
             &pipeline,
             BloomUpsamplingPipelineKeys {
                 composite_mode: bloom.composite_mode,
-                target_format: BLOOM_TEXTURE_FORMAT,
+                target_format: texture_format,
             },
         );
 

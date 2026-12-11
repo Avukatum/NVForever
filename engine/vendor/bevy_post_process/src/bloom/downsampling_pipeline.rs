@@ -1,6 +1,6 @@
 use bevy_core_pipeline::FullscreenShader;
 
-use super::{Bloom, BLOOM_TEXTURE_FORMAT};
+use super::{bloom_texture_format, Bloom, BLOOM_TEXTURE_FORMAT};
 use bevy_asset::{load_embedded_asset, AssetServer, Handle};
 use bevy_ecs::{
     prelude::{Component, Entity},
@@ -13,7 +13,7 @@ use bevy_render::{
         binding_types::{sampler, texture_2d, uniform_buffer},
         *,
     },
-    renderer::RenderDevice,
+    renderer::{RenderAdapter, RenderDevice},
 };
 use bevy_shader::Shader;
 use bevy_utils::default;
@@ -26,6 +26,7 @@ pub struct BloomDownsamplingPipelineIds {
 
 #[derive(Resource)]
 pub struct BloomDownsamplingPipeline {
+    pub(crate) texture_format: Option<TextureFormat>,
     /// Layout with a texture, a sampler, and uniforms
     pub bind_group_layout: BindGroupLayoutDescriptor,
     pub sampler: Sampler,
@@ -56,6 +57,7 @@ pub struct BloomUniforms {
 pub fn init_bloom_downsampling_pipeline(
     mut commands: Commands,
     render_device: Res<RenderDevice>,
+    render_adapter: Res<RenderAdapter>,
     fullscreen_shader: Res<FullscreenShader>,
     asset_server: Res<AssetServer>,
 ) {
@@ -84,7 +86,14 @@ pub fn init_bloom_downsampling_pipeline(
         ..Default::default()
     });
 
+    let texture_format = bloom_texture_format(&render_adapter, &render_device);
+    match texture_format {
+        Some(format) if format != BLOOM_TEXTURE_FORMAT => tracing::info!("Legacy GL-003: bloom uses {format:?} instead of {BLOOM_TEXTURE_FORMAT:?}"),
+        None => tracing::warn!("Legacy GL-003: bloom unavailable; no compatible HDR pyramid format"),
+        _ => {}
+    }
     commands.insert_resource(BloomDownsamplingPipeline {
+        texture_format,
         bind_group_layout,
         sampler,
         fullscreen_shader: fullscreen_shader.clone(),
@@ -134,7 +143,7 @@ impl SpecializedRenderPipeline for BloomDownsamplingPipeline {
                 shader_defs,
                 entry_point: Some(entry_point),
                 targets: vec![Some(ColorTargetState {
-                    format: BLOOM_TEXTURE_FORMAT,
+                    format: self.texture_format.expect("bloom format checked before specialization"),
                     blend: None,
                     write_mask: ColorWrites::ALL,
                 })],
@@ -152,6 +161,7 @@ pub fn prepare_downsampling_pipeline(
     pipeline: Res<BloomDownsamplingPipeline>,
     views: Query<(Entity, &Bloom)>,
 ) {
+    if pipeline.texture_format.is_none() { return; }
     for (entity, bloom) in &views {
         let prefilter = bloom.prefilter.threshold > 0.0;
 
