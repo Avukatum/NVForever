@@ -115,21 +115,26 @@ jobs:
       # checkout instead (its wit-bindgen is pinned =0.64.0 in
       # crates/nvforever-codemod/Cargo.toml), so the fixture exercises the
       # head under test, not a stale revision. The ignored test panics when
-      # NVF_RUST_SDK_COMPONENT is unset, and the file check below fails the
-      # step first when the build produced no component.
+      # NVF_RUST_SDK_COMPONENT is unset, the file check below fails the
+      # step first when the build produced no component, and the captured
+      # test output must show exactly that one test passing (cargo --exact
+      # alone would pass with zero tests selected). The template build
+      # passes --target-dir explicitly so its output path does not depend
+      # on any ambient CARGO_TARGET_DIR.
       - name: Rust SDK template component
         shell: bash
         run: |
           set -euo pipefail
           sdk_dir="$RUNNER_TEMP/rust-sdk-template"
           cp -r templates/codemod-rust-template "$sdk_dir"
-          rm -rf "$sdk_dir/.github"
           sed -i "s|git = \"https://github.com/LootJunkieAzza/NVForever\", branch = \"main\"|path = \"$GITHUB_WORKSPACE/crates/nvforever-codemod\"|" "$sdk_dir/Cargo.toml"
           grep -q "path = \"$GITHUB_WORKSPACE/crates/nvforever-codemod\"" "$sdk_dir/Cargo.toml"
-          cargo build --manifest-path "$sdk_dir/Cargo.toml" --target wasm32-wasip2 --release
+          cargo build --manifest-path "$sdk_dir/Cargo.toml" --target wasm32-wasip2 --release --target-dir "$sdk_dir/target"
           component="$sdk_dir/target/wasm32-wasip2/release/my_codemod.wasm"
           test -f "$component"
-          NVF_RUST_SDK_COMPONENT="$component" cargo test --release --locked -p fnv-codemod --lib -- runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls --exact --ignored
+          NVF_RUST_SDK_COMPONENT="$component" cargo test --release --locked -p fnv-codemod --lib -- runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls --exact --ignored 2>&1 | tee "$sdk_dir/test.log"
+          grep -Eq "^test runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls \.\.\. ok$" "$sdk_dir/test.log"
+          grep -q "test result: ok\. 1 passed" "$sdk_dir/test.log"
       - name: Core clippy
         run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
 

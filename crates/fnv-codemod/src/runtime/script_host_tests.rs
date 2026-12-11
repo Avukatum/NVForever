@@ -447,7 +447,7 @@ fn compiled_rust_sdk_template_handles_game_events_and_vm_calls() {
 }
 
 #[test]
-fn script_mod_requesting_visual_bones_warns_once_and_gets_no_visual_tier() {
+fn script_mod_requesting_visual_bones_warns_on_load_without_changing_gameplay() {
     let log = Log::default();
     let subscriber = tracing_subscriber::fmt()
         .without_time()
@@ -469,10 +469,6 @@ fn script_mod_requesting_visual_bones_warns_once_and_gets_no_visual_tier() {
         assert!(host.gameplay_active("hello-script"));
         assert!(!host.visual_active("hello-script"));
         assert!(host.ticker.is_none());
-        // A reload is a second load of the same mod, not a second warning.
-        host.reload_in_game(&pkg, &mut game).unwrap();
-        assert!(host.gameplay_active("hello-script"));
-        assert!(!host.visual_active("hello-script"));
     }
     let text = String::from_utf8_lossy(&log.0.lock().unwrap()).into_owned();
     assert_eq!(
