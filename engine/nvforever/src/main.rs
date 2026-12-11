@@ -2358,6 +2358,22 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             }),
             ..default()
         });
+    // Legacy E004: bridge Winit's owned display into the GL renderer without adding
+    // a dependency from bevy_render to bevy_winit. Winit has built its event loop
+    // before RenderPlugin; the actual window can be created later.
+    #[cfg(target_os = "linux")]
+    let default_plugins = {
+        struct LegacyDisplayPlugin;
+        impl Plugin for LegacyDisplayPlugin {
+            fn build(&self, app: &mut App) {
+                if let Some(handle) = app.world().get_resource::<bevy::winit::DisplayHandleWrapper>() {
+                    let display = handle.0.clone();
+                    app.insert_resource(bevy::render::NvfDisplayHandle(Box::new(display)));
+                }
+            }
+        }
+        default_plugins.add_before::<bevy::render::RenderPlugin>(LegacyDisplayPlugin)
+    };
     // Android handles controllers natively via ControllerDevices.java; gilrs does not support Android.
     #[cfg(target_os = "android")]
     let default_plugins = default_plugins.disable::<bevy::gilrs::GilrsPlugin>();

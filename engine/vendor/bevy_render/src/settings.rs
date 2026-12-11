@@ -263,6 +263,8 @@ impl RenderCreation {
         &self,
         future_resources: FutureRenderResources,
         primary_window: Option<RawHandleWrapperHolder>,
+        #[cfg(target_os = "linux")]
+        display: Option<Box<dyn wgpu_types::instance::WgpuHasDisplayHandle>>,
         #[cfg(feature = "raw_vulkan_init")]
         raw_vulkan_init_settings: renderer::raw_vulkan_init::RawVulkanInitSettings,
     ) -> bool {
@@ -280,6 +282,8 @@ impl RenderCreation {
                     let render_resources = renderer::initialize_renderer(
                         backends,
                         primary_window,
+                        #[cfg(target_os = "linux")]
+                        display,
                         &settings,
                         #[cfg(feature = "raw_vulkan_init")]
                         raw_vulkan_init_settings,

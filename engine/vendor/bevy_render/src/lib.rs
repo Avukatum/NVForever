@@ -536,10 +536,19 @@ fn send_time(time_sender: Res<TimeSender>) {
     }
 }
 
+/// Owned platform display connection for the Linux GLES instance (Legacy E004).
+/// Insert before RenderPlugin builds; ownership transfers to wgpu when GL is selected.
+#[cfg(target_os = "linux")]
+#[derive(bevy_ecs::prelude::Resource)]
+pub struct NvfDisplayHandle(pub Box<dyn wgpu_types::instance::WgpuHasDisplayHandle>);
+
 /// Inserts a [`FutureRenderResources`] created from this [`RenderCreation`].
 ///
 /// Returns true if creation was successful, false otherwise.
 fn insert_future_resources(render_creation: &RenderCreation, main_world: &mut World) -> bool {
+    // Legacy E004: Winit owns the display before the first window exists.
+    #[cfg(target_os = "linux")]
+    let display = main_world.remove_resource::<NvfDisplayHandle>().map(|handle| handle.0);
     let primary_window = main_world
         .query_filtered::<&RawHandleWrapperHolder, With<PrimaryWindow>>()
         .single(main_world)
@@ -556,6 +565,8 @@ fn insert_future_resources(render_creation: &RenderCreation, main_world: &mut Wo
     let success = render_creation.create_render(
         future_resources.clone(),
         primary_window,
+        #[cfg(target_os = "linux")]
+        display,
         #[cfg(feature = "raw_vulkan_init")]
         raw_vulkan_init_settings,
     );

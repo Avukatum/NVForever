@@ -199,14 +199,32 @@ async fn find_adapter_by_name(
 pub async fn initialize_renderer(
     backends: Backends,
     primary_window: Option<RawHandleWrapperHolder>,
+    #[cfg(target_os = "linux")]
+    display: Option<Box<dyn wgpu_types::instance::WgpuHasDisplayHandle>>,
     options: &WgpuSettings,
     #[cfg(feature = "raw_vulkan_init")]
     raw_vulkan_init_settings: raw_vulkan_init::RawVulkanInitSettings,
 ) -> RenderResources {
+    // Legacy E004: GLES must know the native display when EGL is initialized.
+    // Keep the existing Vulkan and non-Linux paths unchanged.
+    #[cfg(target_os = "linux")]
+    let display = if backends.contains(Backends::GL) && !backends.contains(Backends::VULKAN) {
+        if display.is_some() {
+            info!("legacy: providing Winit owned display handle to GLES instance");
+        } else {
+            warn!("legacy: GLES instance has no Winit owned display handle");
+        }
+        display
+    } else {
+        None
+    };
     let instance_descriptor = wgpu::InstanceDescriptor {
         backends,
         flags: options.instance_flags,
         memory_budget_thresholds: options.instance_memory_budget_thresholds,
+        #[cfg(target_os = "linux")]
+        display,
+        #[cfg(not(target_os = "linux"))]
         display: None,
         backend_options: wgpu::BackendOptions {
             gl: wgpu::GlBackendOptions {
