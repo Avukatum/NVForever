@@ -45,6 +45,18 @@ echo "Exit code: $?"
 
 В UI выбрать Settings > Graphics > Quality > Low, раскрыть категорию; проверить Display: Anti-aliasing Off, Upscaler Off, Frame generation Off, Frame rate counter On. Штатно закрыть и повторить запуск для Smooth terrain. Сохранённые настройки проверять по UI и логу; Vanilla не равнозначен Low. Для дополнительного теста меньшего разрешения заменить только --size на 960x600. Результат исправленной команды ещё не получен.
 
+
+#### Перед повторным контролем Low: сохранённый INI
+
+Предыдущий запуск Low был в итоге на 2880x1800 из-за включения Full screen; fps-counter=0 в INI переопределил --fps. При закрытом движке, из E003, сделать резервную копию и исправить только существующие строки:
+```bash
+ini="$PWD/test-home-vulkan-intel/NVForever.ini"
+cp -a -- "$ini" "$ini.bak-$(date +%Y%m%d-%H%M%S)" && \
+sed -i -E 's/^borderless=.*/borderless=0/; s/^resolution=.*/resolution=1280x800;desktop/; s/^fps-counter=.*/fps-counter=1/; s/^anti-aliasing=.*/anti-aliasing=Off/' "$ini" && \
+grep -E '^(borderless|resolution|fps-counter|anti-aliasing|quality|smooth-terrain)=' "$ini"
+```
+Если строка отсутствует, проверить UI (не добавлять дубликат). Затем повторить каноническую Vulkan-команду выше, не включать Full screen. Проверить в логе `Quality row reads Low`, `surface 1280x800 physical`, terrain без smoothing; FPS в меню и стартовом интерьере. Сохранённые настройки могут переопределить CLI. Исправление проверено по исходникам, аппаратный результат пока неизвестен. Если Low всё ещё непригоден, отложить Vulkan и продолжить E004.
+
 ### E004 — первый аппаратный OpenGL (только после успешного CI)
 
 Из отдельного каталога E004 после проверки контрольной суммы и ldd, в нативном Wayland:
