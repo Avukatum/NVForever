@@ -2395,6 +2395,46 @@ pub(crate) mod bc5_tests {
         assert!(dds_texture(&dds(b"BC4U", 4, 4, 1, &[0; 8]), usage, true, false).err().unwrap().contains("BC4"));
     }
 
+    /// A legacy uncompressed 24-bit `R8G8B8` file (`DDPF_RGB`, 24 bits, masks 0xFF0000 /
+    /// 0xFF00 / 0xFF [documented: MS "Programming Guide for DDS", common formats table]) of
+    /// `w`x`h` with `mips` levels, then `payload`.
+    pub(crate) fn r8g8b8(w: u32, h: u32, mips: u32, payload: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0; 128];
+        bytes[..4].copy_from_slice(b"DDS ");
+        for (offset, value) in [(4, 124), (8, 0x2100F), (12, h), (16, w), (20, w * 3), (28, mips), (76, 32), (80, 0x40), (88, 24), (92, 0xFF_0000), (96, 0xFF00), (100, 0xFF), (108, 0x1000)] {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(payload);
+        bytes
+    }
+
+    /// Uncompressed 24-bit files load in every role a pack's file can have, at any size: the
+    /// rows are packed tight (`(width * 24 + 7) / 8` bytes, [documented: MS "Programming
+    /// Guide for DDS", DDS File Layout]), so a 5x3 file of three levels (5x3, 2x1, 1x1) is
+    /// 54 bytes, each texel stored B, G, R and read as opaque RGBA8; the colour space follows
+    /// the role, and no role finds a specular mask in it.
+    #[test]
+    fn uncompressed_24_bit_files_load_in_every_role_at_any_size() {
+        let payload: Vec<u8> = (0..54u8).collect();
+        let bytes = r8g8b8(5, 3, 3, &payload);
+        let want: Vec<u8> = payload.chunks(3).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
+        for usage in [TextureUsage::Color, TextureUsage::Linear, TextureUsage::Normal, TextureUsage::NormalTwoChannel] {
+            for bc in [true, false] {
+                let t = dds_texture(&bytes, usage, bc, false).unwrap_or_else(|e| panic!("{usage:?}, bc {bc}: {e}"));
+                let srgb = usage == TextureUsage::Color;
+                assert_eq!(t.image.texture_descriptor.format, if srgb { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm }, "{usage:?}");
+                assert_eq!((t.image.width(), t.image.height(), t.image.texture_descriptor.mip_level_count), (5, 3, 3));
+                assert_eq!(t.image.data.as_deref(), Some(want.as_slice()), "{usage:?}: tight rows, B G R to R G B A");
+                assert_eq!(t.source, Some(fnv_dds::Format::R8G8B8));
+                if usage == TextureUsage::Normal {
+                    assert!(t.lacks_alpha, "a 24-bit normal map holds no specular mask");
+                }
+            }
+        }
+        // One byte short of the tight layout: refused as cut off, never read with padded rows.
+        assert!(dds_texture(&bytes[..bytes.len() - 1], TextureUsage::Color, true, false).is_err());
+    }
+
     /// The two-channel role has handles of its own beside the Normal and Linear roles of the
     /// same file, and is among the roles a read-ahead offer and `has_or_ahead` look at.
     #[test]

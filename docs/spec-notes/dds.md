@@ -71,7 +71,18 @@ which the original draws textured; refused, they drew white (#4488)].
 - Each level halves width and height (rounding down, minimum 1).
 - Block formats store 4×4 texel blocks: 8 bytes per block for DXT1, 16 for DXT3/DXT5;
   blocks per level = max(1, ceil(w/4)) × max(1, ceil(h/4)) [documented: MS DDS].
-  Uncompressed levels take w × h × (bit count / 8) bytes.
+  Uncompressed levels take w × h × (bit count / 8) bytes: each row is
+  `(width × bits-per-pixel + 7) / 8` bytes, packed, not padded to four bytes, and the
+  header's pitch field is not used, as writers fill it "unreliably or inconsistently"
+  [documented: MS "Programming Guide for DDS", DDS File Layout, the pitch of "other
+  formats"]. So a 24-bit R8G8B8 row of an odd width (a 5-texel row is 15 bytes, the 2×1 and
+  1×1 levels of any chain 6 and 3) is read as stored; the engine takes R8G8B8 in every
+  flat role (colour, linear data, normal map, an authored set's `_n`), as opaque RGBA8
+  (tests: fnv-dds `r8g8b8_rows_are_tight_on_every_level_whatever_the_width`, nvf-assets
+  `uncompressed_24_bit_files_load_in_every_role_at_any_size`). A writer that padded the
+  rows (only levels whose row is not already a multiple of four bytes differ) would hold
+  more bytes than the layout needs; they are taken as trailing data (below) and the rows
+  of such levels read skewed [hypothesis: no such file seen].
 - Cube maps (capabilities-2 value 0xFE00: cube map with all six faces [documented: MS
   DDS]) store six faces one after another, each a full mip chain. Six files are cube maps.
 - A volume texture is marked by capabilities-2 bit 0x200000 (`DDSCAPS2_VOLUME` [documented:

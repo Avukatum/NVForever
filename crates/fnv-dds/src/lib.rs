@@ -1227,6 +1227,27 @@ mod tests {
         assert!(matches!(Dds::parse(&odd), Err(DdsError::Unsupported(_))));
     }
 
+    /// 24-bit R8G8B8 rows are packed tight, `(width * 24 + 7) / 8` bytes, never padded to 4
+    /// [documented: MS "Programming Guide for DDS", DDS File Layout, the pitch of "other
+    /// formats"]: a 5x3 file of three levels (5x3, 2x1, 1x1) holds 45 + 6 + 3 bytes, and each
+    /// level is cut where its tight rows end. A file one byte short is cut off.
+    #[test]
+    fn r8g8b8_rows_are_tight_on_every_level_whatever_the_width() {
+        let masks = [0xFF0000, 0xFF00, 0xFF, 0];
+        let d = build(5, 3, 3, PF_RGB, &[0; 4], 24, masks, 0, 54);
+        let t = Dds::parse(&d).unwrap();
+        assert_eq!(t.format, Format::R8G8B8);
+        assert_eq!(t.levels[0].iter().map(|l| l.len()).collect::<Vec<_>>(), [45, 6, 3]);
+        assert_eq!(t.header.expected_size(Format::R8G8B8), 54);
+        assert_eq!(Dds::parse(&d[..d.len() - 1]).unwrap_err(), DdsError::SizeMismatch { expected: 54, actual: 53 });
+        // An odd width: every texel of a row read in order, stored B, G, R.
+        let mut d = build(3, 1, 1, PF_RGB, &[0; 4], 24, masks, 0, 0);
+        d.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let t = Dds::parse(&d).unwrap();
+        assert_eq!(to_rgba8(t.format, t.levels[0][0]).unwrap(), [3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255]);
+        assert_eq!(alpha_all_opaque(&d), Some(true), "no alpha: opaque");
+    }
+
     #[test]
     fn layouts_beyond_the_base_games() {
         let fmt = |flags, bits, masks| Dds::parse(&build(1, 1, 1, flags, &[0; 4], bits, masks, 0, (bits / 8) as usize)).map(|d| d.format);
