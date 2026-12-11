@@ -62,7 +62,7 @@ use bevy_render::{
     render_asset::RenderAssets,
     render_phase::*,
     render_resource::*,
-    renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
+    renderer::{RenderAdapterInfo, RenderContext, RenderDevice, RenderQueue, ViewQuery},
     texture::*,
     view::ExtractedView,
     Extract,
@@ -1091,7 +1091,7 @@ pub enum LightEntity {
 pub fn prepare_lights(
     mut commands: Commands,
     mut texture_cache: ResMut<TextureCache>,
-    (render_device, render_queue): (Res<RenderDevice>, Res<RenderQueue>),
+    (render_device, render_queue, adapter_info): (Res<RenderDevice>, Res<RenderQueue>, Res<RenderAdapterInfo>),
     mut global_clusterable_object_meta: ResMut<GlobalClusterableObjectMeta>,
     mut light_meta: ResMut<LightMeta>,
     views: Query<
@@ -1622,6 +1622,11 @@ pub fn prepare_lights(
 
     // NVForever held light shadow maps: the point texture is taken before the lights' GPU
     // data (moved up from below), as its id decides whether a held light's cube holds its maps.
+    // Legacy GL-005: native GLES HAL chooses Cube for a six-layer texture,
+    // but our point and ALCS far shadow shaders bind CubeArray. Allocate a
+    // spare cube on Linux GL only. Logical light slots are unchanged, and
+    // static-copy textures use the same padded extent.
+    let min_point_cubes = if cfg!(target_os = "linux") && adapter_info.backend == wgpu_types::Backend::Gl { 2 } else { 1 };
     let point_light_depth_texture = texture_cache.get(
         &render_device,
         TextureDescriptor {
@@ -1629,7 +1634,7 @@ pub fn prepare_lights(
                 width: point_light_shadow_map.size as u32,
                 height: point_light_shadow_map.size as u32,
                 // NVForever held light shadow maps: room for every slot.
-                depth_or_array_layers: nvf_cubes.max(nvf_near_shadow_maps_count).max(1) as u32 * 6,
+                depth_or_array_layers: nvf_cubes.max(nvf_near_shadow_maps_count).max(min_point_cubes) as u32 * 6,
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -1657,7 +1662,7 @@ pub fn prepare_lights(
                 size: Extent3d {
                     width: point_light_shadow_map.size as u32,
                     height: point_light_shadow_map.size as u32,
-                    depth_or_array_layers: nvf_cubes.max(nvf_near_shadow_maps_count).max(1) as u32 * 6,
+                    depth_or_array_layers: nvf_cubes.max(nvf_near_shadow_maps_count).max(min_point_cubes) as u32 * 6,
                 },
                 mip_level_count: 1,
                 sample_count: 1,
@@ -1677,7 +1682,7 @@ pub fn prepare_lights(
         size: Extent3d {
             width: nvf_far_size,
             height: nvf_far_size,
-            depth_or_array_layers: nvf_far_cubes.max(1) as u32 * 6,
+            depth_or_array_layers: nvf_far_cubes.max(min_point_cubes) as u32 * 6,
         },
         mip_level_count: 1,
         sample_count: 1,

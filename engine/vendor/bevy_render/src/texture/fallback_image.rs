@@ -1,6 +1,6 @@
 use crate::{
     render_resource::*,
-    renderer::{RenderDevice, RenderQueue},
+    renderer::{RenderAdapterInfo, RenderDevice, RenderQueue},
     texture::{DefaultImageSampler, GpuImage},
 };
 use bevy_asset::RenderAssetUsages;
@@ -73,13 +73,27 @@ fn fallback_image_new(
     samples: u32,
     value: u8,
 ) -> GpuImage {
+    fallback_image_new_with_cube_layers(render_device, render_queue, default_sampler, format, dimension, samples, value, 6)
+}
+
+fn fallback_image_new_with_cube_layers(
+    render_device: &RenderDevice,
+    render_queue: &RenderQueue,
+    default_sampler: &DefaultImageSampler,
+    format: TextureFormat,
+    dimension: TextureViewDimension,
+    samples: u32,
+    value: u8,
+    cube_array_layers: u32,
+) -> GpuImage {
     // TODO make this configurable per channel
 
     let extents = Extent3d {
         width: 1,
         height: 1,
         depth_or_array_layers: match dimension {
-            TextureViewDimension::Cube | TextureViewDimension::CubeArray => 6,
+            TextureViewDimension::Cube => 6,
+            TextureViewDimension::CubeArray => cube_array_layers,
             _ => 1,
         },
     };
@@ -183,7 +197,7 @@ impl FromWorld for FallbackImage {
                 1,
                 255,
             ),
-            cube_array: fallback_image_new(
+            cube_array: fallback_image_new_with_cube_layers(
                 render_device,
                 render_queue,
                 default_sampler,
@@ -191,6 +205,10 @@ impl FromWorld for FallbackImage {
                 TextureViewDimension::CubeArray,
                 1,
                 255,
+                // Legacy GL-005: GLES HAL treats exactly six layers as a Cube.
+                // Two fully initialized dummy cubes keep the requested array view.
+                if cfg!(target_os = "linux") && world.get_resource::<RenderAdapterInfo>()
+                    .is_some_and(|info| info.backend == wgpu::Backend::Gl) { 12 } else { 6 },
             ),
             d3: fallback_image_new(
                 render_device,
