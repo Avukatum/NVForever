@@ -29,10 +29,10 @@ and archive commands in the verified build logs, against the SDK sysroot.
 
 Byte-match evidence: clean hosted CI jobs (`codemod-wasm`, pinned Rust 1.100.1
 and WASI SDK 34.0) reproduced byte-identical outputs — `luau_host.wasm`
-(1,513,117 bytes, SHA-256
-`5867b86a83dc09fc179f37acd74b4bd4ccdbcb89c26d2d8e6854c2da65ec893a`) and the
-scope fixture (70,475 bytes, SHA-256
-`a64b38fd15d2f825ebc62d4b6168bee2b212535ec841f032ca9eaae635f3940a`) — matching
+(1,513,120 bytes, SHA-256
+`00e5b1af7077256f80c4dee1777242ab3e06631fcb6d834f4c06a02c33be4cc9`) and the
+scope fixture (70,466 bytes, SHA-256
+`9dd8af9e5a6cfde98ed47a712a414fab6ea80128480c4d9dcd349b8c1d392573`) — matching
 the checked-in bytes for both blobs. The optional `codemod-wasm` job runs
 independently of the required `ci` aggregate whenever guest inputs change.
 A byte match proves which build is shipped; retained object-section coverage
