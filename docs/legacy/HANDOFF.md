@@ -1,4 +1,16 @@
-# Передача работы в новый чат — E004 (2026-12-11)
+# Передача работы в новый чат — E005 (2026-12-11)
+
+**Актуальный следующий шаг:** реализовать минимальные обратимые исправления E005 и подготовить новую CI-сборку. E004 CI success ([run 48842424956](https://github.com/Avukatum/NVForever/actions/runs/48842424956)), source `ca83e9e7857460abae63100ce49e00910ece94b8`, аппаратный GL Intel/Wayland, surface [Fifo], первый кадр и видимое меню 1280x800 достигнуты, затем два воспроизводимых вылета. Фатальный стандартный Bevy SSAO `ssao_preprocess_depth_pipeline` (textureGatherOffset GLSL signature); дополнительная validation error `R32Float is not renderable` в blit warm. Кэш уже автоматически очищен без эффекта. E004 lang/ru и CP1251 подтверждены логом; визуальная кириллица и fullscreen scaling ещё не проверены. См. последние записи STATUS/EXPERIMENTS и E005 в TECHNICAL.md.
+
+## Актуальный промпт E005
+
+Продолжи NVForever Legacy в Avukatum/NVForever через GitHub. Прочитай AGENTS.md и docs/legacy/{STATUS,HANDOFF,EXPERIMENTS,TECHNICAL,TESTING,BUILD,UPSTREAM_ISSUES}.md, CLAUDE.md; проверь актуальные ветки и Actions. Начинай от точного E004 SHA ca83e9e7857460abae63100ce49e00910ece94b8, сохрани E004. Не повторяй его тесты без новой гипотезы. Реализуй E005: сначала исследуй и устрани фатальный стандартный Bevy SSAO shader translation (не путать с собственным SSAO NVForever) и capability-filter для R32Float blit warm, проверь реальных потребителей формата. Предпочитай исправление, не отключение; если временный обход неизбежен, ограничь несовместимым GL-путём, сохрани исходную реализацию и зафиксируй обратимость в TECHNICAL.md (точные файлы, guard, SHA, причина, что сохранено и критерий восстановления). Не отключай лишние эффекты, не подавляй GPU validation, не ломай Vulkan. Отдельно продумай настоящий Low при старте и сохрани обязательные задачи русской локализации и ненативного fullscreen render resolution; не смешивай независимые непроверенные изменения. Подготовь E005 в legacy-opengl отдельными коммитами, зафиксируй точный новый source SHA в legacy-build.yml на main, переименуй артефакты/manifest для E005, сохрани --locked GLES+Vulkan, raw tar.gz, schemas/lang, лицензии и диагностику. Локально не компилируй. Проверь доступность manual dispatch, запусти только если connector поддерживает, иначе дай владельцу ссылку на workflow. Не повторяй отменённый Vulkan FPS-тест. После каждого шага обновляй STATUS/EXPERIMENTS/TECHNICAL и HANDOFF. Не утверждай, что CI или hardware test успешны без доказательств. По завершении дай точный SHA, run/ссылку, список изменений и самодостаточную команду запуска E005 из каталога сборки.
+
+---
+
+# Исторический handoff E004 (не использовать как текущий план)
+
+## Историческая точка передачи E004
 
 Источник истины: [STATUS.md](STATUS.md), [EXPERIMENTS.md](EXPERIMENTS.md), AGENTS.md. E003 run 48818847415, исходный SHA 558acf9faadf0f5871709b6a565160ca96e4a5bc, уже скачан и проверен. Ubuntu 26.10, Intel Iris Pro 5200, Mesa 26.2.4. Wayland и XWayland: аппаратный GL, device OK, но surfaceless EGL и present modes [] -> panic. T1 PASS, T2 surface FAIL, T3 unverified. OpenSSL runtime установлен, schemas/lang скопированы. Повторять E003 не нужно.
 
