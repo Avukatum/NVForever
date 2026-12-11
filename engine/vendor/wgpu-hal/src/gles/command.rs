@@ -55,8 +55,8 @@ impl Default for State {
             stencil: Default::default(),
             depth_bias: Default::default(),
             alpha_to_coverage_enabled: Default::default(),
-            samplers: Default::default(),
-            texture_slots: Default::default(),
+            samplers: [None; super::MAX_SAMPLERS],
+            texture_slots: core::array::from_fn(|_| Default::default()),
             render_size: Default::default(),
             resolve_attachments: Default::default(),
             invalidate_attachments: Default::default(),
@@ -190,7 +190,7 @@ impl super::CommandEncoder {
         }
     }
 
-    fn rebind_sampler_states(&mut self, dirty_textures: u32, dirty_samplers: u32) {
+    fn rebind_sampler_states(&mut self, dirty_textures: u64, dirty_samplers: u64) {
         for (texture_index, slot) in self.state.texture_slots.iter().enumerate() {
             if dirty_textures & (1 << texture_index) != 0
                 || slot
@@ -240,7 +240,7 @@ impl super::CommandEncoder {
             .clone_from(&inner.immediates_descs);
 
         // rebind textures, if needed
-        let mut dirty_textures = 0u32;
+        let mut dirty_textures = 0u64;
         for (texture_index, (slot, &sampler_index)) in self
             .state
             .texture_slots
@@ -739,8 +739,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
         dynamic_offsets: &[wgt::DynamicOffset],
     ) {
         let mut do_index = 0;
-        let mut dirty_textures = 0u32;
-        let mut dirty_samplers = 0u32;
+        let mut dirty_textures = 0u64;
+        let mut dirty_samplers = 0u64;
         let group_info = layout.group_infos[index as usize].as_ref().unwrap();
 
         for (binding_layout, raw_binding) in group_info.entries.iter().zip(group.contents.iter()) {

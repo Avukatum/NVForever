@@ -130,10 +130,15 @@ use crate::{CopyExtent, TextureDescriptor};
 #[derive(Clone, Debug)]
 pub struct Api;
 
-//Note: we can support more samplers if not every one of them is used at a time,
-// but it probably doesn't worth it.
-const MAX_TEXTURE_SLOTS: usize = 16;
-const MAX_SAMPLERS: usize = 16;
+// Legacy GL-004: layout slots are global across both render stages, while
+// wgpu limits are per stage. Keep room for two sets of 32; the adapter exposes
+// only the stage/combined limits reported by the GL context (adapter.rs).
+// command.rs uses u64 dirty masks; do not increase these beyond 64 without
+// updating the masks and the slot-index representation.
+const MAX_TEXTURE_SLOTS: usize = 64;
+const MAX_SAMPLERS: usize = 64;
+const LEGACY_MAX_TEXTURES_PER_STAGE: u32 = 32;
+const { assert!(MAX_TEXTURE_SLOTS <= 64 && MAX_SAMPLERS <= 64) };
 const MAX_VERTEX_ATTRIBUTES: usize = 16;
 const ZERO_BUFFER_SIZE: usize = 256 << 10;
 const MAX_IMMEDIATES: usize = 64;

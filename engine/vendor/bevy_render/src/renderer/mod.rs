@@ -398,6 +398,13 @@ pub async fn initialize_renderer(
     .await
     .unwrap();
 
+    if adapter_info.backend == wgpu::Backend::Gl {
+        info!("Legacy GL-004: adapter textures/stage={} samplers/stage={}; device textures/stage={} samplers/stage={}",
+            adapter.limits().max_sampled_textures_per_shader_stage,
+            adapter.limits().max_samplers_per_shader_stage,
+            device.limits().max_sampled_textures_per_shader_stage,
+            device.limits().max_samplers_per_shader_stage);
+    }
     debug!("Configured wgpu adapter Limits: {:#?}", device.limits());
     debug!("Configured wgpu adapter Features: {:#?}", device.features());
 

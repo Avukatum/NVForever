@@ -767,6 +767,31 @@ impl super::Adapter {
         let max_color_attachment_bytes_per_sample =
             max_color_attachments * wgt::TextureFormat::MAX_TARGET_PIXEL_BYTE_COST;
 
+        // Legacy GL-004: desktop GL can expose more than the historical 16
+        // sampled textures. Query the actual context, not a GPU-name whitelist.
+        // Our layout allocator uses one namespace across vertex and fragment;
+        // reserve room for two disjoint stages within the combined GL limit.
+        // Retain the previous per-stage ceiling on GLES/WebGL.
+        let texture_stage_limit = if full_ver.is_some() {
+            let fragment = unsafe { gl.get_parameter_i32(glow::MAX_TEXTURE_IMAGE_UNITS) }.max(0) as u32;
+            let vertex = unsafe { gl.get_parameter_i32(glow::MAX_VERTEX_TEXTURE_IMAGE_UNITS) }.max(0) as u32;
+            let combined = unsafe { gl.get_parameter_i32(glow::MAX_COMBINED_TEXTURE_IMAGE_UNITS) }.max(0) as u32;
+            let compute = if supports_compute {
+                Some(unsafe { gl.get_parameter_i32(glow::MAX_COMPUTE_TEXTURE_IMAGE_UNITS) }.max(0) as u32)
+            } else {
+                None
+            };
+            let limit = fragment.min(vertex).min(compute.unwrap_or(u32::MAX))
+                .min(combined / 2)
+                .min(super::LEGACY_MAX_TEXTURES_PER_STAGE)
+                .min(super::MAX_TEXTURE_SLOTS as u32 / 2)
+                .min(super::MAX_SAMPLERS as u32 / 2);
+            log::info!("Legacy GL-004: GL texture units fragment={fragment} vertex={vertex} compute={compute:?} combined={combined}; exposed per stage={limit}");
+            limit
+        } else {
+            16
+        };
+
         let limits = crate::auxil::adjust_raw_limits(wgt::Limits {
             max_texture_dimension_1d: max_texture_size,
             max_texture_dimension_2d: max_texture_size,
@@ -781,8 +806,8 @@ impl super::Adapter {
             max_bindings_per_bind_group: u32::MAX,
             max_dynamic_uniform_buffers_per_pipeline_layout: max_uniform_buffers_per_shader_stage,
             max_dynamic_storage_buffers_per_pipeline_layout: max_storage_buffers_per_shader_stage,
-            max_sampled_textures_per_shader_stage: super::MAX_TEXTURE_SLOTS as u32,
-            max_samplers_per_shader_stage: super::MAX_SAMPLERS as u32,
+            max_sampled_textures_per_shader_stage: texture_stage_limit,
+            max_samplers_per_shader_stage: texture_stage_limit,
             max_storage_buffers_per_shader_stage,
             max_storage_textures_per_shader_stage,
             max_uniform_buffers_per_shader_stage,

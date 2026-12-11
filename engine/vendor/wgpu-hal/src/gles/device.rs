@@ -1349,6 +1349,20 @@ impl crate::Device for super::Device {
                     wgt::BindingType::ExternalTexture => unimplemented!(),
                 };
 
+                // The GL slot allocator is shared by shader stages. Reject a
+                // layout exceeding its physical namespace before array indexing
+                // or shifting a dirty mask (Legacy GL-004).
+                let stage_limits = &self.shared.limits;
+                let capacity = match entry.ty {
+                    wgt::BindingType::Texture { .. } => Some((stage_limits.max_sampled_textures_per_shader_stage * 2).min(super::MAX_TEXTURE_SLOTS as u32)),
+                    wgt::BindingType::Sampler { .. } => Some((stage_limits.max_samplers_per_shader_stage * 2).min(super::MAX_SAMPLERS as u32)),
+                    _ => None,
+                };
+                if capacity.is_some_and(|cap| u32::from(*counter) + entry.count.map_or(1, |c| c.get()) > cap) {
+                    log::error!("Legacy GL-004: pipeline layout exceeds the available global texture/sampler slots");
+                    return Err(crate::DeviceError::Unexpected);
+                }
+
                 binding_to_slot[entry.binding as usize] = *counter;
                 let br = naga::ResourceBinding {
                     group: group_index as u32,
