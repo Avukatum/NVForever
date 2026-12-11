@@ -1,6 +1,6 @@
 # Текущее состояние Legacy
 
-Обновлено: 2026-12-11. Состояние: E003: T0 пройден; Mesa/EGL preflight успешен; OpenSSL runtime установлен, ldd проходит; ресурсы v0.9.1 найдены, копирование и первый запуск ожидаются. T1 ещё не проверен.
+Обновлено: 2026-12-11. Состояние: E003 T0/T1 PASS (аппаратный Intel/Gl); device создан, T2 FAIL на пустых surface capabilities; T3 не подтверждён. Следующий шаг — контроль XWayland тем же ELF.
 
 ## Репозиторий и база
 
@@ -25,7 +25,7 @@
 - [x] Создать отдельный ручной workflow в форке (проверены регистрация, отсутствие release job и триггера публикации).
 - [x] Проверить Cargo feature graph и lockfile.
 - [x] Получить первый Linux-бинарник и сохранить build manifest/логи.
-- [ ] Подтвердить реальный Intel IntegratedGpu / Gl под нативной Ubuntu.
+- [x] Подтвердить реальный Intel IntegratedGpu / Gl под нативной Ubuntu (E003, Wayland).
 - [ ] Получить окно/меню и загрузить 3D-сцену.
 - [ ] Достичь стабильной игровой сессии, проверить Vulkan-регрессии и производительность.
 
@@ -81,3 +81,11 @@ T1–T9 не выполнены. CI не подтверждает совмест
 - [наблюдение] Найдена локальная Windows-сборка официального v0.9.1, содержащая schemas/script/functions.json. Копирование schemas/lang ещё не подтверждено.
 - [план] Скопировать schemas и lang из локального v0.9.1, проверить пути и sha256sum -c SHA256SUMS.txt. Использовать текущий unstripped ELF с параметрами TESTING.md и NVFOREVER_HOME="$PWD/test-home" для изоляции настроек и сохранений (переменная документирована upstream README-release.md v0.9.1). Первый запуск в Wayland, без переопределений Mesa; сохранить полный лог. При ошибке определить первый блокер по фактическому выводу.
 - [статус] T0 success, системный GL/EGL preflight success, ldd blocker resolved. T1–T9 ещё не проверены. Не менять исходники и не пересобирать; strip отложен.
+
+## E003 — первый аппаратный запуск Wayland: T1 PASS, T2 FAIL (2026-12-11, MSK)
+
+- [наблюдение] Скопированы schemas/lang из локального официального Windows v0.9.1; SHA256SUMS.txt: nvforever-gl OK. Запуск существующего ELF по TESTING.md с NVFOREVER_HOME на отдельном тестовом каталоге, NVF_REPORTS=0, WGPU_BACKEND=gl, полный backtrace и debug-фильтр. Ubuntu 26.10, Mesa 26.2.4-1ubuntu1, нативный Wayland. Run 48818847415, source 558acf9faadf0f5871709b6a565160ca96e4a5bc. Бинарник не менялся.
+- [наблюдение] wgpu Instance::new: created Gl backend; AdapterInfo: Mesa Intel(R) Iris(R) Pro Graphics P5200 (HSW GT3), vendor 32902, IntegratedGpu, backend Gl, driver_info 4.6 (Core Profile) Mesa 26.2.4-1ubuntu1. T1 PASS, реальный аппаратный GL, не llvmpipe. Device/queue созданы (Configured wgpu adapter Limits/Features после request device). Например max_texture_dimension_2d=16384, max_sampled_textures_per_shader_stage=16, max_binding_array_elements_per_shader_stage=0. CPU preprocessing fallback сработал, FSR/DLSS/frame generation недоступны/отключены, native rendering; аудио открыто. Игровые данные/скрипты подготовлены, окно 1280x800 создано по логам, main menu open по логам, но видимый кадр и ввод не подтверждены. Quality default Very High. T2 частично (device OK, surface/present FAIL), T3 unverified, T4–T9 untested.
+- [наблюдение] EGL: No (or unknown) windowing system ... Using surfaceless platform; native-render и presentation: No config found, off-screen succeeds. RequestAdapterOptions compatible_surface: None. Далее frame pace: the surface (Gl) supports present modes []; Render thread panic at vendor/bevy_render/src/view/window/mod.rs:835:13: Fallback system failed to choose present mode. This is a bug. Mode: AutoVsync, Options: []. Backtrace create_surfaces at :674 -> present_mode :834. Exit code 1. Не публикуем полный лог и личные пути.
+- [код] На точном SHA engine/vendor/bevy_render/src/renderer/mod.rs:206–210 InstanceDescriptor display: None; :250–266 surface создаётся только при наличии первичного window handle. engine/vendor/wgpu-hal/src/gles/egl.rs:846–864 при отсутствии распознанного display handle явно выбирает EGL_PLATFORM_SURFACELESS_MESA; :452 выбирает config и supports_native_window; :978–985 surface.presentable наследуется от supports_native_window. engine/vendor/wgpu-hal/src/gles/adapter.rs:1333–1383 возвращает capabilities только при presentable, иначе None; Linux GL при пригодной поверхности сообщает Fifo. engine/vendor/bevy_render/src/view/window/mod.rs:673–674,804–840 ожидает непустой список, panic если ни один fallback не найден; далее :686 ожидает формат. Это сильное объяснение причины, не доказательство корректности будущего исправления.
+- [решение] Не подставлять фиктивный Fifo, не отключать validation, не менять VSync/quality или Mesa как лечение пустых capabilities. Следующий дешёвый контроль E003 — тот же ELF через XWayland (`env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET`, DISPLAY задан) с отдельным логом, остальное без изменений. По коду ожидаем, что display: None может дать тот же surfaceless и panic; при подтверждении E004 — передать реальный owned display handle при GL instance init до выбора адаптера, исследовать жизненный цикл Bevy/Winit и API wgpu 30. Vulkan оставить неизменным, проверить точный SHA перед патчем. Не начинать сборку до результата контрольного запуска. Strip по-прежнему отложен.
