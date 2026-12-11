@@ -73,10 +73,11 @@ fn fallback_image_new(
     samples: u32,
     value: u8,
 ) -> GpuImage {
-    fallback_image_new_with_cube_layers(render_device, render_queue, default_sampler, format, dimension, samples, value, 6)
+    fallback_image_new_with_array_layers(render_device, render_queue, default_sampler, format, dimension, samples, value,
+        if dimension == TextureViewDimension::CubeArray { 6 } else { 1 })
 }
 
-fn fallback_image_new_with_cube_layers(
+fn fallback_image_new_with_array_layers(
     render_device: &RenderDevice,
     render_queue: &RenderQueue,
     default_sampler: &DefaultImageSampler,
@@ -84,7 +85,7 @@ fn fallback_image_new_with_cube_layers(
     dimension: TextureViewDimension,
     samples: u32,
     value: u8,
-    cube_array_layers: u32,
+    array_layers: u32,
 ) -> GpuImage {
     // TODO make this configurable per channel
 
@@ -93,7 +94,7 @@ fn fallback_image_new_with_cube_layers(
         height: 1,
         depth_or_array_layers: match dimension {
             TextureViewDimension::Cube => 6,
-            TextureViewDimension::CubeArray => cube_array_layers,
+            TextureViewDimension::CubeArray | TextureViewDimension::D2Array => array_layers,
             _ => 1,
         },
     };
@@ -179,7 +180,7 @@ impl FromWorld for FallbackImage {
                 1,
                 255,
             ),
-            d2_array: fallback_image_new(
+            d2_array: fallback_image_new_with_array_layers(
                 render_device,
                 render_queue,
                 default_sampler,
@@ -187,6 +188,9 @@ impl FromWorld for FallbackImage {
                 TextureViewDimension::D2Array,
                 1,
                 255,
+                // Legacy GL-008: a single layer becomes a plain D2 target in GLES HAL.
+                if cfg!(target_os = "linux") && world.get_resource::<RenderAdapterInfo>()
+                    .is_some_and(|info| info.backend == wgpu::Backend::Gl) { 2 } else { 1 },
             ),
             cube: fallback_image_new(
                 render_device,
@@ -197,7 +201,7 @@ impl FromWorld for FallbackImage {
                 1,
                 255,
             ),
-            cube_array: fallback_image_new_with_cube_layers(
+            cube_array: fallback_image_new_with_array_layers(
                 render_device,
                 render_queue,
                 default_sampler,

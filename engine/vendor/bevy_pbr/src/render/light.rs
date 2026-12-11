@@ -1261,6 +1261,17 @@ pub fn prepare_lights(
     #[cfg(all(feature = "webgl", target_arch = "wasm32", not(feature = "webgpu")))]
     let max_texture_cubes = 1;
 
+    // Legacy GL-008: keep the directional/spot allocation away from the
+    // GLES HAL cube target heuristic. Reserve a spare layer at the device
+    // ceiling if needed; point cube capacity above is intentionally unchanged.
+    let legacy_gl_d2_array = cfg!(target_os = "linux")
+        && adapter_info.backend == wgpu_types::Backend::Gl;
+    let max_texture_array_layers = if legacy_gl_d2_array && max_texture_array_layers % 6 == 0 {
+        max_texture_array_layers - 1
+    } else {
+        max_texture_array_layers
+    };
+
     // When storage buffers are available, rect lights are clustered.
     // Otherwise they fall back to a non-clustered uniform capped at `MAX_RECT_LIGHTS`.
     let rect_lights_are_clustered = global_clusterable_object_meta
@@ -1557,13 +1568,21 @@ pub fn prepare_lights(
         nvf_directional_high_water.reset();
         nvf_needed_directional_layers
     };
+    // Keep logical cascade/spot slots and the high-water mark unchanged.
+    // Only the physical allocation needs padding to select GL_TEXTURE_2D_ARRAY.
+    let directional_allocated_layers = if legacy_gl_d2_array {
+        let layers = nvf_directional_layers.max(2);
+        if layers % 6 == 0 { layers + 1 } else { layers }
+    } else {
+        nvf_directional_layers
+    };
     let directional_light_depth_texture = texture_cache.get(
         &render_device,
         TextureDescriptor {
             size: Extent3d {
                 width: nvf_directional_side,
                 height: nvf_directional_side,
-                depth_or_array_layers: nvf_directional_layers as u32,
+                depth_or_array_layers: directional_allocated_layers as u32,
             },
             mip_level_count: 1,
             sample_count: 1,
