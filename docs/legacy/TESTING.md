@@ -4,6 +4,70 @@
 
 Тестирует владелец на Ubuntu 26.10 и Intel Iris Pro 5200. WSLg/CI не подтверждают настоящий Haswell OpenGL. Использовать законно приобретённую игру; не загружать ESM/BSA/сохранения в публичный GitHub.
 
+
+## Актуальные самодостаточные команды запуска
+
+Каталоги E003/E004 и FalloutNV находятся рядом. Выполнять из каталога распакованного нужного релиза; `"$PWD/../FalloutNV"` — путь к соседней игровой папке, без зависимости от переменной предыдущего терминала. Если структура изменится, подставить полный фактический путь. Не публиковать личные абсолютные пути.
+
+Проверка (если любой пункт не выполнен, сначала устранить его):
+```bash
+test -x ./nvforever-gl && test -d "$PWD/../FalloutNV" && test -d "$PWD/schemas/fnv" && test -d "$PWD/schemas/nif" && test -f "$PWD/schemas/script/functions.json" && echo "Launch paths OK"
+```
+
+### E003 — аппаратный Vulkan, облегчённый контроль
+
+```bash
+set -o pipefail
+
+NVF_REPORTS=0 \
+WGPU_BACKEND=vulkan \
+WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER=1 \
+WGPU_ADAPTER_NAME="Intel" \
+RUST_BACKTRACE=0 \
+RUST_LOG=info \
+NVFOREVER_HOME="$PWD/test-home-vulkan-intel" \
+NVF_PLAY_SCRIPT_FUNCTIONS="$PWD/schemas/script/functions.json" \
+./nvforever-gl \
+  --esm-schema "$PWD/schemas/fnv" \
+  --nif-schema "$PWD/schemas/nif" \
+  --data "$PWD/../FalloutNV" \
+  --window windowed \
+  --size 1280x800 \
+  --graphics vanilla \
+  --msaa 1 \
+  --upscaler off \
+  --frame-generation off \
+  --fps \
+  2>&1 | tee "$HOME/nvforever-legacy-vulkan-low.log"
+
+echo "Exit code: $?"
+```
+
+В UI выбрать Settings > Graphics > Quality > Low, раскрыть категорию; проверить Display: Anti-aliasing Off, Upscaler Off, Frame generation Off, Frame rate counter On. Штатно закрыть и повторить запуск для Smooth terrain. Сохранённые настройки проверять по UI и логу; Vanilla не равнозначен Low. Для дополнительного теста меньшего разрешения заменить только --size на 960x600. Результат исправленной команды ещё не получен.
+
+### E004 — первый аппаратный OpenGL (только после успешного CI)
+
+Из отдельного каталога E004 после проверки контрольной суммы и ldd, в нативном Wayland:
+```bash
+set -o pipefail
+
+NVF_REPORTS=0 \
+WGPU_BACKEND=gl \
+RUST_BACKTRACE=full \
+RUST_LOG='info,bevy_render=debug,wgpu_core=debug,wgpu_hal=debug' \
+NVFOREVER_HOME="$PWD/test-home" \
+NVF_PLAY_SCRIPT_FUNCTIONS="$PWD/schemas/script/functions.json" \
+./nvforever-gl \
+  --esm-schema "$PWD/schemas/fnv" \
+  --nif-schema "$PWD/schemas/nif" \
+  --data "$PWD/../FalloutNV" \
+  2>&1 | tee "$HOME/nvforever-legacy-e004-gl.log"
+
+echo "Exit code: $?"
+```
+Не применять Vulkan opt-in к GL. Сначала проверить display handle, EGL platform, AdapterInfo и present modes, видимый кадр. Команда пока не испытана на E004.
+
+
 ## Предварительная диагностика
 
 ```bash
@@ -12,7 +76,7 @@ eglinfo -B
 vulkaninfo --summary
 printf 'Session: %s\n' "$XDG_SESSION_TYPE"
 ```
-Если утилит нет, установить соответствующие mesa-utils/vulkan-tools при необходимости. Версии драйвера, GPU, session type записать. Сохранить копию пользовательской конфигурации и тестировать на отдельной копии релиза. Точный путь NVForever.ini и команды запуска сверить с launcher/документацией данной версии, не править неизвестные ключи. Для первого теста vanilla/low, 1280×720, дополнительные эффекты выключены. По проверенному tools/release/nvforever.sh v0.9.1 официальный wrapper задаёт NVF_PLAY_SCRIPT_FUNCTIONS, --esm-schema и --nif-schema. Для эксперимента копировать wrapper и заменить только имя бинарника либо использовать эквивалентные аргументы ниже. Всегда NVF_REPORTS=0; передавать --data с путём к законной копии игры (заменить /path/to/FalloutNV своим путём).
+Если утилит нет, установить соответствующие mesa-utils/vulkan-tools при необходимости. Версии драйвера, GPU, session type записать. Сохранить копию пользовательской конфигурации и тестировать на отдельной копии релиза. Точный путь NVForever.ini и команды запуска сверить с launcher/документацией данной версии, не править неизвестные ключи. Для первого теста vanilla/low, 1280×720, дополнительные эффекты выключены. По проверенному tools/release/nvforever.sh v0.9.1 официальный wrapper задаёт NVF_PLAY_SCRIPT_FUNCTIONS, --esm-schema и --nif-schema. Для эксперимента копировать wrapper и заменить только имя бинарника либо использовать эквивалентные аргументы ниже. Всегда NVF_REPORTS=0; передавать --data с путём к законной копии игры (использовать соседнюю папку либо явный реальный путь).
 
 ## Дешёвый тест готового релиза
 
@@ -21,20 +85,20 @@ printf 'Session: %s\n' "$XDG_SESSION_TYPE"
 set -o pipefail
 NVF_REPORTS=0 WGPU_BACKEND=gl RUST_BACKTRACE=full \
 RUST_LOG='info,bevy_render=debug,wgpu_core=debug,wgpu_hal=debug' \
-./nvforever.sh --data "/path/to/FalloutNV" 2>&1 | tee ~/nvforever-stock-gl.log
+./nvforever.sh --data "$PWD/../FalloutNV" 2>&1 | tee ~/nvforever-stock-gl.log
 ```
 Проверенный официальный wrapper v0.9.1 не переопределяет WGPU_BACKEND. При желании отдельно диагностировать штатный Vulkan (vulkaninfo, реальный ICD; VK_LOADER_DRIVERS_SELECT='*hasvk*' только после проверки имени ICD и поддержки фильтра драйвером). Не смешивать результаты с GL.
 
 ## Legacy
 
-E003 уже скачан и распакован владельцем; не скачивать повторно. Проверить локальный SHA256SUMS.txt из распакованного tar.gz, если ещё не проверен. Не выполнять strip до первого аппаратного теста. Использовать текущий unstripped бинарник рядом со схемами и ресурсами официального Linux-релиза v0.9.1. В Bash из каталога релиза (путь /path/to/FalloutNV заменить реальным путём к игре, при пробелах заключить в кавычки):
+E003 уже скачан и распакован владельцем; не скачивать повторно. Проверить локальный SHA256SUMS.txt из распакованного tar.gz, если ещё не проверен. Не выполнять strip до первого аппаратного теста. Использовать текущий unstripped бинарник рядом со схемами и ресурсами официального Linux-релиза v0.9.1. В Bash из каталога релиза (игра находится в соседнем каталоге FalloutNV; при другом расположении заменить путь):
 ```bash
 set -o pipefail
 NVF_REPORTS=0 WGPU_BACKEND=gl RUST_BACKTRACE=full \
 RUST_LOG='info,bevy_render=debug,wgpu_core=debug,wgpu_hal=debug' \
 NVF_PLAY_SCRIPT_FUNCTIONS="$PWD/schemas/script/functions.json" \
 ./nvforever-gl --esm-schema "$PWD/schemas/fnv" --nif-schema "$PWD/schemas/nif" \
---data "/path/to/FalloutNV" 2>&1 | tee ~/nvforever-legacy-gl.log
+--data "$PWD/../FalloutNV" 2>&1 | tee ~/nvforever-legacy-gl.log
 ```
 После завершения или падения проверить код возврата (сразу после pipeline: `echo $?`), наличие аппаратного AdapterInfo, устройство и окно. Для первого теста сохранять полный диагностический лог; если логирование не применилось, проверить реализацию LogPlugin/настройки на точном SHA.
 
@@ -45,7 +109,7 @@ NVF_REPORTS=0 WGPU_BACKEND=gl RUST_BACKTRACE=full \
 RUST_LOG='info,bevy_render=debug,wgpu_core=debug,wgpu_hal=debug' \
 NVF_PLAY_SCRIPT_FUNCTIONS="$PWD/schemas/script/functions.json" \
 ./nvforever-gl --esm-schema "$PWD/schemas/fnv" --nif-schema "$PWD/schemas/nif" \
---data "/path/to/FalloutNV" 2>&1 | tee ~/nvforever-legacy-gl-x11.log
+--data "$PWD/../FalloutNV" 2>&1 | tee ~/nvforever-legacy-gl-x11.log
 ```
 Проверить реальный backend, а не только значение переменной. Не выставлять WGPU_FORCE_FALLBACK_ADAPTER=0 как гарантию запрета программного рендеринга — обработку этого параметра нужно проверять отдельно.
 
