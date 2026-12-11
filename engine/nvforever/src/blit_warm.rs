@@ -18,13 +18,14 @@
 //! a later camera finds its pipeline ready. The formats are those of the window (Bevy
 //! names a window's Bgra8UnormSrgb Rgba8UnormSrgb) and of the image targets
 //! (Bgra8UnormSrgb for the Pip-Boy, terminal, scope and table views, Rgba16Float for the
-//! reflection, R32Float for the ripples); a camera after the first on a target blends
+//! reflection, R32Float was retained in the warm list from the former ripple target); a camera after the first on a target blends
 //! (alpha blending); no camera sets a compositing space [engineering choice: a dozen small
 //! full-screen pipelines].
 
 use bevy::core_pipeline::blit::{BlitPipeline, BlitPipelineKey};
 use bevy::prelude::*;
-use bevy::render::render_resource::{BlendState, PipelineCache, SpecializedRenderPipelines, TextureFormat};
+use bevy::render::render_resource::{BlendState, PipelineCache, SpecializedRenderPipelines, TextureFormat, TextureFormatFeatureFlags, TextureUsages};
+use bevy::render::renderer::{RenderAdapter, RenderAdapterInfo, RenderDevice};
 use bevy::render::{Render, RenderApp, RenderSystems};
 
 /// The output formats of the game's views.
@@ -62,6 +63,9 @@ impl Plugin for BlitWarmPlugin {
 /// render app's start-up).
 fn warm(
     mut done: Local<bool>,
+    adapter: Res<RenderAdapter>,
+    adapter_info: Res<RenderAdapterInfo>,
+    device: Res<RenderDevice>,
     cache: Res<PipelineCache>,
     blit: Option<Res<BlitPipeline>>,
     pipelines: Option<ResMut<SpecializedRenderPipelines<BlitPipeline>>>,
@@ -71,11 +75,33 @@ fn warm(
     }
     let (Some(blit), Some(mut pipelines)) = (blit, pipelines) else { return };
     let keys = keys();
+    let mut queued = 0;
     for key in &keys {
+        // Legacy E005 / GL-002: never request an unsupported color attachment or
+        // blend variant on GL. The current ripple texture is sampled and written
+        // by the CPU upload, not a render attachment.
+        if adapter_info.backend == wgpu::Backend::Gl {
+            let actual = adapter.get_texture_format_features(key.target_format);
+            let enabled = if device.features().contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES) {
+                actual
+            } else {
+                key.target_format.guaranteed_format_features(device.features())
+            };
+            let renderable = actual.allowed_usages.contains(TextureUsages::RENDER_ATTACHMENT)
+                && enabled.allowed_usages.contains(TextureUsages::RENDER_ATTACHMENT);
+            let blendable = actual.flags.contains(TextureFormatFeatureFlags::BLENDABLE)
+                && enabled.flags.contains(TextureFormatFeatureFlags::BLENDABLE);
+            if !renderable || (key.blend_state.is_some() && !blendable) {
+                info!("Legacy GL-002: skip blit warm {:?} blend={} (renderable={renderable}, blendable={blendable})",
+                    key.target_format, key.blend_state.is_some());
+                continue;
+            }
+        }
         pipelines.specialize(&cache, &blit, *key);
+        queued += 1;
     }
     *done = true;
-    info!("blit warm: {} upscaling pipelines queued for compiling at start-up", keys.len());
+    info!("blit warm: {queued} upscaling pipelines queued for compiling at start-up");
 }
 
 #[cfg(test)]
