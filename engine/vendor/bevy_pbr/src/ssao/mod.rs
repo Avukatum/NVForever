@@ -27,7 +27,7 @@ use bevy_render::{
         },
         *,
     },
-    renderer::{RenderAdapter, RenderContext, RenderDevice, RenderQueue, ViewQuery},
+    renderer::{RenderAdapter, RenderAdapterInfo, RenderContext, RenderDevice, RenderQueue, ViewQuery},
     sync_component::SyncComponentPlugin,
     sync_world::RenderEntity,
     texture::{CachedTexture, TextureCache},
@@ -57,6 +57,16 @@ impl Plugin for ScreenSpaceAmbientOcclusionPlugin {
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
+
+        // Legacy E005 / GL-001: Naga 30's GLSL writer cannot lower a raw depth
+        // gather to sampler2DShadow (and explicitly rejects depth textureLoad).
+        // Do not queue this plugin's eager compute pipelines on GLES. Leave the
+        // independent NVForever AO implementation and every non-GL backend intact.
+        // Remove this guard when a raw-depth GLSL path has been validated.
+        if render_app.world().resource::<RenderAdapterInfo>().backend == wgpu_types::Backend::Gl {
+            warn!("Legacy GL-001: standard Bevy SSAO unavailable (Naga raw depth gather); NVForever AO unchanged");
+            return;
+        }
 
         if render_app
             .world()
