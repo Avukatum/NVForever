@@ -1,11 +1,10 @@
 # Spec note: a Mod Organizer 2 instance and profile
 
-> **Not a precedent for new notes** (umbrella #7235, 2026-12-10). The sources listed below
-> are MO2's source code, read as documentation when this note was written. New facts about
-> MO2, here or in any other note, cite MO2's public documentation (the MO2 wiki on GitHub,
-> the STEP "Guide:Mod Organizer") or are `[observed]` on a running MO2; MO2's source is not
-> read for them. This note's existing facts stand until a public source or an observation
-> replaces each one.
+> **Sources** (maintainer decision 2026-12-10, #7251; `LEGAL.md`, "Sources we use"). The
+> `[documented: MO2 …]` citations in this note name Mod Organizer 2's GPL-3.0 source code,
+> read as documentation for how MO2 lays out its instance and profile files (no code
+> copied). Each claim taken from MO2's source cites the MO2 file or function, alongside
+> MO2's public documentation and `[observed]` checks.
 
 Clean-room description in plain language of the files NVForever reads when it merges a Mod
 Organizer 2 profile itself (#1526). Confidence tags: **[documented]** cites a public source,

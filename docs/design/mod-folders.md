@@ -8,10 +8,9 @@ engine does the merge itself, inside its own virtual file system (#1526): point 
 instance and a profile, and the profile's enabled mods' loose files are read as if they sat in
 `Data`, the overwrite folder last, and the profile's `plugins.txt` decides the load order.
 
-The `[documented: MO2 …]` citations in this page name MO2's source code, read as documentation
-when it was written; that is not a precedent (docs/spec-notes/mod-organizer-profile.md, "Not a
-precedent for new notes"). New MO2 facts cite MO2's public documentation or are `[observed]` on
-a running MO2.
+The `[documented: MO2 …]` citations in this page name Mod Organizer 2's GPL-3.0 source code,
+read as documentation per `LEGAL.md` ("Sources we use"; #7251), citing the MO2 file or function
+for each claim (see also `docs/spec-notes/mod-organizer-profile.md`).
 
 The instance and the profile stay MO2's: installing mods, ordering them and ticking plugins is
 still done in MO2 (on Windows, or in a Windows install shared with a Linux one). NVForever
