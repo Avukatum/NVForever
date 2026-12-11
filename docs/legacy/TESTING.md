@@ -6,7 +6,7 @@
 
 ```bash
 set -o pipefail
-sha256sum -c SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt && \
 NVF_REPORTS=0 WGPU_BACKEND=gl NVF_CODE_PAGE=1251 NVF_LANG_DIR="$PWD/lang" \
 NVFOREVER_HOME="$PWD/test-home-e005" NVF_PLAY_SCRIPT_FUNCTIONS="$PWD/schemas/script/functions.json" \
 RUST_BACKTRACE=full RUST_LOG='info,bevy_render=debug,wgpu_core=debug,wgpu_hal=debug' \
