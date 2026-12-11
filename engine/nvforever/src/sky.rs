@@ -3019,6 +3019,25 @@ pub fn interior_clip(sky: Res<SkyState>, mut cam: Query<&mut Projection, With<Fl
 /// [design: docs/design/tweaks.md].
 const NO_FOG_FAR: f32 = 1_000_000.0;
 
+/// Log where the outdoor light and grade come from (the climate, the weather, its adapters
+/// and the worldspace's image space, each with the plugins that carry it) whenever one of
+/// them changes outdoors: `sky: sources: ...` (`fnv_world::imagespace::grade_sources`). A
+/// player's report (#6054) showed a mod's climate and a weather whose fog and grade were
+/// not the record's, without the plugin that changed them.
+pub fn tell_grade_sources(world: Option<Res<WorldData>>, sky: Option<Res<SkyState>>, mut told: Local<Option<(u32, u32, Option<u32>)>>) {
+    let (Some(world), Some(sky)) = (world, sky) else { return };
+    if sky.interior.is_some() {
+        return;
+    }
+    let now = (sky.climate.form_id, sky.weather.form_id, sky.world_image_space_id);
+    if *told == Some(now) {
+        return;
+    }
+    *told = Some(now);
+    let climate = Some(now.0).filter(|&c| c != 0);
+    info!("sky: sources: {}", fnv_world::imagespace::grade_sources(world.lo, world.schema, climate, now.1, now.2));
+}
+
 /// The sky's colours now, for GetCurrentSkyColor (`fnv_game::nvse_jg9`); populated in
 /// interiors as well as exteriors [observed: `w6_t1_09_jg_sky_color_interior`,
 /// `docs/spec-notes/ext-jg9.md` §6].
