@@ -22990,6 +22990,40 @@ order = [[
 ]]
 
 [[scenario]]
+name = "nav-obstacles-placed-enabled"
+kind = "tool"
+source = "issue #5341 (docs/spec-notes/navmesh.md §4c): an obstacle placed enabled under an enable parent cuts the navmesh while enabled only when the navmesh runs unbroken under the middle of its footprint in triangles at most 4 times its area"
+note = "Load order as the co-op pilot's (Lonesome Road at index 04). Lonesome Road's exit-barrier wrecks CarStack04 0x04008914 and Car01HulkBodyStatic 0x04003EFE (under NVDLC04Road01ExitBarrierWarhead01REF) cut; the Hoover Dam sandbag 0x00168F64 on Colonel Moore's way to the podium does not (a hole under its middle), nor SandbagStraight 0x0013BC20 (triangles 7.3 times its footprint) or the REPCONN basement's toxic barrel 0x000CEE03 (15.7); the BoxCar 0x000F3EF2, Initially Disabled, still cuts."
+areas = ["nav"]
+paths = ["crates/fnv-nav/src/obstacles.rs", "crates/fnvtool/src/nav_path.rs", "crates/fnvtool/src/nav_cmd.rs"]
+commands = [["nav", "obstacles", "{data}", "FalloutNV.esm", "DeadMoney.esm", "HonestHearts.esm", "OldWorldBlues.esm", "LonesomeRoad.esm", "GunRunnersArsenal.esm", "--schema", "schemas/fnv"]]
+expect = [
+  { json = "list.?reference=0x04008914.ever_cuts", schema = "fnv.nav.obstacles/1", equals = true, count = 1, label = "Lonesome Road's CarStack04 at the exit barrier cuts" },
+  { json = "list.?reference=0x04003EFE.ever_cuts", schema = "fnv.nav.obstacles/1", equals = true, count = 1, label = "Lonesome Road's Car01HulkBodyStatic at the exit barrier cuts" },
+  { json = "list.?reference=0x00168F64.ever_cuts", schema = "fnv.nav.obstacles/1", equals = false, count = 1, label = "the Hoover Dam sandbag on Moore's way does not cut" },
+  { json = "list.?reference=0x0013BC20.ever_cuts", schema = "fnv.nav.obstacles/1", equals = false, count = 1, label = "a sandbag in triangles far larger than it does not cut" },
+  { json = "list.?reference=0x000CEE03.ever_cuts", schema = "fnv.nav.obstacles/1", equals = false, count = 1, label = "a toxic barrel in triangles far larger than it does not cut" },
+  { json = "list.?reference=0x000F3EF2.ever_cuts", schema = "fnv.nav.obstacles/1", equals = true, count = 1, label = "the Initially Disabled box car still cuts" },
+  { json = "list.?space=WastelandNV.cuts_at_start", schema = "fnv.nav.obstacles/1", equals = true, count = 0, label = "no Mojave obstacle cuts at the start (those placed enabled are at Hoover Dam)" },
+]
+
+[[scenario]]
+name = "nav-obstacles-warhead-blown"
+source = "issue #5341 (docs/spec-notes/navmesh.md §4c): Lonesome Road's exit-barrier wrecks cut the navmesh while their enable parent, the warhead, stands, and free it when it is disabled (as its script does when blown up)"
+note = "Needs the add-ons (Lonesome Road at index 04, as the co-op pilot's load order). The warhead NVDLC04Road01ExitBarrierWarhead01REF 0x04008916 is disabled by the console at 9 s, as NVDLC04WarheadSCRIPT disables it on its 30th hit; the switch is applied to the whole graph, loaded cells or not. Its children placed enabled (0x04008914 CarStack04 and others) go off, those set opposite come on."
+areas = ["ai", "nav"]
+paths = ["crates/fnv-nav/src/obstacles.rs", "crates/fnv-ai/src/carry.rs", "engine/nvforever/src/residents.rs", "engine/nvforever/src/nav.rs"]
+env = { NVF_PLAY_TEST_CONSOLE = "9:04008916.disable;9.3:close" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12"]
+run_seconds = 14
+expect = [
+  { re = 'nav: \d+ obstacles that can be enabled or disabled stand on the navmesh, \d+ enabled as placed, ([1-9]\d*) triangles cut', range = [1, 100000], label = "obstacles placed enabled over unbroken navmesh cut at the start" },
+]
+order = [[
+  { re = 'nav: obstacles switched \[[^\]]*04008914 off[^\]]*\]; \d+ triangles cut now', label = "the warhead disabled takes its wrecks off the navmesh" },
+]]
+
+[[scenario]]
 name = "explosion-ground-orientation"
 source = "ESM audit gap 28 (docs/spec-notes/explosion-effects.md, engine/nvforever/src/shot_fx.rs): an EXPL without Always Uses World Orientation is turned to the ground under it"
 note = "as missile-explosion with the grenade launcher: its 40mmGrenadeExplosion lacks the flag, so its model's +z goes along the ground's normal by the Prospector Saloon"
