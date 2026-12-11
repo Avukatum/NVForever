@@ -47,7 +47,7 @@ use bevy::render::render_resource::{
     Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor,
     ShaderStages, ShaderType, TextureFormat, TextureSampleType,
 };
-use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
+use bevy::render::renderer::{RenderAdapterInfo, RenderContext, RenderDevice, ViewQuery};
 use bevy::render::view::{ExtractedView, ViewTarget};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::ShaderRef;
@@ -325,6 +325,7 @@ impl Plugin for ImageSpacePlugin {
     fn build(&self, app: &mut App) {
         bevy::asset::embedded_asset!(app, "imagespace.wesl");
         bevy::asset::embedded_asset!(app, "imagespace_blur.wesl");
+        bevy::asset::embedded_asset!(app, "imagespace_blur_gl.wesl");
         app.init_resource::<ScreenModifiers>()
             .add_plugins(FullscreenMaterialPlugin::<ImageSpaceGrade>::default())
             // A modifier's sounds: before sfx plays them.
@@ -885,22 +886,35 @@ pub(crate) struct BlurPipelines {
     layouts: [BindGroupLayoutDescriptor; 2],
     sampler: Sampler,
     base: RenderPipelineDescriptor,
-    by_format: HashMap<(TextureFormat, bool), [CachedRenderPipelineId; BLUR_ENTRIES.len()]>,
+    by_format: HashMap<(TextureFormat, bool), [Option<CachedRenderPipelineId>; BLUR_ENTRIES.len()]>,
+    legacy_gl_flat_blur: bool,
 }
 
 /// The blur pipelines of a view, whether its depth is multisampled, and the picture's
 /// format they were built for.
 #[derive(Component)]
-pub(crate) struct BlurPipelineIds([CachedRenderPipelineId; BLUR_ENTRIES.len()], bool, TextureFormat);
+pub(crate) struct BlurPipelineIds([Option<CachedRenderPipelineId>; BLUR_ENTRIES.len()], bool, TextureFormat);
 
 /// The blur shader's passes, in the order they run: the motion blur, photo mode's lens
 /// blur (`crate::bokeh`), then the modifiers' blur across and down.
 const BLUR_ENTRIES: [&str; 6] = ["motion_blur", "bokeh_prefilter", "bokeh", "bokeh_fill", "blur_across", "blur_down"];
 
-fn init_blur(mut commands: Commands, device: Res<RenderDevice>, assets: Res<AssetServer>, fullscreen: Res<FullscreenShader>) {
+fn init_blur(mut commands: Commands, device: Res<RenderDevice>, assets: Res<AssetServer>, fullscreen: Res<FullscreenShader>, adapter: Res<RenderAdapterInfo>) {
+    // Legacy GL-006: Naga GLSL cannot load raw depth. Preserve the ordinary
+    // Gaussian screen blur via a separate shader with no depth binding.
+    // Motion reprojection, depth of field and photo bokeh require real depth
+    // and must not run with a fabricated value.
+    let legacy_gl_flat_blur = adapter.backend == wgpu::Backend::Gl;
+    if legacy_gl_flat_blur {
+        warn!("Legacy GL-006: using depth-independent screen blur; depth of field, motion blur and photo bokeh unavailable; sharp foreground protected by skipping blur");
+    }
     let screen = || (texture_2d(TextureSampleType::Float { filterable: true }), sampler(SamplerBindingType::Filtering), uniform_buffer::<ImageSpaceGrade>(true));
     let (a, b, c) = screen();
-    let single = BindGroupLayoutDescriptor::new("imagespace_blur_layout", &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, (a, b, c, texture_depth_2d())));
+    let single = if legacy_gl_flat_blur {
+        BindGroupLayoutDescriptor::new("imagespace_blur_gl_layout", &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, (a, b, c)))
+    } else {
+        BindGroupLayoutDescriptor::new("imagespace_blur_layout", &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, (a, b, c, texture_depth_2d())))
+    };
     let (a, b, c) = screen();
     let multi = BindGroupLayoutDescriptor::new("imagespace_blur_layout_ms", &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, (a, b, c, texture_depth_2d_multisampled())));
     // Filtered: each sample of the blur reads two pixels at once.
@@ -909,10 +923,14 @@ fn init_blur(mut commands: Commands, device: Res<RenderDevice>, assets: Res<Asse
         label: Some("imagespace_blur_pipeline".into()),
         layout: vec![single.clone()],
         vertex: fullscreen.to_vertex_state(),
-        fragment: Some(FragmentState { shader: assets.load("embedded://nvforever/imagespace_blur.wesl"), ..default() }),
+        fragment: Some(FragmentState { shader: assets.load(if legacy_gl_flat_blur {
+            "embedded://nvforever/imagespace_blur_gl.wesl"
+        } else {
+            "embedded://nvforever/imagespace_blur.wesl"
+        }), ..default() }),
         ..default()
     };
-    commands.insert_resource(BlurPipelines { layouts: [single, multi], sampler, base, by_format: HashMap::default() });
+    commands.insert_resource(BlurPipelines { layouts: [single, multi], sampler, base, by_format: HashMap::default(), legacy_gl_flat_blur });
 }
 
 fn prepare_blur(
@@ -923,11 +941,14 @@ fn prepare_blur(
 ) {
     for (entity, view, msaa) in &views {
         let format = view.target_format;
-        let multi = msaa.samples() > 1;
+        let multi = !pipelines.legacy_gl_flat_blur && msaa.samples() > 1;
         let ids = match pipelines.by_format.get(&(format, multi)) {
             Some(ids) => *ids,
             None => {
                 let ids = BLUR_ENTRIES.map(|entry| {
+                    if pipelines.legacy_gl_flat_blur && !matches!(entry, "blur_across" | "blur_down") {
+                        return None;
+                    }
                     let mut d = pipelines.base.clone();
                     d.layout = vec![pipelines.layouts[multi as usize].clone()];
                     if let Some(f) = d.fragment.as_mut() {
@@ -937,7 +958,7 @@ fn prepare_blur(
                             f.shader_defs.push("MULTISAMPLED".into());
                         }
                     }
-                    cache.queue_render_pipeline(d)
+                    Some(cache.queue_render_pipeline(d))
                 });
                 pipelines.by_format.insert((format, multi), ids);
                 ids
@@ -951,7 +972,7 @@ fn prepare_blur(
 /// while its Blur is up, then blur it across and down while a modifier blurs or a depth of
 /// field is on (a view without a depth prepass is not blurred).
 pub(crate) fn blur_pass(
-    view: ViewQuery<(&ViewTarget, &DynamicUniformIndex<ImageSpaceGrade>, &ImageSpaceGrade, &BlurPipelineIds, &ViewPrepassTextures)>,
+    view: ViewQuery<(&ViewTarget, &DynamicUniformIndex<ImageSpaceGrade>, &ImageSpaceGrade, &BlurPipelineIds, Option<&ViewPrepassTextures>)>,
     pipelines: Res<BlurPipelines>,
     cache: Res<PipelineCache>,
     uniforms: Res<ComponentUniforms<ImageSpaceGrade>>,
@@ -959,16 +980,25 @@ pub(crate) fn blur_pass(
     mut ctx: RenderContext,
 ) {
     let (target, index, grade, ids, prepass) = view.into_inner();
-    let (smear, bokeh, blur) = (grade.motion.x > 0.0, grade.bokeh.x > 0.0, grade.blur > 0.0 || grade.dof.x != 0.0);
-    if !(smear || bokeh || blur) || crate::ssao::depth_multisampled(prepass) != Some(ids.1) || !crate::ssao::format_matches(target, ids.2) {
+    let (smear, bokeh, blur, depth) = if pipelines.legacy_gl_flat_blur {
+        // A flat blur cannot keep a near foreground (e.g. Pip-Boy) sharp;
+        // skip it when that protection is requested, rather than blur the UI.
+        (false, false, grade.blur > 0.0 && grade.sharp <= 0.0, None)
+    } else {
+        let Some(prepass) = prepass else { return };
+        if crate::ssao::depth_multisampled(prepass) != Some(ids.1) { return; }
+        let Some(depth) = prepass.depth_only_view() else { return };
+        (grade.motion.x > 0.0, grade.bokeh.x > 0.0, grade.blur > 0.0 || grade.dof.x != 0.0, Some(depth))
+    };
+    if !(smear || bokeh || blur) || !crate::ssao::format_matches(target, ids.2) {
         return;
     }
-    let Some(depth) = prepass.depth_only_view() else { return };
     let wanted = [smear, bokeh, bokeh, bokeh, blur, blur];
     let mut passes = Vec::with_capacity(wanted.len());
     for (id, on) in ids.0.iter().zip(wanted) {
         if on {
-            let Some(p) = cache.get_render_pipeline(*id) else { return };
+            let Some(id) = *id else { return };
+            let Some(p) = cache.get_render_pipeline(id) else { return };
             passes.push(p);
         }
     }
@@ -979,7 +1009,10 @@ pub(crate) fn blur_pass(
     let span = bevy::render::diagnostic::RecordDiagnostics::time_span(&diagnostics, ctx.command_encoder(), "nvf_imagespace_blur");
     for pipeline in passes {
         let post = target.post_process_write();
-        let bind_group = device.create_bind_group("imagespace_blur_bind_group", &layout, &BindGroupEntries::sequential((post.source, &pipelines.sampler, binding.clone(), depth)));
+        let bind_group = match depth {
+            Some(depth) => device.create_bind_group("imagespace_blur_bind_group", &layout, &BindGroupEntries::sequential((post.source, &pipelines.sampler, binding.clone(), depth))),
+            None => device.create_bind_group("imagespace_blur_gl_bind_group", &layout, &BindGroupEntries::sequential((post.source, &pipelines.sampler, binding.clone()))),
+        };
         let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
             label: Some("imagespace_blur_pass"),
             color_attachments: &[Some(RenderPassColorAttachment { view: post.destination, depth_slice: None, resolve_target: None, ops: Operations::default() })],
