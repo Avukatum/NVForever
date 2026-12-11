@@ -1,6 +1,6 @@
 # Текущее состояние Legacy
 
-Обновлено: 2026-12-11. Состояние: E003: T0 успешно пройден; аппаратный OpenGL ещё НЕ подтверждён.
+Обновлено: 2026-12-11. Состояние: E003: T0 пройден; preflight Mesa/EGL успешен; запуск блокируют отсутствующие OpenSSL 3 runtime и schemas. T1 ещё не проверен.
 
 ## Репозиторий и база
 
@@ -66,3 +66,11 @@ T1–T9 не выполнены. CI не подтверждает совмест
 - [наблюдение] Владелец находится в нативной Ubuntu, существующий unstripped E003 `nvforever-gl` (~1.5 ГБ) уже распакован; аппаратные результаты ещё не предоставлены.
 - [план] Сначала `glxinfo -B`, `eglinfo -B`, тип сессии, проверка `ldd` и `schemas`; затем из каталога Linux-релиза 0.9.1 запуск `NVF_REPORTS=0 WGPU_BACKEND=gl RUST_BACKTRACE=full RUST_LOG='info,bevy_render=debug,wgpu_core=debug,wgpu_hal=debug' NVF_PLAY_SCRIPT_FUNCTIONS="$PWD/schemas/script/functions.json" ./nvforever-gl --esm-schema "$PWD/schemas/fnv" --nif-schema "$PWD/schemas/nif" --data "$GAME_DIR"` с `2>&1 | tee ~/nvforever-legacy-gl.log` и `set -o pipefail`. Проверить AdapterInfo (Intel/IntegratedGpu/Gl), device/surface, окно и меню. Вылет диагностировать по первой существенной ошибке и backtrace. Не считать тест выполненным до пользовательских логов.
 - [решение] Не менять Rust, файл ELF, размер, формат сборки и исходную ветку до результатов. Полный диагностический лог хранить локально; публично фиксировать лишь очищенные фрагменты.
+
+## E003 — предварительная диагностика Haswell (2026-12-11, MSK)
+
+- [наблюдение] Нативная сессия Wayland, X11 DISPLAY также доступен. glxinfo -B: direct rendering Yes, Accelerated yes, Intel Iris Pro P5200 HSW GT3 (8086:0d26), Mesa 26.2.4-1ubuntu1, OpenGL core/compat 4.6, GLES 3.2, unified memory, reported 1536 MB. eglinfo -B: EGL 1.5, аппаратный Intel на GBM, Wayland, X11, surfaceless и Device #0; Device #1 — отдельный llvmpipe (LLVM 22.1.8), не активный основной renderer. Драйверный preflight успешен; это не подтверждает AdapterInfo самого wgpu.
+- [наблюдение] ELF E003: 1.4 GiB по ls -lh, x86-64 PIE, dynamically linked, BuildID a8031db864c0af70051761de2baa1728107d6740, with debug_info, not stripped. ldd: `libssl.so.3 => not found`, `libcrypto.so.3 => not found`. В извлечённом каталоге E003 отсутствуют schemas/fnv, schemas/nif, schemas/script/functions.json.
+- [код] Workflow фактического run 48818847415 (main SHA 36a3c75e1ac04f30e5c5a0253e109d321eeb55d5) упаковывал только nvforever-gl, LICENSE, LEGAL.md, third-party notices, manifest и checksum; schemas/lang не включались. Upstream release.yml v0.9.1 копирует schemas и lang, README-release.md описывает требования и NVFOREVER_HOME. Это ожидаемый состав бинарного артефакта, но препятствие для автономного запуска. Ubuntu 26.10 предоставляет libssl3t64: https://packages.ubuntu.com/en/stonking/libssl3t64.
+- [план] Установить `sudo apt install libssl3t64`, проверить ldd повторно; найти уже имеющийся официальный релиз 0.9.1 и скопировать только schemas и lang в экспериментальный каталог либо получить отсутствующие ресурсы из точного исходного SHA 558acf9faadf0f5871709b6a565160ca96e4a5bc. Затем запуск E003 по TESTING.md, предпочтительно с отдельным NVFOREVER_HOME для тестовых настроек/сохранений. Не менять Mesa, не переходить на X11 без конкретной ошибки. T1–T9 ещё не выполнялись, двигатель пока не запускался; T0 success. Установка библиотеки и наличие ресурсов ещё не подтверждены.
+- [план] Для будущей необходимой сборки рассмотреть включение schemas/lang из того же source SHA и документирование runtime-зависимостей (OpenSSL 3 ABI). Не запускать новую сборку ради этого, не менять текущий ELF. Размер и strip отложены.
