@@ -1,6 +1,6 @@
 # Сборка без локального Rust: GitHub Actions
 
-> Актуальный E004: workflow на main закреплён на source ca83e9e7857460abae63100ce49e00910ece94b8, базовый upstream SHA прежний. Run ещё не запущен; артефакт nvforever-legacy-e004-linux-x86_64.tar.gz, raw без ZIP, включает schemas/lang того же source. keep_debug_info=true по умолчанию на этом диагностическом этапе. Исторический E003 ниже не пересобирать. См. STATUS.md.
+> Актуальный переход E004 → E005: E004 [run 48842424956](https://github.com/Avukatum/NVForever/actions/runs/48842424956) success; source ca83e9e7857460abae63100ce49e00910ece94b8. Raw tar.gz и lang уже получены владельцем. E005 ещё не реализован; только после обратимых патчей (TECHNICAL.md) закрепить новый source SHA, обновить имена E005, сохранить ручной workflow, --locked, GLES+Vulkan, schemas/lang и диагностику. Фактический strip/ELF size E004 не проверены. E004 не пересобирать.
 
 ## Решение
 
