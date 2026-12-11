@@ -41,11 +41,6 @@ main() {
 }
 main "$@" 2>&1 | tee "$log"
 statuses=("${PIPESTATUS[@]}")
-if grep -Fq 'quality presets: startup request Low, actual Low' "$log"; then
-    quality='Low confirmed by engine startup log'
-else
-    quality='Low NOT confirmed; inspect startup quality audit in log'
-fi
-printf '\n%s\nExit code: %s (tee: %s)\nFull log: %s\n' "$quality" "${statuses[0]}" "${statuses[1]}" "$log" | tee -a "$log"
+printf '\nExit code: %s (tee: %s)\nFull log: %s\n' "${statuses[0]}" "${statuses[1]}" "$log" | tee -a "$log"
 if (( statuses[0] != 0 )); then exit "${statuses[0]}"; fi
 exit "${statuses[1]}"

@@ -663,29 +663,8 @@ fn start_quality(world: &mut World) {
         world.write_message(bevy::app::AppExit::error());
         return;
     };
-    for key in &kept {
+    for key in kept {
         info!("quality presets: {label}: {key} kept from the command line");
-    }
-    // Audit the actual rows, not just the preset label or a successful call.
-    if let (Some(settings), Some(presets)) = (world.get_resource::<Settings>(), world.get_resource::<QualityPresets>()) {
-        if let Some(preset) = presets.presets.iter().find(|p| p.label == label) {
-            info!("quality presets: {label}: {} mapped rows from the install, {} engine choices", preset.rows.len(), preset.choices.len());
-            for (key, target) in &preset.rows {
-                let actual = settings.index(key).map(|i| {
-                    settings.choices(i).map_or_else(
-                        || settings.list()[i].value(world).to_string(),
-                        |c| (c.chosen)(world),
-                    )
-                });
-                info!("quality presets: {label} audit {key}: target={target} actual={actual:?} matches={:?} inactive={} cli_override={}",
-                    holds(world, settings, key, *target), greyed_by(world, settings, preset, key), kept.contains(key));
-            }
-            for (key, target) in &preset.choices {
-                let actual = settings.index(key).and_then(|i| settings.choices(i)).map(|c| (c.chosen)(world));
-                info!("quality presets: {label} audit {key}: target={target} actual={actual:?} matches={:?} cli_override={}",
-                    holds_choice(world, settings, key, target), kept.contains(key));
-            }
-        }
     }
     info!("quality presets: startup request {label}, actual {}", quality_reading(world));
 }
