@@ -147,7 +147,10 @@ refused (ground.rs:73), logged once for the first such file (texture.rs:1098 (in
 heights: <path> is <Format>, whose alpha is not read as a height (DXT5 is); such textures
 stay flat (the only one said)`). Only with Terrain parallax on and anti-tiling not
 applying. Depth fixed at 0.03. The file is parsed without `normalize_dds` (a PNG saved as
-`.dds` gives no height; it still loads as a picture).
+`.dds` gives no height; it still loads as a picture). A1R5G5B5 is missing from the list at
+ground.rs:73, so a ground diffuse in that layout with a real alpha comes back `NoAlpha`
+(quietly flat) instead of `Refused` (logged) or `Opaque`; DX10 code 86 reaches that path
+too since fix B. An old gap, not this branch's: G16.
 
 ## 7. Gaps ranked by how likely a real pack hits them
 
@@ -172,6 +175,8 @@ jojokengly's pack audit in #3486. "No figure" means nobody has counted it.
 | G12 | Ground packs whose height alpha is in DXT3, BC7 or uncompressed RGBA stay flat | low: Sandstone Desert 64 of 67, Tale of Two Landscapes 70 of 72 LTEX diffuses are DXT5 [observed, #3486] | small for uncompressed and DXT3 (an R8 image), large for BC7 | low | yes: #3486 part B chose DXT5 for the first version |
 | G13 | Scalar keys are case-sensitive; `normal_strength` is not a key | no figure | trivial | low | a nod |
 | G14 | DXT2/DXT4 FourCCs refused | no figure, none in the mod-list counts | small (premultiplied alpha) | low | yes (alpha meaning) |
+| G15 | A layout without alpha (R8G8B8, X8R8G8B8, R5G6B5, L8 ...) used as a game normal map with a top-level side under 4 texels keeps its made-up alpha of 255 as a full specular mask: `lacks_alpha` (texture.rs:585) knows such layouts only through the mean-alpha rule `alpha_unpainted` (texture.rs:440), which looks at levels of 4x4 and up only (the tiny-map case of #6232) | low: needs a tiny normal map in an uncompressed layout; no figure | small (count those layouts as lacking alpha) | low, but it changes how such maps look, so a change of its own | no; pinned as is by `uncompressed_24_bit_files_load_in_every_role_at_any_size` (5x3) |
+| G16 | Ground diffuse in A1R5G5B5 (legacy or DX10 86) with a real alpha: `ground_alpha` says `NoAlpha`, not `Refused` or `Opaque` (ground.rs:73), so the survey and the log say nothing | very low | trivial (add it to the list) | low | no |
 | — | Uncompressed 24-bit R8G8B8 | the roadmap's "accept 24-bit DDS" | — | — | **not a gap**: read already; pinned by fix A |
 | — | DX10 B8G8R8X8, B5G6R5, B5G5R5A1, B4G4R4A4 | none in the mod-list counts | — | — | **fixed**: fix B |
 
@@ -186,7 +191,9 @@ plugin; packs' extra bytes after the counted levels.
 - **Fix A, commit c08bb73c3f** (no behaviour change): uncompressed 24-bit R8G8B8 was
   already read. Pinned with tests in fnv-dds (tight rows on a 5x3 three-level file, odd
   width), nvf-assets texture.rs (loads in the colour, linear, normal and two-channel
-  roles, with and without BC, exact data, no specular mask), nvf-assets authored tests
+  roles, with and without BC, exact data; as a normal map a 5x3 file keeps a full
+  specular mask, G15, and an 8x4 one holds none, by the mean-alpha rule; follow-up
+  commit), nvf-assets authored tests
   (a 24-bit `_orm` at 6x5 and `_n` make a set with no warning; a 24-bit `_p` is refused
   with one warning) and fnvtool's survey `load_check`. dds.md §3 now states the row
   pitch [documented: MS "Programming Guide for DDS", DDS File Layout]; pbr-materials.md
@@ -194,8 +201,9 @@ plugin; packs' extra bytes after the counted levels.
 - **Fix B, commit dd2b0a3d9b**: DX10 codes 85 (B5G6R5_UNORM), 86 (B5G5R5A1_UNORM),
   88 and 93 (B8G8R8X8_UNORM, _SRGB) and 115 (B4G4R4A4_UNORM) are read as R5G6B5,
   A1R5G5B5, X8R8G8B8 and A4R4G4B4 [documented: MS "Legacy Formats: Map Direct3D 9
-  Formats to Direct3D 10"; MS "Programming Guide for DDS" common formats table for 85
-  and 86; MS "DXGI_FORMAT enumeration" for the numbers and the byte order]. Shared by
+  Formats to Direct3D 10"; MS "DXGI_FORMAT enumeration" for the numbers and the byte
+  order; both read on 2026-12-11]. A B8G8R8X8 normal map holds no specular mask only
+  where the mean-alpha rule applies (levels of 4x4 and up), as for its legacy form. Shared by
   the engine and `fnvtool pbr survey` (fnv-dds parse), so their verdicts move together;
   the check's member lists are unchanged. dds.md §6.2 lists them; the BC6H code numbers
   there are now cited.

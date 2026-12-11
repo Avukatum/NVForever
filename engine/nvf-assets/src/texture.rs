@@ -2412,7 +2412,9 @@ pub(crate) mod bc5_tests {
     /// rows are packed tight (`(width * 24 + 7) / 8` bytes, [documented: MS "Programming
     /// Guide for DDS", DDS File Layout]), so a 5x3 file of three levels (5x3, 2x1, 1x1) is
     /// 54 bytes, each texel stored B, G, R and read as opaque RGBA8; the colour space follows
-    /// the role, and no role finds a specular mask in it.
+    /// the role. As a normal map, whether its made-up alpha (255) counts as a specular mask
+    /// goes by the mean-alpha rule ([`FULL_MASK_MEAN`]), which looks only at levels of at
+    /// least 4x4: a 5x3 file has none, so it keeps a full mask; an 8x4 file holds none.
     #[test]
     fn uncompressed_24_bit_files_load_in_every_role_at_any_size() {
         let payload: Vec<u8> = (0..54u8).collect();
@@ -2427,9 +2429,17 @@ pub(crate) mod bc5_tests {
                 assert_eq!(t.image.data.as_deref(), Some(want.as_slice()), "{usage:?}: tight rows, B G R to R G B A");
                 assert_eq!(t.source, Some(fnv_dds::Format::R8G8B8));
                 if usage == TextureUsage::Normal {
-                    assert!(t.lacks_alpha, "a 24-bit normal map holds no specular mask");
+                    // Known gap, not changed here: a layout without alpha used as a normal map
+                    // with a side under 4 texels gets its made-up alpha of 255 read as a full
+                    // specular mask (the tiny-map case of #6232; pbr-loader-gaps handoff).
+                    assert!(!t.lacks_alpha, "5x3: no level of 4x4 or more, so the mean-alpha rule does not apply");
                 }
             }
+        }
+        // Every side of level 0 at least 4: the made-up alpha is all but full, so no mask.
+        let wide = r8g8b8(8, 4, 1, &[0x80; 96]);
+        for bc in [true, false] {
+            assert!(dds_texture(&wide, TextureUsage::Normal, bc, false).unwrap().lacks_alpha, "8x4, bc {bc}: no specular mask");
         }
         // One byte short of the tight layout: refused as cut off, never read with padded rows.
         assert!(dds_texture(&bytes[..bytes.len() - 1], TextureUsage::Color, true, false).is_err());
@@ -2652,25 +2662,28 @@ mod dx10_tests {
 
     /// The DX10 codes of the legacy uncompressed layouts (dds.md §6.2: B8G8R8X8 and its sRGB
     /// twin, B5G6R5, B5G5R5A1, B4G4R4A4) load as those layouts do, in every role, decoded to
-    /// RGBA8 in the role's colour space; B8G8R8X8's fourth byte is no alpha, so as a normal map
-    /// it holds no specular mask.
+    /// RGBA8 in the role's colour space. B8G8R8X8's fourth byte reads as opaque; as a 4x4
+    /// normal map it then holds no specular mask by the mean-alpha rule ([`FULL_MASK_MEAN`],
+    /// levels of 4x4 and up only), not because the layout has no alpha.
     #[test]
     fn dx10_codes_of_the_legacy_uncompressed_layouts_load_as_those_layouts() {
         for (code, bytes_per_texel) in [(85u32, 2usize), (86, 2), (88, 4), (93, 4), (115, 2)] {
             // 5x3 with two levels (5x3, 2x1): rows packed tight.
             let bytes = dx10(code, 0, 0, 5, 3, 2, &vec![0x11; (15 + 2) * bytes_per_texel]);
             for usage in [TextureUsage::Color, TextureUsage::Linear, TextureUsage::Normal, TextureUsage::NormalTwoChannel] {
-                let t = dds_texture(&bytes, usage, true, false).unwrap_or_else(|e| panic!("dxgi {code}, {usage:?}: {e}"));
-                let srgb = usage == TextureUsage::Color;
-                assert_eq!(t.image.texture_descriptor.format, if srgb { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm }, "dxgi {code}, {usage:?}");
-                assert_eq!(t.image.data.as_ref().unwrap().len(), (15 + 2) * 4);
+                for bc in [true, false] {
+                    let t = dds_texture(&bytes, usage, bc, false).unwrap_or_else(|e| panic!("dxgi {code}, {usage:?}, bc {bc}: {e}"));
+                    let srgb = usage == TextureUsage::Color;
+                    assert_eq!(t.image.texture_descriptor.format, if srgb { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm }, "dxgi {code}, {usage:?}, bc {bc}");
+                    assert_eq!(t.image.data.as_ref().unwrap().len(), (15 + 2) * 4);
+                }
             }
             assert_eq!(dds_texture(&bytes, TextureUsage::Color, true, false).unwrap().srgb_code, code == 93, "dxgi {code}: the sRGB hint");
         }
         let bgrx = dx10(88, 0, 0, 4, 4, 1, &[0x10; 64]);
         let normal = dds_texture(&bgrx, TextureUsage::Normal, true, false).unwrap();
         assert!(normal.image.data.as_ref().unwrap().chunks(4).all(|p| p == [0x10, 0x10, 0x10, 255]), "the unused byte reads as opaque");
-        assert!(normal.lacks_alpha, "B8G8R8X8 holds no specular mask");
+        assert!(normal.lacks_alpha, "4x4 B8G8R8X8: all-but-full alpha, so no specular mask");
     }
 
     #[test]

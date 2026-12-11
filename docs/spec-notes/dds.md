@@ -203,14 +203,15 @@ The byte orders of 28 and 87 are those of the legacy masks Microsoft gives for t
 same formats [documented: MS "Programming Guide for DDS", common formats table].
 85, 86, 88 and 115 are the Direct3D 10 forms of the legacy R5G6B5, A1R5G5B5, X8R8G8B8
 and A4R4G4B4 [documented: MS "Legacy Formats: Map Direct3D 9 Formats to Direct3D 10";
-85 and 86 also in the common formats table, with the legacy masks of §2.1], so they are
+the codes from MS "DXGI_FORMAT enumeration"; both pages read on 2026-12-11], so they are
 read through the same conversion; 93 is 88's `_SRGB` code (a hint only, §6.3). The
 16-bit ones keep blue in the low bits, the first named component being in the least
 significant bits of a format whose components are not whole bytes [documented: MS
-"DXGI_FORMAT enumeration", Remarks, byte order]. None of these codes was among the mod
-list files counted below; they are read because a tool writing a DX10 header for those
-layouts names them so, and the conversion already exists (
-docs/handoff/pbr-loader-gaps-2026-12-11.md).
+"DXGI_FORMAT enumeration", Remarks, "Byte Order (LSB/MSB)", read on 2026-12-11]. None of
+these codes was among the mod list files counted below [design]: a writer that puts a DX10
+header on one of these layouts names it by these codes, the same pixels under a legacy
+header already load, and the conversion is the legacy one, so refusing them only drew such
+files as missing.
 BC4 and BC5 also come with legacy headers: Microsoft's guide lists the FourCCs `BC4U`
 and `BC4S` for BC4_UNORM and BC4_SNORM, and `ATI2` and `BC5S` for BC5_UNORM and
 BC5_SNORM; all four are read, with data at byte 128 and no sRGB hint or alpha mode.
@@ -238,8 +239,8 @@ blocks) is not read and stays refused as `unknown(dxgi=N)` [design, #3151]: it h
 legacy FourCC in Microsoft's table, so it needs a DX10 header; the engine has no CPU
 decoder for it and no use that takes values above 1 from a texture file (the sky and
 the lights are computed, not sampled from HDR images). [documented: MS "DXGI_FORMAT
-enumeration": `DXGI_FORMAT_BC6H_UF16 = 95`, `DXGI_FORMAT_BC6H_SF16 = 96`; checked
-2026-12-11, earlier written from memory.] A mod texture in BC6H is drawn as missing and listed in the log.
+enumeration": `DXGI_FORMAT_BC6H_UF16 = 95`, `DXGI_FORMAT_BC6H_SF16 = 96`, in the
+page's syntax block, read on 2026-12-11; earlier written from memory.] A mod texture in BC6H is drawn as missing and listed in the log.
 
 ### 6.3 What NVForever does with it [design: #2981]
 

@@ -152,8 +152,7 @@ const DX10_ALPHA_MODE_OPAQUE: u32 = 3;
 /// [documented: MS "Programming Guide for DDS", the table of common formats]. The 16-bit
 /// B5G6R5, B5G5R5A1 and B4G4R4A4 and the 32-bit B8G8R8X8 are the legacy R5G6B5, A1R5G5B5,
 /// A4R4G4B4 and X8R8G8B8 [documented: MS "Legacy Formats: Map Direct3D 9 Formats to
-/// Direct3D 10"; the first two also in the common formats table], read as those (dds.md
-/// §6.2).
+/// Direct3D 10"], read as those (dds.md §6.2).
 const DXGI_FORMATS: [(u32, Format, bool, &str); 21] = [
     (28, Format::A8B8G8R8, false, "R8G8B8A8_UNORM"),
     (29, Format::A8B8G8R8, true, "R8G8B8A8_UNORM_SRGB"),
