@@ -447,6 +447,45 @@ fn compiled_rust_sdk_template_handles_game_events_and_vm_calls() {
 }
 
 #[test]
+fn script_mod_requesting_visual_bones_warns_once_and_gets_no_visual_tier() {
+    let log = Log::default();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(log.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = HELLO.replace("\"save\"", "\"save\", \"visual.bones\"");
+    let pkg = package(dir.path(), &manifest, LUA);
+    assert!(pkg.manifest.permissions.contains("visual.bones"));
+    let fixture = WorldFixture::combat();
+    let mut game = fixture.game();
+    let host = Arc::new(Mutex::new(host()));
+    {
+        let mut host = host.lock().unwrap();
+        host.load_package_in_game(&pkg, dir.path(), None, &mut game)
+            .unwrap();
+        assert!(host.gameplay_active("hello-script"));
+        assert!(!host.visual_active("hello-script"));
+        assert!(host.ticker.is_none());
+        // A reload is a second load of the same mod, not a second warning.
+        host.reload_in_game(&pkg, &mut game).unwrap();
+        assert!(host.gameplay_active("hello-script"));
+        assert!(!host.visual_active("hello-script"));
+    }
+    let text = String::from_utf8_lossy(&log.0.lock().unwrap()).into_owned();
+    assert_eq!(
+        text.matches("visual.bones requested by a script mod")
+            .count(),
+        1,
+        "{text}"
+    );
+    Host::attach_to_game(Arc::clone(&host), &mut game);
+    add(&mut game, "HelloScript_Add");
+}
+
+#[test]
 fn bundled_luau_uses_dedicated_exception_engine_and_coexists_with_raw_wasm() {
     assert!(!Engine::same(
         engine().unwrap(),

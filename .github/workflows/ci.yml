@@ -100,10 +100,36 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
+          targets: wasm32-wasip2
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Core tests
         run: cargo test --workspace --release --locked
+      # The Rust SDK template end to end (#7222 nit 5): build the checked-in
+      # template as a wasm32-wasip2 component on this job's default stable
+      # toolchain, then run its one ignored host test with the component
+      # path supplied. A multi-line step, so the check-list census in
+      # tools/smoke/tests/test_check_lists.py does not count it as a second
+      # copy of the workspace test command above. The template's published
+      # dependency tracks upstream main; bind the build to the SDK in this
+      # checkout instead (its wit-bindgen is pinned =0.64.0 in
+      # crates/nvforever-codemod/Cargo.toml), so the fixture exercises the
+      # head under test, not a stale revision. The ignored test panics when
+      # NVF_RUST_SDK_COMPONENT is unset, and the file check below fails the
+      # step first when the build produced no component.
+      - name: Rust SDK template component
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_dir="$RUNNER_TEMP/rust-sdk-template"
+          cp -r templates/codemod-rust-template "$sdk_dir"
+          rm -rf "$sdk_dir/.github"
+          sed -i "s|git = \"https://github.com/LootJunkieAzza/NVForever\", branch = \"main\"|path = \"$GITHUB_WORKSPACE/crates/nvforever-codemod\"|" "$sdk_dir/Cargo.toml"
+          grep -q "path = \"$GITHUB_WORKSPACE/crates/nvforever-codemod\"" "$sdk_dir/Cargo.toml"
+          cargo build --manifest-path "$sdk_dir/Cargo.toml" --target wasm32-wasip2 --release
+          component="$sdk_dir/target/wasm32-wasip2/release/my_codemod.wasm"
+          test -f "$component"
+          NVF_RUST_SDK_COMPONENT="$component" cargo test --release --locked -p fnv-codemod --lib -- runtime::script_host_tests::compiled_rust_sdk_template_handles_game_events_and_vm_calls --exact --ignored
       - name: Core clippy
         run: cargo clippy --workspace --all-targets --release --locked -- -D warnings
 

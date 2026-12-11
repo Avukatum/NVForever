@@ -19,7 +19,7 @@ use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
 use semver::Version;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
@@ -420,6 +420,9 @@ pub struct Host {
     scope: ownership::SharedScope,
     session: SessionEpoch,
     generations: BTreeMap<String, InstanceGeneration>,
+    /// Script mods that asked for `visual.bones` and were warned (once per
+    /// Host) that script guests get no visual tier (#7222 nit 7).
+    script_visual_warned: BTreeSet<String>,
 }
 
 /// Owns the host borrow while a store runs. The active frame always ends
@@ -581,6 +584,7 @@ impl Host {
             scope: Arc::default(),
             session: SessionEpoch::FIRST,
             generations: BTreeMap::new(),
+            script_visual_warned: BTreeSet::new(),
         })
     }
 
@@ -1055,6 +1059,16 @@ impl Host {
                 Ok(tier) => *visual.lock().unwrap() = Some(tier),
                 Err(e) => tracing::warn!("codemod[{id}]: visual init failed: {e:?}"),
             }
+        } else if source.scripts().is_some()
+            && manifest.permissions.contains("visual.bones")
+            && self.script_visual_warned.insert(id.clone())
+        {
+            // Script guests keep their permission and gameplay tier (the raw
+            // Wasm path above is unchanged); they simply get no visual tier.
+            tracing::warn!(
+                "codemod[{id}]: visual.bones requested by a script mod; script mods \
+                 run without a visual tier, so bone animation is not applied"
+            );
         }
         let module = RunningMod {
             id: id.clone(),
