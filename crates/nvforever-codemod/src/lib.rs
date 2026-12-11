@@ -5,6 +5,7 @@
 mod hook;
 pub use hook::*;
 
+#[cfg(feature = "v02")]
 pub mod v02;
 
 #[doc(hidden)]

@@ -39,6 +39,25 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
     }
 }
 
+fn capture_logs() -> (Log, tracing::subscriber::DefaultGuard) {
+    // Ensure a process-wide INFO sink is installed before any sibling test
+    // can cache `Interest::never()` on a callsite (without enabling TRACE,
+    // which slows down Cranelift/Wasmtime).
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_writer(std::io::sink)
+        .try_init();
+    let log = Log::default();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(log.clone())
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    tracing::callsite::rebuild_interest_cache();
+    (log, guard)
+}
+
 fn add(game: &mut Game<'_>, name: &str) {
     let value = game
         .run_function(
@@ -67,13 +86,7 @@ fn hello_script_loads_via_discovery_logs_calls_and_restores_storage() {
     let plan = resolve(&found, &settings, &options, &[], &[]);
     assert_eq!(plan.order, ["hello-script"]);
 
-    let log = Log::default();
-    let subscriber = tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .with_writer(log.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let (log, _guard) = capture_logs();
     let fixture = WorldFixture::combat();
     let mut game = fixture.game();
     let initial = Arc::new(Mutex::new(host()));
@@ -425,13 +438,7 @@ fn compiled_rust_sdk_template_handles_game_events_and_vm_calls() {
         "../../../../templates/codemod-rust-template/codemod.toml"
     ))
     .unwrap();
-    let log = Log::default();
-    let subscriber = tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .with_writer(log.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let (log, _guard) = capture_logs();
     let fixture = WorldFixture::combat();
     let mut game = fixture.game();
     let host = Arc::new(Mutex::new(host()));
@@ -448,13 +455,7 @@ fn compiled_rust_sdk_template_handles_game_events_and_vm_calls() {
 
 #[test]
 fn script_mod_requesting_visual_bones_warns_on_load_without_changing_gameplay() {
-    let log = Log::default();
-    let subscriber = tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .with_writer(log.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let (log, _guard) = capture_logs();
     let dir = tempfile::tempdir().unwrap();
     let manifest = HELLO.replace("\"save\"", "\"save\", \"visual.bones\"");
     let pkg = package(dir.path(), &manifest, LUA);
