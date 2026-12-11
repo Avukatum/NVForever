@@ -1,5 +1,32 @@
 # Нативные тесты и критерии приёмки
 
+## АКТУАЛЬНО — E007: тест после CI
+
+[код] E007 source [b25740438f52c1ca6b6050238759dc29286479e5](https://github.com/Avukatum/NVForever/tree/b25740438f52c1ca6b6050238759dc29286479e5), ветка `legacy-opengl`. Контрольная `legacy-e006` закреплена на `2b333e128b5a38767c70984f29dbe76c6df21ddc`; E004/E005 не изменены. Main workflow commit `71c41d21ca773b49997e376d092de850a9a9fbbf` закрепляет точный E007 SHA. [Ручная сборка](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml) — branch main, keep_debug_info=true по умолчанию. **E007 подготовлена к CI; сборка не запущена, Rust/WESL runtime и GPU ещё не проверены.** E006 CI success, но New Game FAIL; не повторять E006 вслепую.
+
+## Актуальные самодостаточные команды запуска
+
+**Только после E007 CI completed/success.** Скачать и отдельно распаковать `nvforever-legacy-e007-linux-x86_64.tar.gz` в доступный для записи каталог, не смешивать с E006. Проверить source_sha в manifest и контрольные суммы. Из каталога E007:
+
+```bash
+./run-legacy-gl.sh
+```
+
+Если FalloutNV не соседний: `./run-legacy-gl.sh "/путь/к/FalloutNV"` (корень игры или Data). Можно запускать launcher и из другого каталога. Не добавлять собственных настроек для первого теста.
+
+[код] `tools/release/run-legacy-gl.sh` (mode 100755) в [b25740438f52c1ca6b6050238759dc29286479e5](https://github.com/Avukatum/NVForever/tree/b25740438f52c1ca6b6050238759dc29286479e5): аппаратный GL, Vanilla, Low, windowed 1280x800, русский/CP1251, MSAA 1, upscaling/frame generation off, FPS on, test-home-e007; NVF_REPORTS=0, полный stdout/stderr через tee. Основной журнал всегда рядом с бинарником и launcher: `nvforever-legacy-e007-YYYYMMDD-HHMMSS-XXXXXX.log` (mktemp, уникальный даже в одну секунду). Старый NVF_LEGACY_LOG_DIR игнорируется. Каталог приложения должен быть доступен для записи. Итоговый абсолютный путь и фактический exit code выводятся и сохраняются; ненулевой exit code приложения возвращается launcher, при успехе приложения но ошибке tee возвращается ошибка tee. Внутренние штатные журналы не менялись.
+
+Критерии первого hardware test (Ubuntu/Wayland, Intel Iris Pro P5200):
+1. GL IntegratedGpu, EGL/Wayland, не llvmpipe/Vulkan, 1280x800, FPS, штатный Low и русский; прежние GL-001–006 не регрессировали.
+2. New Game, intro, реальная первая 3D-сцена и управление. GL-007: нет `Conflicting samplers`, `A image was used with multiple samplers`, ошибок pbr_opaque_mesh_pipeline или последующих shader errors. GL-008: нет сообщений D2 vs D2Array, а также Cube/CubeArray. Отсутствие crash в меню не считается успехом.
+3. При успехе проверить обычные тени от солнца/spot/point, ALCS near/far при появлении, прозрачность, воду, FPS, сохранение/загрузку, штатный выход и повторный запуск с тем же E007 профилем. Сравнить Vanilla и Enhanced только отдельным тестом после устойчивой Vanilla; Vulkan — отдельный регрессионный тест при необходимости/возможности, не повторять отменённый FPS baseline.
+4. При вылете приложить созданный файл из каталога приложения, не копировать длинный терминальный вывод и не публиковать raw log в GitHub; указать этап, exit code и визуальное поведение. Не повторять тот же тест без анализа.
+5. Русская локализация/кириллица и ненативное fullscreen остаются обязательными, не закрывать по логу ru. GL-006-R1–R4 и GL-007-R остаются P2.
+
+---
+
+**Ниже — исторические сведения предыдущих итераций; прежние пометки «актуально» и команды больше не являются текущей инструкцией.**
+
 ## АКТУАЛЬНО — E006 аппаратный тест только после CI
 
 [наблюдение] E006 CI [run #5 / 48866232724](https://github.com/Avukatum/NVForever/actions/runs/48866232724) completed/success, workflow e2ea576e47b366730a34bb71d7fb3879f4e0f276, source 2b333e128b5a38767c70984f29dbe76c6df21ddc. GitHub API подтвердил success всех шагов, включая проверку launcher, cargo build GLES+Vulkan, упаковку и загрузку raw tar.gz. [Архив](https://github.com/Avukatum/NVForever/actions/runs/48866232724/artifacts/16568060654) 295700360 bytes, digest sha256:5cf59da886ed0ee59a0ba483b42e03603b11f76858611172f507508bc3646e8c; [diagnostics](https://github.com/Avukatum/NVForever/actions/runs/48866232724/artifacts/16568010763). Владелец начал скачивание. Аппаратный тест E006, визуальная корректность, FPS и Vulkan regression ещё не проверены.
@@ -56,7 +83,7 @@ echo "Exit code: $?"
 Тестирует владелец на Ubuntu 26.10 и Intel Iris Pro 5200. WSLg/CI не подтверждают настоящий Haswell OpenGL. Использовать законно приобретённую игру; не загружать ESM/BSA/сохранения в публичный GitHub.
 
 
-## Актуальные самодостаточные команды запуска
+## Исторические самодостаточные команды запуска (E003–E004)
 
 Каталоги E003/E004 и FalloutNV находятся рядом. Выполнять из каталога распакованного нужного релиза; `"$PWD/../FalloutNV"` — путь к соседней игровой папке, без зависимости от переменной предыдущего терминала. Если структура изменится, подставить полный фактический путь. Не публиковать личные абсолютные пути.
 

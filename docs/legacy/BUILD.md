@@ -1,5 +1,21 @@
 # Сборка без локального Rust: GitHub Actions
 
+## АКТУАЛЬНО — E007 workflow и упаковка
+
+[код] E007 source [b25740438f52c1ca6b6050238759dc29286479e5](https://github.com/Avukatum/NVForever/tree/b25740438f52c1ca6b6050238759dc29286479e5), ветка `legacy-opengl`. Контрольная `legacy-e006` закреплена на `2b333e128b5a38767c70984f29dbe76c6df21ddc`; E004/E005 не изменены. Main workflow commit `71c41d21ca773b49997e376d092de850a9a9fbbf` закрепляет точный E007 SHA. [Ручная сборка](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml) — branch main, keep_debug_info=true по умолчанию. **E007 подготовлена к CI; сборка не запущена, Rust/WESL runtime и GPU ещё не проверены.** E006 CI success, но New Game FAIL; не повторять E006 вслепую.
+
+[код] `tools/release/run-legacy-gl.sh` (mode 100755) в [b25740438f52c1ca6b6050238759dc29286479e5](https://github.com/Avukatum/NVForever/tree/b25740438f52c1ca6b6050238759dc29286479e5): аппаратный GL, Vanilla, Low, windowed 1280x800, русский/CP1251, MSAA 1, upscaling/frame generation off, FPS on, test-home-e007; NVF_REPORTS=0, полный stdout/stderr через tee. Основной журнал всегда рядом с бинарником и launcher: `nvforever-legacy-e007-YYYYMMDD-HHMMSS-XXXXXX.log` (mktemp, уникальный даже в одну секунду). Старый NVF_LEGACY_LOG_DIR игнорируется. Каталог приложения должен быть доступен для записи. Итоговый абсолютный путь и фактический exit code выводятся и сохраняются; ненулевой exit code приложения возвращается launcher, при успехе приложения но ошибке tee возвращается ошибка tee. Внутренние штатные журналы не менялись.
+
+[код] Workflow сохраняет manual dispatch main, Ubuntu 24.04 standard runner, cargo build --release --locked -p nvforever --features wgpu/gles -j 4, проверки feature graphs GLES/Vulkan, Cargo.lock, CLI help, ldd/glibc, license notices (включая glow/khronos-egl), schemas/lang, SHA256, executable mode, диагностику при failure. Упаковка: `nvforever-legacy-e007-linux-x86_64.tar.gz`, actions/upload-artifact archive:false; keep_debug_info=false выполняет strip --strip-debug только копии. Никаких изменений upstream CI/release.
+
+[наблюдение] В изолированном контейнере без Rust/GPU/игры выполнены проверки побайтно идентичных Git blobs: launcher `7794c41f6b21f31ef2c042eb37afffb39802e57e`, workflow `962f678b9e7ca54a746b8c0938a3922efdc062b7`. YAML BaseLoader parse PASS; bash -n launcher и всех run-блоков PASS; реальный shell mock fixture PASS: два запуска в одну секунду из внешнего каталога, game path с пробелом, env/flags/manifest/checksums, уникальные colocated logs, stdout/stderr и exit 42, абсолютные пути; старый NVF_LEGACY_LOG_DIR не изменяет расположение. Это не компиляция Rust, не проверка схемы Actions целиком, не CI и не GPU тест.
+
+Коннектор не поддерживает первый workflow_dispatch; владелец вручную запускает Run workflow на main. После CI сверить manifest/source/workflow SHA, статус шагов и артефакты, записать run ID и checksum в STATUS/EXPERIMENTS/HANDOFF. Для аппаратного теста см. [TESTING.md](TESTING.md#актуальные-самодостаточные-команды-запуска).
+
+---
+
+**Ниже — исторические сведения предыдущих итераций; прежние пометки «актуально» и команды больше не являются текущей инструкцией.**
+
 ## АКТУАЛЬНО — E006 workflow и упаковка
 
 [наблюдение] E006 CI [run #5 / 48866232724](https://github.com/Avukatum/NVForever/actions/runs/48866232724) completed/success, workflow e2ea576e47b366730a34bb71d7fb3879f4e0f276, source 2b333e128b5a38767c70984f29dbe76c6df21ddc. GitHub API подтвердил success всех шагов, включая проверку launcher, cargo build GLES+Vulkan, упаковку и загрузку raw tar.gz. [Архив](https://github.com/Avukatum/NVForever/actions/runs/48866232724/artifacts/16568060654) 295700360 bytes, digest sha256:5cf59da886ed0ee59a0ba483b42e03603b11f76858611172f507508bc3646e8c; [diagnostics](https://github.com/Avukatum/NVForever/actions/runs/48866232724/artifacts/16568010763). Владелец начал скачивание. Аппаратный тест E006, визуальная корректность, FPS и Vulkan regression ещё не проверены.

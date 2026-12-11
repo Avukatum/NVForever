@@ -20,6 +20,8 @@
 | UP-002 | '?' в названиях языков при выборе языка | Вероятный upstream bug | Кандидат, не отправлен |
 | UP-003 | Ненативное полноэкранное разрешение при одном video mode Wayland | Ограничение upstream / feature request | Кандидат, не отправлен |
 | UP-004 | Вероятно устаревший R32Float blit warm для CPU-расчёта ряби | Вероятная избыточная работа / совместимость | Кандидат, не отправлен |
+| UP-005 | PCSS/ALCS mixed sampler conflict on Naga GLSL | Legacy GL, кандидат upstream | Кандидат, не отправлен |
+| UP-006 | GLES HAL D2Array target heuristic | Legacy GL, кандидат upstream | Кандидат, не отправлен |
 
 ## Общая доказательная база
 
@@ -94,3 +96,16 @@
 ## E006 — уточнение кандидатов (2026-12-11)
 
 [наблюдение] GLX hardware P5200 даёт 32 fragment texture image units и 160 combined; в E005 vendored wgpu-hal gles жёстко ограничивал 16, E006 query+capacity patch. Это кандидат на изучение upstream wgpu GL limits, не подтверждённый универсальный upstream bug; EGL/CI pending. GL-003 format, GL-005 cube heuristic, GL-006 raw depth GLSL имеют отдельные локальные адаптации (TECHNICAL.md); перед любым upstream issue проверить версии и дубликаты. Никаких новых issues не публиковали. UP-001..004 открыты, русский/кириллица и fullscreen не закрыты.
+
+## E007 — два кандидата совместимости upstream (не отправлены)
+
+| ID | Компонент | Статус |
+|---|---|---|
+| UP-005 | Naga GLSL combined sampler conflict for depth images in PCSS / ALCS | Кандидат, только Legacy GL воспроизведение; не отправлен |
+| UP-006 | GLES HAL D2Array inferred as D2/Cube from layer count | Кандидат, только Legacy GL воспроизведение; не отправлен |
+
+### UP-005 — PCSS shader uses the same depth image with multiple samplers on GL
+[наблюдение] E006 New Game FAIL на P5200, GL 4.6 Mesa 26.2.4, Naga 30.0.1: `Conflicting samplers for _group_0_binding_5_fs`, `A image was used with multiple samplers`, pbr_opaque_mesh_pipeline. [код] E006 mesh.rs и shadow_sampling.wesl побайтно совпадают с v0.9.1 base; PCSS defs не зависят от backend, shader sampling raw+compare. E007 [05167bf9a64c286147cbc734359e944e2430d293](https://github.com/Avukatum/NVForever/commit/05167bf9a64c286147cbc734359e944e2430d293) минимально обходит конфликт на Linux GL, но аппаратный тест ещё не выполнен. Возможный владелец исправления — Naga/wgpu/Bevy или адаптация NVForever. Не доказана воспроизводимость stock binary или текущего upstream; до передачи проверить текущую версию, дубликаты, минимальный shader reproducer и корректный combined sampler mapping. Не выдавать PCF fallback за полное upstream исправление.
+
+### UP-006 — explicit D2Array view disagrees with GLES HAL inferred target
+[наблюдение] E006 три D2 vs D2Array messages; их causal relationship с crash не доказана. [код] E007 [848125e3c5aa9a09ab5a43bad5f825f4a41dc5df](https://github.com/Avukatum/NVForever/commit/848125e3c5aa9a09ab5a43bad5f825f4a41dc5df): explicit D2Array dummy и directional/spot allocation используют padding, учитывают GL cube heuristic. HAL target inferred из layer count, view descriptor приходит позднее; GL-005 отдельно. Возможный upstream wgpu issue, известные ссылки в HAL #1614/#1574 требуют проверки; не заявлять дубликат или статус без проверки. Не доказана воспроизводимость stock binary/current upstream. UP-001–004 остаются открыты. Никаких upstream issues/комментариев не создано.
