@@ -334,6 +334,15 @@ pub async fn initialize_renderer(
     let adapter_info = adapter.get_info();
     info!("{:?}", adapter_info);
 
+    // Explicit opt-in from the experimental launcher: never silently accept
+    // software rendering or a different backend as a successful GL test.
+    if std::env::var("NVF_LEGACY_REQUIRE_HARDWARE_GL").is_ok_and(|v| v == "1")
+        && (adapter_info.backend != wgpu::Backend::Gl
+            || !matches!(adapter_info.device_type, DeviceType::IntegratedGpu | DeviceType::DiscreteGpu))
+    {
+        panic!("Legacy launcher requires a hardware GL adapter; got {:?}", adapter_info);
+    }
+
     if adapter_info.device_type == DeviceType::Cpu {
         warn!(
             "The selected adapter is using a driver that only supports software rendering. \

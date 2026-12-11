@@ -29,6 +29,19 @@ impl Plugin for LanguagePlugin {
             },
             ChoiceList { names, chosen, pick, save, load: pick, ask_keep: false },
         );
+        // Opt-in launch override; ordinary starts keep their stored choice.
+        if std::env::var_os("NVF_LEGACY_LANGUAGE").is_some() {
+            app.add_systems(PostStartup, apply_legacy_language.after(crate::settings::apply_stored));
+        }
+    }
+}
+
+fn apply_legacy_language(world: &mut World) {
+    let Ok(id) = std::env::var("NVF_LEGACY_LANGUAGE") else { return };
+    if pick(world, &id) {
+        info!("Legacy launcher: requested language {id}, actual {}", words::language());
+    } else {
+        warn!("Legacy launcher: language {id} unavailable; keeping {}", words::language());
     }
 }
 

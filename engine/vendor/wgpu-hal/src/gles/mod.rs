@@ -138,7 +138,7 @@ pub struct Api;
 const MAX_TEXTURE_SLOTS: usize = 64;
 const MAX_SAMPLERS: usize = 64;
 const LEGACY_MAX_TEXTURES_PER_STAGE: u32 = 32;
-const { assert!(MAX_TEXTURE_SLOTS <= 64 && MAX_SAMPLERS <= 64) };
+const _: () = assert!(MAX_TEXTURE_SLOTS <= 64 && MAX_SAMPLERS <= 64);
 const MAX_VERTEX_ATTRIBUTES: usize = 16;
 const ZERO_BUFFER_SIZE: usize = 256 << 10;
 const MAX_IMMEDIATES: usize = 64;
