@@ -650,6 +650,14 @@ fn log_reading(world: &mut World) {
 /// the existing Steam Deck first-start and benchmark paths.
 fn start_quality(world: &mut World) {
     let Some(label) = world.resource::<Args>().quality.map(|q| q.label()) else { return };
+    let mapped = world.get_resource::<QualityPresets>()
+        .and_then(|p| p.presets.iter().find(|p| p.label == label))
+        .is_some_and(|p| !p.rows.is_empty());
+    if !mapped {
+        error!("quality presets: requested {label} has no mapped rows; check the game folder preset files");
+        world.write_message(bevy::app::AppExit::error());
+        return;
+    }
     let Some(kept) = apply_preset(world, label, given, true) else {
         error!("quality presets: requested {label} is unavailable; check the game folder preset files");
         world.write_message(bevy::app::AppExit::error());

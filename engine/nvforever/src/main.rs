@@ -768,7 +768,7 @@ struct Args {
     benchmark_quality: Option<benchmark::QualityArg>,
     /// Apply a real game-folder quality preset in normal play, after stored settings,
     /// before the first scene. Explicit row switches win; changes use normal INI setters.
-    #[arg(long, value_enum, conflicts_with = "benchmark")]
+    #[arg(long, value_enum, requires = "play", conflicts_with = "benchmark")]
     quality: Option<benchmark::QualityArg>,
     /// A settings sweep: a baseline, then each Graphics row (and Display's upscaling and
     /// anti-aliasing rows) changed alone. short (the default): the list and slider ends at
@@ -3262,7 +3262,7 @@ fn restart_args(args: &[String]) -> Vec<String> {
         "--load", "--load-refused", "--cell", "--pos", "--heading", "--pitch", "--hour", "--weather",
         #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
         "--preview-weather",
-        "--world", "--eye-height", "--size", "--window-at", "--handoff", "--host", "--join",
+        "--world", "--eye-height", "--size", "--window-at", "--handoff", "--host", "--join", "--quality",
     ];
     let mut out = Vec::new();
     let mut i = 0;
@@ -3694,6 +3694,16 @@ mod tests {
     fn parse(a: &[&str]) -> Args {
         let line: Vec<String> = std::iter::once("nvforever").chain(a.iter().copied()).map(String::from).collect();
         Args::try_parse_from(with_default_mode(line)).unwrap()
+    }
+
+    #[test]
+    fn legacy_quality_is_an_explicit_normal_play_startup_request() {
+        use crate::benchmark::QualityArg;
+        assert_eq!(parse(&[]).quality, None);
+        assert_eq!(parse(&["--quality", "low"]).quality, Some(QualityArg::Low));
+        assert_eq!(parse(&["--quality=low"]).quality, Some(QualityArg::Low));
+        assert!(restart_args(&["--quality".into(), "low".into(), "--fps".into()]).iter().all(|a| a == "--fps"));
+        assert_eq!(restart_args(&["--quality=low".into(), "--fps".into()]), vec!["--fps".to_string()]);
     }
 
     /// #5135: `--graphics-only`'s help names every key it takes (graphics.rs `KEYS`).
