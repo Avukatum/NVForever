@@ -11,7 +11,7 @@
 - Тег v0.9.1 в форке не найден (404); исходный commit доступен. Создать рабочую ветку от commit SHA, не от main и не от объекта тега.
 - В предыдущем анализе обнаружен релиз 0.9.2; не меняем базу до окончания первоначального эксперимента. Более новые версии проверять отдельно.
 - Рабочая ветка: [legacy-opengl](https://github.com/Avukatum/NVForever/tree/legacy-opengl), head `ca83e9e7857460abae63100ce49e00910ece94b8` (E004), parent `558acf9faadf0f5871709b6a565160ca96e4a5bc` (E003). Четыре изменённых Rust-файла; lockfile неизменен.
-- Workflow: [legacy-build.yml](https://github.com/Avukatum/NVForever/blob/main/.github/workflows/legacy-build.yml), ID 450016030. E004 workflow commit `df594c2d293979e051abe79e3d01a497beb69f3a`; только manual dispatch с main, checkout legacy-opengl и строгая проверка E004 SHA. E003 run 48818847415 success; E004 run пока отсутствует.
+- Workflow: [legacy-build.yml](https://github.com/Avukatum/NVForever/blob/main/.github/workflows/legacy-build.yml), ID 450016030. E004 workflow commit `df594c2d293979e051abe79e3d01a497beb69f3a`; только manual dispatch с main, checkout legacy-opengl и строгая проверка E004 SHA. E003 run 48818847415 success; E004 run 48842424956 success (workflow head cf89d3442417a299e957b4f7183a1cbbae17a8f7).
 
 ## Выполнено / не выполнено
 
@@ -26,7 +26,8 @@
 - [x] Проверить Cargo feature graph и lockfile.
 - [x] Получить первый Linux-бинарник и сохранить build manifest/логи.
 - [x] Подтвердить реальный Intel IntegratedGpu / Gl под нативной Ubuntu (E003, Wayland).
-- [ ] Получить окно/меню и загрузить 3D-сцену.
+- [x] Получить окно/видимое меню (E004).
+- [ ] Подтвердить стабильную 3D-сцену в GL.
 - [ ] Достичь стабильной игровой сессии, проверить Vulkan-регрессии и производительность.
 
 ## E003 — результат
