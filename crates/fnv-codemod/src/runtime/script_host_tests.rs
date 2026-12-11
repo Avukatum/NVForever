@@ -250,7 +250,7 @@ fn script_paths_refuse_escape_junctions_and_oversize_inputs() {
     assert!(Manifest::parse(&manifest)
         .unwrap_err()
         .to_string()
-        .contains("relative .lua path"));
+        .contains("relative .lua, .luau path inside the mod folder"));
 
     crate::files::link_dir(outside.path(), &root.path().join("linked"));
     let pkg = package(
