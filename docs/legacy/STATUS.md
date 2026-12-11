@@ -59,3 +59,10 @@ T1–T9 не выполнены. CI не подтверждает совмест
 ## Продолжение чата
 
 Прочитать AGENTS.md, README.md, BUILD.md, TECHNICAL.md, TESTING.md и EXPERIMENTS.md; сверить реальный head и Actions с этой записью. После каждого эксперимента обновлять этот файл (точная ветка/SHA, run ID, состояние, следующий шаг). Не отмечать задачу выполненной до проверки.
+
+## E003 — подготовка T1–T3 к аппаратному тесту (2026-12-11, MSK)
+
+- [код] GitHub connector перепроверил `main` = `c504f8d827aee7b9105f3e048cc6fc441e93185b`, `legacy-opengl` = `558acf9faadf0f5871709b6a565160ca96e4a5bc`, успешный run 48818847415; исходный `tools/release/nvforever.sh` v0.9.1 использует `NVF_PLAY_SCRIPT_FUNCTIONS`, `--esm-schema`, `--nif-schema`.
+- [наблюдение] Владелец находится в нативной Ubuntu, существующий unstripped E003 `nvforever-gl` (~1.5 ГБ) уже распакован; аппаратные результаты ещё не предоставлены.
+- [план] Сначала `glxinfo -B`, `eglinfo -B`, тип сессии, проверка `ldd` и `schemas`; затем из каталога Linux-релиза 0.9.1 запуск `NVF_REPORTS=0 WGPU_BACKEND=gl RUST_BACKTRACE=full RUST_LOG='info,bevy_render=debug,wgpu_core=debug,wgpu_hal=debug' NVF_PLAY_SCRIPT_FUNCTIONS="$PWD/schemas/script/functions.json" ./nvforever-gl --esm-schema "$PWD/schemas/fnv" --nif-schema "$PWD/schemas/nif" --data "$GAME_DIR"` с `2>&1 | tee ~/nvforever-legacy-gl.log` и `set -o pipefail`. Проверить AdapterInfo (Intel/IntegratedGpu/Gl), device/surface, окно и меню. Вылет диагностировать по первой существенной ошибке и backtrace. Не считать тест выполненным до пользовательских логов.
+- [решение] Не менять Rust, файл ELF, размер, формат сборки и исходную ветку до результатов. Полный диагностический лог хранить локально; публично фиксировать лишь очищенные фрагменты.
