@@ -158,7 +158,7 @@
 //! layers by max(1, it), so every material keeps the one step grid and above 100 % the march
 //! takes more steps, each about as long as at 100 % (at 200 %: 1.6 % longer at a view 20
 //! degrees above the ground, 7 % at 45; longer only toward head-on, where the whole shift is
-//! short, as the step count's mix with the view's steepness has it; terrain.wesl unchanged).
+//! short, as the step count's mix with the view's steepness has it; terrain.wesl's code unchanged).
 //! At 100 % the uniform is the one without the row, field for field. The self-shadow under
 //! Physical lighting reaches as far as the scaled relief, by the same values.
 
