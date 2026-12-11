@@ -112,6 +112,7 @@ pub fn probe_inputs(light: &InteriorLight, id: u32, room: RoomBox, eye: Vec3, la
 
 /// Make, refill and drop the probes for this check (module notes): `wanted` are the rooms'
 /// (reference, box), nearest first; none outdoors, under Physical lighting or without rooms.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update(
     state: &mut ReflectionSky,
     commands: &mut Commands,

@@ -395,9 +395,11 @@ fn the_summary_line() {
     s.slowest_gather_ms = 0.12;
     s.slowest_apply_ms = 0.03;
     s.discarded = 1;
+    s.probe_fills = 9;
+    s.probes_most = 8;
     assert_eq!(
         s.line(),
-        "4 fills (3 outdoors, 1 indoors), 40 checks skipped as unchanged; 1 room fills (1 marker, 0 rays, 0 default), 0 ground-lamp fills, slowest room or lamp fill 0.50 ms; refills: 0 mode, 2 cell, 0 room, 0 box, 0 moved, 0 lamps, 0 light, 0 profile; main thread slowest gather 0.12 ms, slowest apply 0.03 ms; 1 fills for a replaced camera or cube discarded"
+        "4 fills (3 outdoors, 1 indoors), 40 checks skipped as unchanged; 1 room fills (1 marker, 0 rays, 0 default), 0 ground-lamp fills, slowest room or lamp fill 0.50 ms; refills: 0 mode, 2 cell, 0 room, 0 box, 0 moved, 0 lamps, 0 light, 0 profile; main thread slowest gather 0.12 ms, slowest apply 0.03 ms; 1 fills for a replaced camera or cube discarded; room probes: 9 fills, at most 8 at once"
     );
 }
 
