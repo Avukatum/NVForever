@@ -24,6 +24,15 @@
 - [решение] Документы в main, будущая legacy-opengl от точного commit; не менять существующие исходники и workflows. Будущий отдельный workflow только manual dispatch, минимальные permissions.
 - [план] Создать ветку и workflow, проверить дерево Cargo, запустить сборку. Ни CI, ни аппаратный GL пока не тестировались. Точка продолжения — STATUS.md.
 
+## E003 — создание рабочей ветки и облачной сборки (2026-12-11, MSK)
+
+- [код] До начала main = `2b6e5ea8cee8b2dc525bcc7376dafaf2f07f4f82`; существовала только main, Actions runs = 0. Прочитаны AGENTS.md, вся документация Legacy, CLAUDE.md, точные Cargo.toml, Cargo.lock, release.yml, ci.yml и скрипты release на базе 0.9.1.
+- [код] Создана и проверена ветка legacy-opengl от `558acf9faadf0f5871709b6a565160ca96e4a5bc`. В ней не менялись исходники. Lockfile уже содержит wgpu/wgpu-core/wgpu-hal 30.0.1, glow 0.17.0, khronos-egl 6.0.0; это не доказывает успешное разрешение активных features. В wgpu-hal предусмотрена gles.
+- [код] Добавлен [manual workflow](https://github.com/Avukatum/NVForever/commit/9d88247e176d6a1c3c19b9483f17ad3ba58d388c) на main, workflow ID 450016030, API state active. Статическая сверка: только workflow_dispatch, contents: read, 4 uses с полными SHA (checkout, Rust toolchain, два upload-artifact), проверка точного source SHA, отсутствие публикации релизов.
+- [решение] Не принимать произвольный ref: разрешён только main как управляющая ветка, legacy-opengl на фиксированном SHA как источник. ubuntu-24.04, Rust stable (версия будет записана), --locked, wgpu/gles + Vulkan, -j 4, 90 min, без cache и без изменения release profile. Сохраняются feature graphs, build log, ресурсы, glibc, manifest, SHA256 и лицензии. Упаковка использует upstream генератор notices с metadata GLES. Успешная сборка и notices пока не проверены.
+- [код] Добавление workflow запустило неизменённые upstream [ci 48818312484](https://github.com/Avukatum/NVForever/actions/runs/48818312484) и [game-data-guard 48818313723](https://github.com/Avukatum/NVForever/actions/runs/48818313723). На момент проверки первый выполнялся; guard job success. Не считать их результатом E003. Локальные release Python checks не запускались; действующий upstream CI может их выполнить.
+- [блокер] В текущем GitHub connector отсутствует операция workflow_dispatch. Legacy run ID и артефактов нет; T0–T9 untested. Не пытаться обходить ограничение. Владелец запускает [workflow](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml) с main. Следующий шаг — прочитать конкретный run и разобрать первую ошибку либо проверить артефакт на Haswell. До получения доказательств не менять Rust.
+
 ## Шаблон новой записи
 
 ```text

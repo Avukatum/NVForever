@@ -10,34 +10,38 @@ eglinfo -B
 vulkaninfo --summary
 printf 'Session: %s\n' "$XDG_SESSION_TYPE"
 ```
-Если утилит нет, установить соответствующие mesa-utils/vulkan-tools при необходимости. Версии драйвера, GPU, session type записать. Сохранить копию пользовательской конфигурации и тестировать на отдельной копии релиза. Точный путь NVForever.ini и команды запуска сверить с launcher/документацией данной версии, не править неизвестные ключи. Для первого теста vanilla/low, 1280×720, дополнительные эффекты выключены.
+Если утилит нет, установить соответствующие mesa-utils/vulkan-tools при необходимости. Версии драйвера, GPU, session type записать. Сохранить копию пользовательской конфигурации и тестировать на отдельной копии релиза. Точный путь NVForever.ini и команды запуска сверить с launcher/документацией данной версии, не править неизвестные ключи. Для первого теста vanilla/low, 1280×720, дополнительные эффекты выключены. По проверенному tools/release/nvforever.sh v0.9.1 официальный wrapper задаёт NVF_PLAY_SCRIPT_FUNCTIONS, --esm-schema и --nif-schema. Для эксперимента копировать wrapper и заменить только имя бинарника либо использовать эквивалентные аргументы ниже. Всегда NVF_REPORTS=0; передавать --data с путём к законной копии игры (заменить /path/to/FalloutNV своим путём).
 
 ## Дешёвый тест готового релиза
 
 До новой сборки допустимо проверить официальный Linux-бинарник v0.9.1 с WGPU_BACKEND=gl. Под Windows аналогичный тест завершился Unable to find a GPU; это не доказывает отсутствие GL в Linux-сборке. Из каталога релиза, с обычными аргументами и окружением официального launcher/script:
 ```bash
 set -o pipefail
-WGPU_BACKEND=gl RUST_BACKTRACE=full \
+NVF_REPORTS=0 WGPU_BACKEND=gl RUST_BACKTRACE=full \
 RUST_LOG='info,bevy_render=debug,wgpu_core=debug,wgpu_hal=debug' \
-./nvforever 2>&1 | tee ~/nvforever-stock-gl.log
+./nvforever.sh --data /path/to/FalloutNV 2>&1 | tee ~/nvforever-stock-gl.log
 ```
-Если wrapper обязателен, использовать его с тем же окружением, предварительно проверить, что он не переопределяет WGPU_BACKEND. При желании отдельно диагностировать штатный Vulkan (vulkaninfo, реальный ICD; VK_LOADER_DRIVERS_SELECT='*hasvk*' только после проверки имени ICD и поддержки фильтра драйвером). Не смешивать результаты с GL.
+Проверенный официальный wrapper v0.9.1 не переопределяет WGPU_BACKEND. При желании отдельно диагностировать штатный Vulkan (vulkaninfo, реальный ICD; VK_LOADER_DRIVERS_SELECT='*hasvk*' только после проверки имени ICD и поддержки фильтра драйвером). Не смешивать результаты с GL.
 
 ## Legacy
 
 Скачать и проверить артефакт согласно BUILD.md. В каталоге релиза:
 ```bash
 set -o pipefail
-WGPU_BACKEND=gl RUST_BACKTRACE=full \
+NVF_REPORTS=0 WGPU_BACKEND=gl RUST_BACKTRACE=full \
 RUST_LOG='info,bevy_render=debug,wgpu_core=debug,wgpu_hal=debug' \
-./nvforever-gl 2>&1 | tee ~/nvforever-legacy-gl.log
+NVF_PLAY_SCRIPT_FUNCTIONS="$PWD/schemas/script/functions.json" \
+./nvforever-gl --esm-schema "$PWD/schemas/fnv" --nif-schema "$PWD/schemas/nif" \
+--data /path/to/FalloutNV 2>&1 | tee ~/nvforever-legacy-gl.log
 ```
 Если EGL/Wayland вызывает ошибку, отдельный тест XWayland (DISPLAY должен быть задан):
 ```bash
 env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \
-WGPU_BACKEND=gl RUST_BACKTRACE=full \
+NVF_REPORTS=0 WGPU_BACKEND=gl RUST_BACKTRACE=full \
 RUST_LOG='info,bevy_render=debug,wgpu_core=debug,wgpu_hal=debug' \
-./nvforever-gl 2>&1 | tee ~/nvforever-legacy-gl-x11.log
+NVF_PLAY_SCRIPT_FUNCTIONS="$PWD/schemas/script/functions.json" \
+./nvforever-gl --esm-schema "$PWD/schemas/fnv" --nif-schema "$PWD/schemas/nif" \
+--data /path/to/FalloutNV 2>&1 | tee ~/nvforever-legacy-gl-x11.log
 ```
 Проверить реальный backend, а не только значение переменной. Не выставлять WGPU_FORCE_FALLBACK_ADAPTER=0 как гарантию запрета программного рендеринга — обработку этого параметра нужно проверять отдельно.
 

@@ -15,9 +15,13 @@ cargo build --release --locked -p fnvtool -p nvf-launcher
 ```
 Для первой проверки собираем только nvforever. ubuntu-24.04 предпочтительна для совместимости glibc (2.39); целевая архитектура x86_64-unknown-linux-gnu. Версию rustc/cargo фиксировать в manifest; не утверждать неподтверждённый MSRV. Смотри [development.md](https://github.com/LootJunkieAzza/NVForever/blob/v0.9.1/docs/development.md).
 
-## План workflow (ещё не создан и не проверен)
+## Реализация E003 (workflow создан, запуск не проверен)
 
-- Файл .github/workflows/legacy-build.yml на default branch; только workflow_dispatch, без push/tag/release триггера. Вход — проверяемый ref экспериментальной ветки, по умолчанию legacy-opengl. Checkout именно этого ref с записью git rev-parse HEAD; не собирать main по умолчанию. Не исполнять чужие произвольные PR. Минимальные permissions: contents: read; без секретов, release upload или публикации пакетов. Зафиксировать проверенные SHA используемых Actions; ориентироваться на upstream.
+[Legacy OpenGL build](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml) зарегистрирован как active (ID 450016030). Исходный commit workflow: `9d88247e176d6a1c3c19b9483f17ad3ba58d388c`. Для запуска выбрать main и нажать Run workflow. Ввод произвольного ref намеренно исключён: checkout legacy-opengl обязан совпасть с SHA базы E003. При следующем эксперименте менять ожидаемый SHA осознанно. Таймаут 90 минут; 4 jobs Cargo; cache не используется. Actions закреплены на SHA. Артефакты `legacy-e003-diagnostics` (включая ошибки) и `legacy-e003-linux-x86_64` (только при успешной упаковке), 7 дней. Проверяются оба backend feature, неизменность lockfile, ldd и glibc <= 2.39. Генератор лицензий upstream используется с metadata GLES; исходники и workflow доступны по точным SHA в manifest. Не задаётся NVF_OFFICIAL_BUILD; NVF_REPORTS=0. Стандартные upstream workflows не редактировались. Ни одна команда E003 пока не выполнена runner.
+
+### План и требования для следующих итераций
+
+- Файл .github/workflows/legacy-build.yml на default branch; только workflow_dispatch, без push/tag/release триггера. В E003 фиксированный ref экспериментальной ветки legacy-opengl и строгая проверка исходного SHA. Checkout именно этого ref с записью git rev-parse HEAD; не собирать main по умолчанию. Не исполнять чужие произвольные PR. Минимальные permissions: contents: read; без секретов, release upload или публикации пакетов. Зафиксировать проверенные SHA используемых Actions; ориентироваться на upstream.
 - ubuntu-24.04, таймаут, concurrency (не плодить одновременные сборки), Rust stable; вывод rustc -Vv, cargo -V, uname -m, free -h, df -h. Системные зависимости из release.yml; EGL/GL dev-пакеты добавить только если требуются. build-essential/pkg-config при необходимости. Проверить место до/после checkout, установки пакетов, resolution и сборки. Не включать огромный cache первой попытки.
 - В engine сначала проверить стандартный и экспериментальный feature graph. Затем сборка release; никаких target-cpu=native, изменений release profile или удаления Vulkan.
 ```bash
@@ -45,4 +49,4 @@ ldd ./nvforever-gl | grep 'not found'
 
 ## Управление через GitHub
 
-Владелец может включить Actions в форке через вкладку Actions, если GitHub просит разрешение. Ручной Run workflow доступен после размещения workflow на default branch. Подключённый GitHub API умеет читать логи и артефакты; возможность записать workflow или запустить новый dispatch проверяется отдельно (ручной запуск через браузер — нормальный путь). Не менять оригинальные release.yml, ci.yml, android.yml, game-data-guard.yml. Не создавать тег/релиз на этапе эксперимента.
+Владелец может включить Actions в форке через вкладку Actions, если GitHub просит разрешение. Ручной Run workflow доступен после размещения workflow на default branch. Подключённый GitHub API умеет читать логи и артефакты; запись workflow подтверждена; операции первого dispatch в текущем connector нет (ручной запуск через браузер обязателен для E003). Не менять оригинальные release.yml, ci.yml, android.yml, game-data-guard.yml. Не создавать тег/релиз на этапе эксперимента.
