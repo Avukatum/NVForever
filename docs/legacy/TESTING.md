@@ -1,5 +1,7 @@
 # Нативные тесты и критерии приёмки
 
+> Актуальный E004: после успешного CI распаковать в отдельный каталог, проверить sha256sum -c SHA256SUMS.txt и ldd; Ubuntu runtime libssl3t64 уже установлен. Сохранить E003. Использовать команды Legacy ниже с новым ELF, NVFOREVER_HOME="$PWD/test-home" и отдельным логом ~/nvforever-legacy-e004-gl.log; первый запуск Wayland. Ожидаем `legacy: providing Winit owned display handle to GLES instance`, `Using Wayland platform`, Intel/Gl и непустые present modes. E003 Wayland/XWayland уже завершились одинаковым panic; не повторять без причины.
+
 Тестирует владелец на Ubuntu 26.10 и Intel Iris Pro 5200. WSLg/CI не подтверждают настоящий Haswell OpenGL. Использовать законно приобретённую игру; не загружать ESM/BSA/сохранения в публичный GitHub.
 
 ## Предварительная диагностика

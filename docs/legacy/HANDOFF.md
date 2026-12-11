@@ -1,19 +1,7 @@
-# Передача работы в новый чат — первый аппаратный тест E003
+# Передача работы в новый чат — E004 (2026-12-11)
 
-Состояние на 2026-12-11: T0 пройден; T1–T9 не выполнены. Сборка уже на компьютере владельца, исходный ELF не уменьшен. Не повторять скачивание или компиляцию. Эта точка входа для конкретного этапа; при дальнейших сеансах первичен STATUS.md.
+Источник истины: [STATUS.md](STATUS.md), [EXPERIMENTS.md](EXPERIMENTS.md), AGENTS.md. E003 run 48818847415, исходный SHA 558acf9faadf0f5871709b6a565160ca96e4a5bc, уже скачан и проверен. Ubuntu 26.10, Intel Iris Pro 5200, Mesa 26.2.4. Wayland и XWayland: аппаратный GL, device OK, но surfaceless EGL и present modes [] -> panic. T1 PASS, T2 surface FAIL, T3 unverified. OpenSSL runtime установлен, schemas/lang скопированы. Повторять E003 не нужно.
 
-## Промпт для нового чата
+## Промпт для продолжения
 
-Продолжи разработку NVForever Legacy Edition в https://github.com/Avukatum/NVForever через подключённый GitHub-плагин. Прочитай AGENTS.md и docs/legacy/STATUS.md, затем README.md, BUILD.md, TESTING.md, TECHNICAL.md и EXPERIMENTS.md в docs/legacy/. Сверь актуальное состояние репозитория.
-
-Я перехожу к первому аппаратному тесту E003 под нативной Ubuntu на Intel Iris Pro 5200 (Haswell). Бинарник nvforever-gl из успешного run 48818847415 уже скачан и распакован, около 1,5 ГБ; strip ещё не выполнялся. Не предлагай повторное скачивание или сборку без конкретной необходимости. На первом тесте используй оригинальный диагностический бинарник, не меняй его.
-
-Дай точные команды запуска из каталога Linux-релиза v0.9.1 с WGPU_BACKEND=gl, NVF_REPORTS=0, параметрами схем и --data, подскажи какие пути подставить. Начни с T1–T3, полного диагностического лога, сохраняемого в файл (RUST_BACKTRACE=full, RUST_LOG по TESTING.md). Проверяй AdapterInfo, реальный аппаратный Gl, device/surface и меню. После каждого теста анализируй результат и обновляй STATUS.md и EXPERIMENTS.md в репозитории. Не меняй исходники до выявления конкретной ошибки. Если потребуется уменьшение уже скачанного файла, используй локальный strip на отдельной копии по BUILD.md, без перекомпиляции и повторного скачивания.
-
-## Ссылки
-
-- [STATUS.md](STATUS.md)
-- [TESTING.md](TESTING.md)
-- [BUILD.md](BUILD.md)
-- [EXPERIMENTS.md](EXPERIMENTS.md)
-- [Успешный E003 run](https://github.com/Avukatum/NVForever/actions/runs/48818847415)
+Продолжи NVForever Legacy в Avukatum/NVForever через GitHub. Прочитай AGENTS.md и docs/legacy/STATUS.md, EXPERIMENTS.md, BUILD.md и TESTING.md. E004 commit ca83e9e7857460abae63100ce49e00910ece94b8 в legacy-opengl передаёт Winit OwnedDisplayHandle при GL instance init; Vulkan неизменен. Workflow на main df594c2d293979e051abe79e3d01a497beb69f3a, manual dispatch, keep_debug_info=true; проверь актуальный Actions run, его SHA, manifest, результат. Если не запущен, дай ссылку на workflow владельцу (connector не поддерживает dispatch). Если собран, используй отдельный каталог E004 и полный debug-log; сначала нативный Wayland, ожидаем правильный EGL platform, Intel/Gl, непустые present modes и видимый кадр. При ошибке анализировать первую конкретную причину. Не менять E003, не повторять его скачивание/сборку. Все результаты фиксировать в STATUS.md и EXPERIMENTS.md. Strip отложен.
