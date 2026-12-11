@@ -2000,7 +2000,7 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         // By the anti-tiling switch alone: it differs from where anti-tiling applies only with the test argument `--terrain-tile 0`.
         parallax_status(nvf_assets::authored::enabled(), g.is_some_and(|g| g.authored_materials), g.is_some_and(|g| g.terrain_anti_tiling))
     });
-    // #7342: the terrain parallax's depth, 0 to 200 % in steps of 10 (terrain.rs
+    // #7342: the terrain parallax's depth, 0 to 300 % in steps of 10 (terrain.rs
     // `TerrainParallaxDepth`, applied at once by `sync_parallax_depth`); greyed in the game
     // while Terrain parallax is off or greyed (`parallax_depth_status`), in the launcher by the
     // shared rules, which name the same three rows.
@@ -2085,7 +2085,7 @@ pub(crate) fn parallax_status(session: bool, row: bool, anti_tiling: bool) -> Op
 pub(crate) const TERRAIN_PARALLAX_DEPTH_KEY: &str = "terrain-parallax-depth";
 
 /// The Terrain parallax depth row's note [design, #7342]: what 100 % and 0 % are, and where
-/// the cost is: above 100 % the march takes up to twice the steps; at 0 % the materials keep
+/// the cost is: above 100 % the march takes up to three times the steps; at 0 % the materials keep
 /// the parallax pipeline, though its march stops before reading a height map (terrain.wesl
 /// `parallax_shift`: no layer with a depth), so the switch off is the free choice.
 pub(crate) const TERRAIN_PARALLAX_DEPTH_NOTE: &str = "How deep ground relief looks: 100% is each height map's own depth, 0% flat. Above 100% costs more GPU time; Terrain parallax off costs none.";
@@ -2106,10 +2106,11 @@ pub(crate) fn parallax_depth_status(session: bool, authored: bool, parallax: boo
     }
 }
 
-/// The Terrain parallax depth's slider: the part factor / 2 (0..=1) in steps of 0.05 (10 %),
-/// shown as 0 to 200 %; read from and written to `TerrainParallaxDepth` (made when it is not
-/// there yet: the INI is read before every plugin's resource may exist), as
-/// [`air_strength_slider`] is [design, #7342].
+/// The Terrain parallax depth's slider: the part factor / 3 (0..=1, to the thousandth: 100 %
+/// is 0.333) in steps of a thirtieth (10 %), shown as 0 to 300 %, each part taken to its
+/// step's exact factor (`TerrainParallaxDepth::from_part`); read from and written to
+/// `TerrainParallaxDepth` (made when it is not there yet: the INI is read before every
+/// plugin's resource may exist), as [`air_strength_slider`] is [design, #7342].
 fn parallax_depth_slider() -> Slider {
     use crate::terrain::TerrainParallaxDepth;
     Slider {
@@ -2124,7 +2125,7 @@ fn parallax_depth_slider() -> Slider {
             }
         },
         min: 0.0,
-        step: 0.05,
+        step: 1.0 / crate::terrain::PARALLAX_DEPTH_STEPS,
         shown: Some(TerrainParallaxDepth::shown),
     }
 }
@@ -4175,7 +4176,7 @@ dlss-model=Preset K
         assert!(note.contains("anti-tiling") && note.contains("diffuse alpha"), "{note}");
     }
 
-    /// #7342: the Terrain parallax depth row is a slider of 0 to 200 % in steps of 10 from
+    /// #7342: the Terrain parallax depth row is a slider of 0 to 300 % in steps of 10 from
     /// 100 %, with no command-line switch and a note of two lines' worth; it sets
     /// `TerrainParallaxDepth`; in the game it is greyed while Terrain parallax is greyed (by
     /// this run's Authored materials, or anti-tiling) or off, with the shared rules' words in
@@ -4202,9 +4203,10 @@ dlss-model=Preset K
         let s = app.world().resource::<Settings>().list()[i];
         assert_eq!((s.group, s.label, s.note, s.switches), (GROUP_GRAPHICS, "Terrain parallax depth", TERRAIN_PARALLAX_DEPTH_NOTE, ""));
         let slider = s.slider.expect("a slider");
-        assert_eq!(nvf_play::settings::slider_values(&slider), 21, "0 % to 200 % in steps of 10 %");
-        assert_eq!((slider.text(0.0), slider.text(slider.step), slider.text(1.0)), ("0%".to_string(), "10%".to_string(), "200%".to_string()));
-        assert_eq!((slider.get)(app.world()), 0.5, "100 % by default (no resource yet: the default)");
+        assert_eq!(nvf_play::settings::slider_values(&slider), 31, "0 % to 300 % in steps of 10 %");
+        assert_eq!((slider.text(0.0), slider.text(slider.step), slider.text(1.0)), ("0%".to_string(), "10%".to_string(), "300%".to_string()));
+        assert_eq!((slider.get)(app.world()), 0.333, "100 % by default (no resource yet: the default)");
+        assert_eq!(slider.fit(0.333), 0.333, "the default is on a step, as the INI keeps it");
         let status = |app: &App| app.world().resource::<Settings>().disabled_status(app.world(), i);
         assert!(!app.world().resource::<Graphics>().terrain_parallax);
         assert_eq!(status(&app), Some(PARALLAX_DEPTH_NEEDS), "Terrain parallax off");
@@ -4212,9 +4214,11 @@ dlss-model=Preset K
         assert_eq!(nvf_play::settings::flip(app.world_mut(), switch), Some(true));
         assert_eq!(status(&app), None);
         assert_eq!(nvf_play::settings::set_slider(app.world_mut(), i, 1.0), Some(1.0));
-        assert_eq!(*app.world().resource::<TerrainParallaxDepth>(), TerrainParallaxDepth(2.0), "200 %");
-        assert_eq!(nvf_play::settings::set_slider(app.world_mut(), i, 0.25), Some(0.25));
+        assert_eq!(*app.world().resource::<TerrainParallaxDepth>(), TerrainParallaxDepth(3.0), "300 %");
+        assert_eq!(nvf_play::settings::set_slider(app.world_mut(), i, 0.167), Some(0.167));
         assert_eq!(*app.world().resource::<TerrainParallaxDepth>(), TerrainParallaxDepth(0.5), "50 %");
+        assert_eq!(nvf_play::settings::set_slider(app.world_mut(), i, 0.333), Some(0.333));
+        assert_eq!(*app.world().resource::<TerrainParallaxDepth>(), TerrainParallaxDepth(1.0), "back at 100 %: exactly 1");
         app.world_mut().resource_mut::<Graphics>().terrain_anti_tiling = true;
         assert_eq!(status(&app), Some(PARALLAX_ANTI_TILING), "greyed as Terrain parallax is");
     }
@@ -4228,12 +4232,12 @@ dlss-model=Preset K
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("NVForever.ini");
-        let mut app = ini_app(&path, "[Settings]\nterrain-parallax=1\nterrain-parallax-depth=0.75\n", UpscalerChoice::Off, GivenSwitches::default());
+        let mut app = ini_app(&path, "[Settings]\nterrain-parallax=1\nterrain-parallax-depth=0.5\n", UpscalerChoice::Off, GivenSwitches::default());
         assert_eq!(*app.world().resource::<TerrainParallaxDepth>(), TerrainParallaxDepth(1.5), "the stored 150 %");
         let i = row(&app, TERRAIN_PARALLAX_DEPTH_KEY);
-        nvf_play::settings::set_slider(app.world_mut(), i, 0.25);
+        nvf_play::settings::set_slider(app.world_mut(), i, 0.167);
         let ini = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(fnv_install::ini_get(&ini, nvf_play::settings::SECTION, TERRAIN_PARALLAX_DEPTH_KEY), Some("0.25".to_string()), "{ini}");
+        assert_eq!(fnv_install::ini_get(&ini, nvf_play::settings::SECTION, TERRAIN_PARALLAX_DEPTH_KEY), Some("0.167".to_string()), "{ini}");
         let again = ini_app(&path, &ini, UpscalerChoice::Off, GivenSwitches::default());
         assert_eq!(*again.world().resource::<TerrainParallaxDepth>(), TerrainParallaxDepth(0.5), "50 % at the next start");
         let _ = std::fs::remove_dir_all(&dir);

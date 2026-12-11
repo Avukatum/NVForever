@@ -151,14 +151,18 @@
 //! old pipeline, so without a pack the switch changes nothing.
 //!
 //! [design, #7342] The settings row Terrain parallax depth ([`TerrainParallaxDepth`], 0 to
-//! 200 %, 100 % by default) draws every height source's depth at that part of its own: the
+//! 300 %, 100 % by default) draws every height source's depth at that part of its own: the
 //! materials that hold a height map take its factor in place ([`sync_parallax_depth`], noted
 //! in [`ParallaxEdits`] as the switch's flips are; the bake copy drops it), and
 //! [`TerrainLayersUniform::from`] multiplies each depth by it and the march's scale and most
 //! layers by max(1, it), so every material keeps the one step grid and above 100 % the march
-//! takes more steps, each about as long as at 100 % (at 200 %: 1.6 % longer at a view 20
-//! degrees above the ground, 7 % at 45; longer only toward head-on, where the whole shift is
+//! takes more steps, each about as long as at 100 % (at 300 %: 2.1 % longer at a view 20
+//! degrees above the ground, 9.6 % at 45; longer only toward head-on, where the whole shift is
 //! short, as the step count's mix with the view's steepness has it; terrain.wesl's code unchanged).
+//! The most layers are at most [`PARALLAX_LAYERS`] x [`PARALLAX_DEPTH_MOST`] (48: the factor
+//! is held to its range), so a march reads the blended depth at most 54 times (the linear
+//! search's loop bound of 49 steps, the first read, 4 relief halvings), against 22 at 100 %;
+//! the self-shadow's 6 reads do not grow with it.
 //! At 100 % the uniform is the one without the row, field for field. The self-shadow under
 //! Physical lighting reaches as far as the scaled relief, by the same values.
 
@@ -477,7 +481,8 @@ impl TerrainLayers {
 /// and max(1, k) the march's scale and most layers: the depths over the scale (what the
 /// march works on) stay at most 1, every material keeps the one step grid (k is the same for
 /// all), and above 100 % the march takes more steps rather than longer ones (#3322 round 2's
-/// stepped-over ridges; module notes, "Parallax"); at k = 1 every field is what it was
+/// stepped-over ridges; module notes, "Parallax"), at most [`PARALLAX_LAYERS`] x
+/// [`PARALLAX_DEPTH_MOST`] (48) as k is held to 0..=3; at k = 1 every field is what it was
 /// without the row [design, #7342].
 #[derive(Clone, Default, ShaderType)]
 pub struct TerrainLayersUniform {
@@ -534,7 +539,7 @@ pub const PARALLAX_FADE: (f32, f32) = (1024.0, 2048.0);
 /// The Terrain parallax depth row's value (#7342): the factor every landscape height map's
 /// depth is drawn at (an authored set's `_p` at its scalars' depth, a lone `_p` at the
 /// default, a ground pack's diffuse-alpha height at `nvf_assets::ALPHA_HEIGHT_DEPTH`),
-/// 0..=2 (the slider's 0 to 200 %), 1 by default: each source's own depth, the picture
+/// 0..=3 (the slider's 0 to 300 %), 1 by default: each source's own depth, the picture
 /// without the row. Kept apart from `Graphics`, as medium_air_demand.rs `AirStrengthSetting`
 /// is, so that moving the slider does not run graphics.rs `apply`; each folded material keeps
 /// its own copy ([`TerrainLayers::parallax_depth`], [`sync_parallax_depth`]) [design].
@@ -547,32 +552,42 @@ impl Default for TerrainParallaxDepth {
     }
 }
 
-/// The Terrain parallax depth row's most (200 %) [design, #7342: the range of the precedent
-/// Volumetric light strength].
-pub const PARALLAX_DEPTH_MOST: f32 = 2.0;
+/// The Terrain parallax depth row's most (300 %) [design, #7342: widened from 200 % after a
+/// play test with a landscape pack, 2026-12-11]; it also bounds the march's most layers
+/// ([`TerrainLayersUniform::from`]: at most [`PARALLAX_LAYERS`] x 3, 48).
+pub const PARALLAX_DEPTH_MOST: f32 = 3.0;
+
+/// The Terrain parallax depth slider's steps from 0 to [`PARALLAX_DEPTH_MOST`]: 30 of 10 %
+/// each, 31 values [design, #7342].
+pub const PARALLAX_DEPTH_STEPS: f32 = 30.0;
 
 impl TerrainParallaxDepth {
-    /// The factor drawn: the value held to 0..=2 (NaN: 1).
+    /// The factor drawn: the value held to 0..=3 (NaN: 1).
     pub fn factor(self) -> f32 {
         if self.0.is_nan() { 1.0 } else { self.0.clamp(0.0, PARALLAX_DEPTH_MOST) }
     }
 
-    /// The slider's part (0..=1) for this value: the factor / 2.
+    /// The slider's part (0..=1) for this value: the factor / 3 to the thousandth, as the
+    /// INI keeps a slider (`nvf_play::settings::Slider::fit`), so the default's 0.333 read
+    /// back is no change.
     pub fn part(self) -> f32 {
-        self.factor() / PARALLAX_DEPTH_MOST
+        (self.factor() / PARALLAX_DEPTH_MOST * 1000.0).round() / 1000.0
     }
 
-    /// The value for a slider part (0..=1; NaN the default).
+    /// The value for a slider part (0..=1; NaN the default), on the nearest 10 % step: a
+    /// step's part is a third of a tenth and the INI keeps it to the thousandth (100 % is
+    /// 0.333), so the factor is the step's count over ten, exact at every step and 1 at 100 %,
+    /// whose uniform is the one without the row.
     pub fn from_part(part: f32) -> TerrainParallaxDepth {
         if part.is_nan() {
             return TerrainParallaxDepth::default();
         }
-        TerrainParallaxDepth(part.clamp(0.0, 1.0) * PARALLAX_DEPTH_MOST)
+        TerrainParallaxDepth((part.clamp(0.0, 1.0) * PARALLAX_DEPTH_STEPS).round() / (PARALLAX_DEPTH_STEPS / PARALLAX_DEPTH_MOST))
     }
 
-    /// The row's value as the page shows it: the factor in percent (0 to 200 %).
+    /// The row's value as the page shows it: the step's factor in percent (0 to 300 %).
     pub fn shown(part: f32) -> String {
-        format!("{:.0}%", part * PARALLAX_DEPTH_MOST * 100.0)
+        format!("{:.0}%", TerrainParallaxDepth::from_part(part).factor() * 100.0)
     }
 }
 
@@ -877,7 +892,7 @@ pub fn sync_parallax(graphics: Option<Res<crate::graphics::Graphics>>, mut mater
 /// touched: its uniform draws no depth whatever the factor. One given an alpha height later
 /// takes the factor then ([`sync_alpha_heights`]), and a new one when it is made
 /// ([`TerrainCtx::folded_material`]) [design, #7342]. Values are compared, and given, as their
-/// factor ([`TerrainParallaxDepth::factor`]): two values held to the same factor (3 and 2, NaN
+/// factor ([`TerrainParallaxDepth::factor`]): two values held to the same factor (4 and 3, NaN
 /// and 1) are one, so they stamp no material again, and NaN does not stamp every frame.
 pub fn sync_parallax_depth(depth: Option<Res<TerrainParallaxDepth>>, mut materials: ResMut<Assets<TerrainMaterial>>, mut edits: Option<ResMut<ParallaxEdits>>, mut last: Local<Option<TerrainParallaxDepth>>) {
     let want = TerrainParallaxDepth(depth.as_deref().copied().unwrap_or_default().factor());
@@ -3315,15 +3330,19 @@ mod tests {
         parallax_march_with(depth_at, vt, u.parallax.x, u.parallax.y, true)
     }
 
-    /// #7342: at the Terrain parallax depth row's default (100 %, also as the slider's middle
-    /// gives it) a folded material's uniform is the one `From` gave before the row, field for
-    /// field and bit for bit: the march's scale, most layers and fade, and the depths as the
-    /// layers and the base keep them; at any value the row leaves the counts, the tile and the
+    /// #7342: at the Terrain parallax depth row's default (100 %, also as the slider's part
+    /// for it, 0.333 in the INI, gives it) a folded material's uniform is the one `From` gave
+    /// before the row, field for field and bit for bit: the march's scale, most layers and
+    /// fade, and the depths as the layers and the base keep them; at any value the row leaves the counts, the tile and the
     /// height blend's values alone. Every material made without the row is at 100 %.
     #[test]
     fn the_uniform_at_the_depth_rows_default_is_the_one_without_it() {
         assert_eq!(TerrainLayers::default().parallax_depth, TerrainParallaxDepth(1.0));
-        assert_eq!((TerrainParallaxDepth::default().factor(), TerrainParallaxDepth::from_part(0.5)), (1.0, TerrainParallaxDepth(1.0)));
+        let hundred = TerrainParallaxDepth::default().part();
+        assert_eq!(
+            (TerrainParallaxDepth::default().factor(), hundred, TerrainParallaxDepth::from_part(hundred), TerrainParallaxDepth::from_part(1.0 / 3.0)),
+            (1.0, 0.333, TerrainParallaxDepth(1.0), TerrainParallaxDepth(1.0))
+        );
         let image = Handle::<Image>::default();
         let materials = [
             TerrainLayers { count: 4, tile: 256.0, texture_repeat: 256.0, parallax: true, height1: Some(image.clone()), height3: Some(image.clone()), parallax_depths: [0.0, 0.02, 0.0, 0.05, 0.0, 0.0], ..default() },
@@ -3343,9 +3362,9 @@ mod tests {
             assert_eq!(bits(u.parallax), bits(Vec4::new(l.parallax_scale(), PARALLAX_LAYERS, PARALLAX_FADE.0, PARALLAX_FADE.1)), "material {i}");
             assert_eq!(bits(u.depths_low), bits(Vec4::new(d[0], d[1], d[2], d[3])), "material {i}");
             assert_eq!(bits(u.depths_high), bits(Vec4::new(d[4], d[5], l.marched_base_depth(), 0.0)), "material {i}");
-            let given = TerrainLayers { parallax_depth: TerrainParallaxDepth::from_part(0.5), ..l.clone() };
+            let given = TerrainLayers { parallax_depth: TerrainParallaxDepth::from_part(hundred), ..l.clone() };
             assert_eq!(uniform_bits(&TerrainLayersUniform::from(&given)), uniform_bits(&u), "material {i}: 100 % as the slider gives it");
-            for k in [0.0, 0.5, 2.0] {
+            for k in [0.0, 0.5, 2.0, 3.0] {
                 let other = TerrainLayersUniform::from(&TerrainLayers { parallax_depth: TerrainParallaxDepth(k), ..l.clone() });
                 assert_eq!((other.counts, bits(other.tile), bits(other.height)), (u.counts, bits(u.tile), bits(u.height)), "material {i} at {k}");
             }
@@ -3355,7 +3374,8 @@ mod tests {
     /// #7342: the row's factor k multiplies every depth (the layers' and the base's, alpha
     /// heights and authored alike) and grows the march's scale and most layers by max(1, k),
     /// so below 100 % the grid is the one without the row and above it the deepest depth over
-    /// the scale stays at most 1; the pipeline key never follows it; at 0 % nothing moves.
+    /// the scale stays at most 1, the most layers at most 48 (16 x 3) whatever the value; the
+    /// pipeline key never follows it; at 0 % nothing moves.
     #[test]
     fn the_depth_row_scales_the_depths_and_grows_the_march_above_100_percent() {
         let image = Handle::<Image>::default();
@@ -3363,7 +3383,7 @@ mod tests {
             count: 2, tile: 256.0, parallax: true, height0: Some(image.clone()), height1: Some(image.clone()), height_base: Some(image.clone()),
             parallax_depths: [nvf_assets::ALPHA_HEIGHT_DEPTH, 0.08, 0.0, 0.0, 0.0, 0.0], base_depth: 0.02, alpha_heights: 1, ..default()
         };
-        for (k, grow) in [(0.0, 1.0), (0.5, 1.0), (2.0, 2.0)] {
+        for (k, grow) in [(0.0, 1.0), (0.5, 1.0), (2.0, 2.0), (3.0, 3.0)] {
             let at = TerrainLayers { parallax_depth: TerrainParallaxDepth(k), ..l.clone() };
             let u = TerrainLayersUniform::from(&at);
             assert_eq!(u.parallax, Vec4::new(PARALLAX_SCALE * grow, PARALLAX_LAYERS * grow, PARALLAX_FADE.0, PARALLAX_FADE.1), "{k}");
@@ -3371,24 +3391,36 @@ mod tests {
             assert!(u.depths_low.max_element() <= u.parallax.x, "{k}: the deepest at most the scale");
             assert_eq!(TerrainLayersKey::from(&at), TerrainLayersKey::from(&l), "{k}: the pipeline whatever the factor");
         }
-        assert_eq!((TerrainParallaxDepth(3.0).factor(), TerrainParallaxDepth(-1.0).factor(), TerrainParallaxDepth(f32::NAN).factor()), (2.0, 0.0, 1.0), "held to 0..=2");
+        assert_eq!((TerrainParallaxDepth(4.0).factor(), TerrainParallaxDepth(-1.0).factor(), TerrainParallaxDepth(f32::NAN).factor()), (3.0, 0.0, 1.0), "held to 0..=3");
+        let most = TerrainLayersUniform::from(&TerrainLayers { parallax_depth: TerrainParallaxDepth(f32::INFINITY), ..l.clone() });
+        assert_eq!((most.parallax.x, most.parallax.y), (PARALLAX_SCALE * 3.0, 48.0), "the march's most layers are bounded by the row's most");
+        assert_eq!(PARALLAX_LAYERS * PARALLAX_DEPTH_MOST, 48.0);
         let flat = TerrainLayersUniform::from(&TerrainLayers { parallax_depth: TerrainParallaxDepth(0.0), ..l.clone() });
         assert_eq!(march_of(&flat, &|_| parallax_depth_from(&flat, [0.3, 0.3, 0.0, 0.0, 0.0, 0.0, 0.4], [0.0; 7]), view_at(20.0)), Vec2::ZERO, "0 %: no depth, no shift");
     }
 
-    /// #7342: the row's slider part is the factor / 2: 0, 100 % (the default) and 200 % at its
-    /// ends and middle, each 10 % step a twentieth of the slider.
+    /// #7342: the row's slider part is the factor / 3 to the thousandth (as the INI keeps it):
+    /// 0 and 300 % at its ends, 100 % (the default) at 0.333, each 10 % step a thirtieth of the
+    /// slider. A part is taken to the nearest step, so every step's factor is exactly its
+    /// tenths (1 at 100 %) and comes back unchanged through its part and the INI's text.
     #[test]
-    fn the_depth_row_maps_its_part_to_0_to_200_percent() {
-        assert_eq!(TerrainParallaxDepth::default().part(), 0.5);
-        assert_eq!([0.0, 0.5, 1.0, 2.0].map(|p| TerrainParallaxDepth::from_part(p).0), [0.0, 1.0, 2.0, 2.0]);
+    fn the_depth_row_maps_its_part_to_0_to_300_percent() {
+        assert_eq!(TerrainParallaxDepth::default().part(), 0.333);
+        assert_eq!([0.0, 0.033, 0.167, 0.333, 1.0 / 3.0, 0.5, 1.0, 2.0].map(|p| TerrainParallaxDepth::from_part(p).0), [0.0, 0.1, 0.5, 1.0, 1.0, 1.5, 3.0, 3.0]);
         assert_eq!(TerrainParallaxDepth::from_part(f32::NAN), TerrainParallaxDepth::default());
-        assert_eq!(TerrainParallaxDepth(3.0).part(), 1.0);
-        assert_eq!([0.0, 0.05, 0.25, 0.5, 1.0].map(TerrainParallaxDepth::shown), ["0%", "10%", "50%", "100%", "200%"]);
+        assert_eq!(TerrainParallaxDepth(4.0).part(), 1.0);
+        assert_eq!([0.0, 0.033, 0.167, 0.333, 0.5, 1.0].map(TerrainParallaxDepth::shown), ["0%", "10%", "50%", "100%", "150%", "300%"]);
+        for n in 0..=30u8 {
+            let (step, percent) = (TerrainParallaxDepth(f32::from(n) / 10.0), u32::from(n) * 10);
+            let part = step.part();
+            assert_eq!(TerrainParallaxDepth::from_part(part), step, "{percent} % from its part {part}");
+            assert_eq!(format!("{part:.3}").parse::<f32>().unwrap(), part, "{percent} %: the INI's text of its part reads back");
+            assert_eq!(TerrainParallaxDepth::shown(part), format!("{percent}%"));
+        }
     }
 
     /// #7342 (the issue's "Done when"): a sunk layer (the floor of its height map) seen 20
-    /// degrees above the ground moves k times as far at the row's k = 0.5 and 2 as at 100 %,
+    /// degrees above the ground moves k times as far at the row's k = 0.5, 2 and 3 as at 100 %,
     /// for an alpha height (0.03), the deepest authored set (0.08) and a base alike: its depth
     /// x k / tan(20 degrees), within the relief search's reach.
     #[test]
@@ -3405,7 +3437,7 @@ mod tests {
                 march_of(&u, &|_| parallax_depth_from(&u, shares, [0.0; 7]), view_at(20.0))
             };
             let full = shift_at(1.0);
-            for k in [0.5, 2.0] {
+            for k in [0.5, 2.0, 3.0] {
                 let shift = shift_at(k);
                 let want = depth * k / 20f32.to_radians().tan();
                 assert!((shift.x - want).abs() < 2e-3 && shift.y == 0.0, "{depth} at {k}: {shift} against {want}");
@@ -3414,20 +3446,20 @@ mod tests {
         }
     }
 
-    /// #7342 (the issue's "Done when"): at the row's 200 % the march over the ground pack's
-    /// ridges still ends where each ray first meets the surface, along the scanline of
+    /// #7342 (the issue's "Done when"): at the row's 200 % and 300 % the march over the ground
+    /// pack's ridges still ends where each ray first meets the surface, along the scanline of
     /// `the_march_meets_the_ground_packs_ridges_where_the_ray_does`, on the uniform's own grown
-    /// scale and step count: for a layer at the deepest authored depth (0.08, drawn at 0.16)
-    /// and one at the alpha heights' 0.03 (drawn at 0.06).
+    /// scale and step count: for a layer at the deepest authored depth (0.08, drawn at 0.16 and
+    /// 0.24) and one at the alpha heights' 0.03 (drawn at 0.06 and 0.09).
     #[test]
-    fn the_march_meets_the_ground_packs_ridges_at_200_percent() {
+    fn the_march_meets_the_ground_packs_ridges_at_200_and_300_percent() {
         let image = Handle::<Image>::default();
         let v = 0.5 / 256.0 + 16.0 / 256.0;
         // The pack's height map: high (1) on a ridge, low (0) between.
         let height = |p: Vec2| 1.0 - ground_pack_depth(p);
-        for depth in [PARALLAX_SCALE, nvf_assets::ALPHA_HEIGHT_DEPTH] {
-            let u = TerrainLayersUniform::from(&TerrainLayers { count: 1, tile: 256.0, parallax: true, height0: Some(image.clone()), parallax_depths: [depth, 0.0, 0.0, 0.0, 0.0, 0.0], parallax_depth: TerrainParallaxDepth(2.0), ..default() });
-            assert_eq!((u.parallax.x, u.parallax.y), (2.0 * PARALLAX_SCALE, 2.0 * PARALLAX_LAYERS));
+        for (depth, k) in [PARALLAX_SCALE, nvf_assets::ALPHA_HEIGHT_DEPTH].into_iter().flat_map(|d| [(d, 2.0), (d, 3.0)]) {
+            let u = TerrainLayersUniform::from(&TerrainLayers { count: 1, tile: 256.0, parallax: true, height0: Some(image.clone()), parallax_depths: [depth, 0.0, 0.0, 0.0, 0.0, 0.0], parallax_depth: TerrainParallaxDepth(k), ..default() });
+            assert_eq!((u.parallax.x, u.parallax.y), (PARALLAX_SCALE * k, PARALLAX_LAYERS * k));
             let sunk = u.depths_low.x / u.parallax.x;
             for elevation in [45.0, 30.0, 20.0, 15.0, 12.0] {
                 let misses = (0..512)
@@ -3437,7 +3469,7 @@ mod tests {
                         first_crossing_at(u0, elevation, u.parallax.x, sunk).is_none_or(|want| (got - want).abs() > 1.5 / 256.0)
                     })
                     .count();
-                assert_eq!(misses, 0, "{depth} at 200 %, {elevation} degrees: pixels whose hit is not where the ray meets the surface");
+                assert_eq!(misses, 0, "{depth} at {k} x, {elevation} degrees: pixels whose hit is not where the ray meets the surface");
             }
         }
     }
@@ -3869,12 +3901,12 @@ mod tests {
         let before = cell_changed(&app, entity);
         let depth = |app: &App| app.world().resource::<Assets<TerrainMaterial>>().get(&folded).unwrap().extension.parallax_depth;
         assert_eq!(depth(&app), TerrainParallaxDepth::default(), "made at 100 %");
-        app.insert_resource(TerrainParallaxDepth(2.0));
+        app.insert_resource(TerrainParallaxDepth(3.0));
         app.update();
         app.update();
-        assert_eq!(depth(&app), TerrainParallaxDepth(2.0), "the material took the factor");
+        assert_eq!(depth(&app), TerrainParallaxDepth(3.0), "the material took the factor");
         assert_eq!(cell_changed(&app, entity), before, "the depth alone: the capture untouched");
-        app.insert_resource(TerrainParallaxDepth::from_part(0.5));
+        app.insert_resource(TerrainParallaxDepth::from_part(0.333));
         app.update();
         app.update();
         assert_eq!(depth(&app), TerrainParallaxDepth::default());
@@ -3900,21 +3932,21 @@ mod tests {
         assert!(!app.world().resource::<ParallaxEdits>().0.contains_key(&b.id()));
     }
 
-    /// #7342 review: the depth's sync compares the factor, not the raw value: 3 then 2 (both
-    /// 200 %) stamp the material once, and NaN (100 %) stamps it once, not every frame.
+    /// #7342 review: the depth's sync compares the factor, not the raw value: 4 then 3 (both
+    /// 300 %) stamp the material once, and NaN (100 %) stamps it once, not every frame.
     #[test]
     fn the_depth_row_stamps_once_per_factor() {
         let mut app = App::new();
-        app.insert_resource(Assets::<TerrainMaterial>::default()).insert_resource(TerrainParallaxDepth(3.0)).init_resource::<ParallaxEdits>();
+        app.insert_resource(Assets::<TerrainMaterial>::default()).insert_resource(TerrainParallaxDepth(4.0)).init_resource::<ParallaxEdits>();
         app.add_systems(Update, sync_parallax_depth);
         let mapped = TerrainMaterial { base: StandardMaterial::default(), extension: TerrainLayers { count: 1, tile: 256.0, height0: Some(Handle::<Image>::default()), parallax_depths: [0.04; 6], ..default() } };
         let a = app.world_mut().resource_mut::<Assets<TerrainMaterial>>().add(mapped);
         let stamped = |app: &App| (app.world().resource::<Assets<TerrainMaterial>>().get(&a).unwrap().extension.parallax_depth, app.world().resource::<ParallaxEdits>().0.get(&a.id()).copied());
         app.update();
-        assert_eq!(stamped(&app), (TerrainParallaxDepth(2.0), Some(1)), "3 is given as its factor, 2");
-        app.insert_resource(TerrainParallaxDepth(2.0));
+        assert_eq!(stamped(&app), (TerrainParallaxDepth(3.0), Some(1)), "4 is given as its factor, 3");
+        app.insert_resource(TerrainParallaxDepth(3.0));
         app.update();
-        assert_eq!(stamped(&app), (TerrainParallaxDepth(2.0), Some(1)), "2 after 3: the same factor, no stamp");
+        assert_eq!(stamped(&app), (TerrainParallaxDepth(3.0), Some(1)), "3 after 4: the same factor, no stamp");
         app.insert_resource(TerrainParallaxDepth(f32::NAN));
         for _ in 0..3 {
             app.update();
