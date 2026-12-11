@@ -290,6 +290,10 @@ fn sample_shadow_map_pcss(
     texel_size: f32,
     light_size: f32,
 ) -> f32 {
+    // Legacy GL-007: retain the selected comparison-only PCF filter on native GL.
+    @if(LEGACY_GL_PCF) {
+        return sample_shadow_map(light_local, depth, array_index, frag_coord_xy, texel_size);
+    } @else {
     // Determine the average Z value of the closest blocker.
     let z_blocker = search_for_blockers_in_shadow_map(
         light_local, depth, array_index, texel_size, light_size);
@@ -308,6 +312,7 @@ fn sample_shadow_map_pcss(
     @else   // SHADOW_FILTER_METHOD_TEMPORAL
     return sample_shadow_map_jimenez_fourteen(
         light_local, depth, array_index, frag_coord_xy, texel_size, blur_size, false);
+    }
 }
 
 // NVForever held light shadow maps (light.rs `HoldLightShadowMaps`): the cube of the
@@ -679,6 +684,9 @@ fn sample_shadow_cubemap_pcss(
     light_size: f32,
     frag_coord_xy: vec2<f32>,
 ) -> f32 {
+    @if(LEGACY_GL_PCF) {
+        return sample_shadow_cubemap(light_local, distance_to_light, depth, light_id, frag_coord_xy);
+    } @else {
     let z_blocker = search_for_blockers_in_shadow_cubemap(
         light_local, depth, light_size, distance_to_light, light_id);
 
@@ -691,6 +699,7 @@ fn sample_shadow_cubemap_pcss(
     @else
     return sample_shadow_cubemap_jittered(
         light_local, depth, frag_coord_xy, POINT_SHADOW_SCALE * blur_size, distance_to_light, light_id, false);
+    }
 }
 
 // NVForever ALCS soft shadows (2026-11-24): percentage-closer soft shadows of a point light

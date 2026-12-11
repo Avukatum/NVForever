@@ -2810,6 +2810,8 @@ pub fn collect_meshes_for_gpu_building(
 /// All data needed to construct a pipeline for rendering 3D meshes.
 #[derive(Resource, Clone)]
 pub struct MeshPipeline {
+    /// Legacy GL-007: GLSL cannot combine comparison and raw-depth samplers for one image.
+    legacy_gl_pcf: bool,
     /// A reference to all the mesh pipeline view layouts.
     pub view_layouts: MeshPipelineViewLayouts,
     pub clustered_forward_buffer_binding_type: BufferBindingType,
@@ -2859,6 +2861,8 @@ fn init_mesh_pipeline(
         render_device.get_supported_read_only_binding_type(CLUSTERED_FORWARD_STORAGE_BUFFER_COUNT);
 
     let res = MeshPipeline {
+        legacy_gl_pcf: cfg!(target_os = "linux")
+            && render_adapter.get_info().backend == wgpu_types::Backend::Gl,
         view_layouts: view_layouts.clone(),
         clustered_forward_buffer_binding_type,
         mesh_layouts: MeshLayouts::new(&render_device, &render_adapter),
@@ -3694,8 +3698,12 @@ impl SpecializedMeshPipeline for MeshPipeline {
         #[cfg(all(feature = "webgl", target_arch = "wasm32", not(feature = "webgpu")))]
         shader_defs.push("WEBGL2".into());
 
-        #[cfg(feature = "experimental_pbr_pcss")]
-        shader_defs.push("PCSS_SAMPLERS_AVAILABLE".into());
+        if self.legacy_gl_pcf {
+            shader_defs.push("LEGACY_GL_PCF".into());
+        } else {
+            #[cfg(feature = "experimental_pbr_pcss")]
+            shader_defs.push("PCSS_SAMPLERS_AVAILABLE".into());
+        }
 
         if key.contains(MeshPipelineKey::TONEMAP_IN_SHADER) {
             shader_defs.push("TONEMAP_IN_SHADER".into());
