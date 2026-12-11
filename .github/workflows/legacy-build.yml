@@ -1,6 +1,6 @@
 name: Legacy OpenGL build
 
-# E006: GL texture limits, HDR bloom format, cube arrays, flat blur fallback, Low launcher.
+# E007: comparison-only GL shadows, D2Array padding, colocated full diagnostic logs.
 on:
   workflow_dispatch:
     inputs:
@@ -21,7 +21,7 @@ env:
   CARGO_TERM_COLOR: never
   NVF_REPORTS: "0"
   LEGACY_BASE: 558acf9faadf0f5871709b6a565160ca96e4a5bc
-  LEGACY_SOURCE: 2b333e128b5a38767c70984f29dbe76c6df21ddc
+  LEGACY_SOURCE: b25740438f52c1ca6b6050238759dc29286479e5
 
 jobs:
   build:
@@ -42,7 +42,7 @@ jobs:
           mkdir -p legacy-diagnostics
           test "$(git rev-parse HEAD)" = "$LEGACY_SOURCE"
           {
-            echo "experiment=E006"
+            echo "experiment=E007"
             echo "source_sha=$(git rev-parse HEAD)"
             echo "upstream_base=$LEGACY_BASE"
             echo "source_url=https://github.com/Avukatum/NVForever/tree/$LEGACY_SOURCE"
@@ -92,15 +92,15 @@ jobs:
           mkdir -p "$fixture/schemas/fnv" "$fixture/schemas/nif" "$fixture/schemas/script" "$fixture/lang" "$fixture/game dir"
           touch "$fixture/schemas/script/functions.json" "$fixture/lang/ru.toml"
           install -m 755 tools/release/run-legacy-gl.sh "$fixture/run-legacy-gl.sh"
-          printf 'experiment=E006\n' > "$fixture/manifest.txt"
+          printf 'experiment=E007\n' > "$fixture/manifest.txt"
           cat > "$fixture/nvforever-gl" <<'SH'
           #!/usr/bin/env bash
           set -euo pipefail
           [[ "$WGPU_BACKEND" == gl && "$WGPU_SETTINGS_PRIO" == functionality ]]
           [[ "$WGPU_FORCE_FALLBACK_ADAPTER" == 0 && "$NVF_LEGACY_REQUIRE_HARDWARE_GL" == 1 && "$LIBGL_ALWAYS_SOFTWARE" == 0 ]]
           [[ "$NVF_CODE_PAGE" == 1251 && "$NVF_LEGACY_LANGUAGE" == ru && "$NVF_REPORTS" == 0 ]]
-          [[ "$NVF_LANG_DIR" == "$PWD/lang" && "$NVFOREVER_HOME" == "$PWD/test-home-e006" ]]
-          [[ "$*" == *"--quality low"* && "$*" == *"--size 1280x800"* && "$*" == *"--window windowed"* && "$*" == *"--fps"* ]]
+          [[ "$NVF_LANG_DIR" == "$PWD/lang" && "$NVFOREVER_HOME" == "$PWD/test-home-e007" ]]
+          [[ "$*" == *"--graphics vanilla"* && "$*" == *"--quality low"* && "$*" == *"--size 1280x800"* && "$*" == *"--window windowed"* && "$*" == *"--fps"* ]]
           [[ "$*" == *"--msaa 1"* && "$*" == *"--upscaler off"* && "$*" == *"--frame-generation off"* ]]
           printf 'arg=%s\n' "$@"
           echo 'launcher-fixture-stderr' >&2
@@ -108,18 +108,26 @@ jobs:
           SH
           chmod 755 "$fixture/nvforever-gl"
           (cd "$fixture" && sha256sum nvforever-gl run-legacy-gl.sh > SHA256SUMS.txt)
-          if NVF_LEGACY_LOG_DIR="$fixture/logs" "$fixture/run-legacy-gl.sh" "$fixture/game dir"; then
-            echo 'Expected fixture exit 42' >&2
-            exit 1
-          else
-            rc=$?
-          fi
-          test "$rc" = 42
-          logs=("$fixture/logs/"*.log)
-          test "${#logs[@]}" = 1
-          grep -Fx "arg=$fixture/game dir" "${logs[0]}"
-          grep -Fx 'launcher-fixture-stderr' "${logs[0]}"
-          grep -Fx 'Exit code: 42 (tee: 0)' "${logs[0]}"
+          # Run twice from outside the application; the obsolete override must not move logs.
+          for attempt in 1 2; do
+            if NVF_LEGACY_LOG_DIR="$fixture/obsolete-logs" "$fixture/run-legacy-gl.sh" "$fixture/game dir"; then
+              echo 'Expected fixture exit 42' >&2
+              exit 1
+            else
+              rc=$?
+            fi
+            test "$rc" = 42
+          done
+          shopt -s nullglob
+          logs=("$fixture/"nvforever-legacy-e007-*.log)
+          test "${#logs[@]}" = 2
+          test ! -e "$fixture/obsolete-logs"
+          for log in "${logs[@]}"; do
+            grep -Fx "arg=$fixture/game dir" "$log"
+            grep -Fx 'launcher-fixture-stderr' "$log"
+            grep -Fx 'Exit code: 42 (tee: 0)' "$log"
+            grep -Fx "Full log: $log" "$log"
+          done
           echo 'Launcher fixture PASS (not an engine, GPU, or game-data test)' | tee legacy-diagnostics/launcher-fixture.txt
           rm -rf "$fixture"
 
@@ -205,8 +213,8 @@ jobs:
           PY
           cp legacy-diagnostics/manifest.txt legacy-package/
           (cd legacy-package && sha256sum nvforever-gl run-legacy-gl.sh > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
-          tar -C legacy-package -czf legacy-dist/nvforever-legacy-e006-linux-x86_64.tar.gz .
-          tar -tvzf legacy-dist/nvforever-legacy-e006-linux-x86_64.tar.gz > legacy-diagnostics/tar-list.txt
+          tar -C legacy-package -czf legacy-dist/nvforever-legacy-e007-linux-x86_64.tar.gz .
+          tar -tvzf legacy-dist/nvforever-legacy-e007-linux-x86_64.tar.gz > legacy-diagnostics/tar-list.txt
           grep -E '^-rwxr-xr-x .* \./run-legacy-gl\.sh$' legacy-diagnostics/tar-list.txt
           (cd legacy-dist && sha256sum *.tar.gz) | tee legacy-diagnostics/SHA256SUMS.txt
 
@@ -221,14 +229,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: legacy-e006-diagnostics
+          name: legacy-e007-diagnostics
           path: legacy-diagnostics/
           retention-days: 7
 
       - name: Upload native Linux archive without ZIP wrapper
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: legacy-dist/nvforever-legacy-e006-linux-x86_64.tar.gz
+          path: legacy-dist/nvforever-legacy-e007-linux-x86_64.tar.gz
           archive: false
           if-no-files-found: error
           retention-days: 7
