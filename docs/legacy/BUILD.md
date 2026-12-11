@@ -1,5 +1,8 @@
 # Сборка без локального Rust: GitHub Actions
 
+> Актуально E005: source `ca6089c7be7cd72b38e49e718ce340f310b88395`; workflow checkout точного SHA (не плавающей ветки), manual dispatch [здесь](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml) на main. Raw nvforever-legacy-e005-linux-x86_64.tar.gz, legacy-e005-diagnostics, manifest E005; CLI --help smoke. Сохранены backend graph checks, --locked, лицензии, schemas/lang и strip option. keep_debug_info=true по умолчанию для текущей диагностики; false — trim debug копии, размеры фиксируются. E004 сохранён веткой legacy-e004 и историческим workflow; CI E005 ещё не запущен, локально не компилируем.
+
+
 > Актуальный переход E004 → E005: E004 [run 48842424956](https://github.com/Avukatum/NVForever/actions/runs/48842424956) success; source ca83e9e7857460abae63100ce49e00910ece94b8. Raw tar.gz и lang уже получены владельцем. E005 ещё не реализован; только после обратимых патчей (TECHNICAL.md) закрепить новый source SHA, обновить имена E005, сохранить ручной workflow, --locked, GLES+Vulkan, schemas/lang и диагностику. Фактический strip/ELF size E004 не проверены. E004 не пересобирать.
 
 ## Решение

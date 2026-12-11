@@ -1,5 +1,10 @@
 # Текущее состояние Legacy
 
+## АКТУАЛЬНО — E005 подготовлен, CI ещё не запущен (2026-12-11)
+
+[код] E004 сохранён веткой [legacy-e004](https://github.com/Avukatum/NVForever/tree/legacy-e004) на `ca83e9e7857460abae63100ce49e00910ece94b8`, старый run/артефакты не изменены. E005: [source ca6089c7be7c](https://github.com/Avukatum/NVForever/commit/ca6089c7be7cd72b38e49e718ce340f310b88395) на legacy-opengl; четыре обратимых коммита, подробности в TECHNICAL/EXPERIMENTS. Workflow [legacy-build.yml](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml) обновлён на main, pin source SHA, E005 names и CLI help smoke. [план] Владелец запускает Run workflow на main (connector не предоставляет dispatch), keep_debug_info=true для диагностики либо false для уменьшения ELF. Run ID ещё нет. После success — отдельная распаковка и команда TESTING.md. Проверить GL-001/GL-002, меню, повторный запуск с тем же профилем, New Game, Low, FPS, воду. Vulkan сохранён по коду, CI/hardware не доказаны. Не повторять E004 или старый Vulkan тест. Русский и ненативное fullscreen остаются обязательными после стабилизации; см. TECHNICAL. Ниже исторический журнал, включая устаревшие точки продолжения.
+
+
 Обновлено: 2026-12-11. E004 CI SUCCESS; аппаратный GL device/surface/первый кадр/видимое меню PASS, стабильность FAIL (SSAO shader), второй блокер R32Float blit. Следующий шаг — E005, минимальные обратимые исправления только GL/по возможностям адаптера. Обязательные задачи локализации и ненативного полноэкранного разрешения сохраняются; см. TECHNICAL.md. Исторические записи ниже не считать текущим планом.
 
 ## Репозиторий и база

@@ -1,5 +1,10 @@
 # Передача работы в новый чат — E005 (2026-12-11)
 
+## АКТУАЛЬНЫЙ HANDOFF — E005 source и workflow готовы
+
+[код] E005 source `ca6089c7be7cd72b38e49e718ce340f310b88395` в legacy-opengl, E004 сохранён отдельной веткой legacy-e004 (`ca83e9e7857460abae63100ce49e00910ece94b8`). GL-001 временный backend guard стандартного Bevy SSAO; GL-002 capabilities filter warm; --quality low реализован через штатный preset. Все детали в TECHNICAL/EXPERIMENTS. CI manual dispatch: [Run workflow](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml) на main, keep_debug_info=true или false по выбору. Первый dispatch connector не поддерживает, run ID ещё нет. В следующем чате проверить workflow run/manifest/source SHA, не менять код до CI результата; при failure разбирать первую ошибку компиляции; при success — каноническая команда E005 из TESTING.md, отдельный профиль, повторное меню и 3D. Локально не компилировать, не повторять старые тесты. Обязательные русская локализация и ненативный fullscreen render scale после стабильности GL. Ниже старые точки передачи — исторические.
+
+
 **Актуальный следующий шаг:** реализовать минимальные обратимые исправления E005 и подготовить новую CI-сборку. E004 CI success ([run 48842424956](https://github.com/Avukatum/NVForever/actions/runs/48842424956)), source `ca83e9e7857460abae63100ce49e00910ece94b8`, аппаратный GL Intel/Wayland, surface [Fifo], первый кадр и видимое меню 1280x800 достигнуты, затем два воспроизводимых вылета. Фатальный стандартный Bevy SSAO `ssao_preprocess_depth_pipeline` (textureGatherOffset GLSL signature); дополнительная validation error `R32Float is not renderable` в blit warm. Кэш уже автоматически очищен без эффекта. E004 lang/ru и CP1251 подтверждены логом; визуальная кириллица и fullscreen scaling ещё не проверены. См. последние записи STATUS/EXPERIMENTS и E005 в TECHNICAL.md.
 
 ## Актуальный промпт E005

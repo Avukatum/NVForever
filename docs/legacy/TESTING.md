@@ -1,5 +1,25 @@
 # Нативные тесты и критерии приёмки
 
+## Актуальная команда E005 — только после успешного CI
+
+Отдельно распаковать E005, не заменять E004. В Bash из каталога сборки (FalloutNV в соседнем каталоге; при иной структуре заменить --data), проверить manifest source SHA `ca6089c7be7cd72b38e49e718ce340f310b88395`, `ldd ./nvforever-gl` и checksum; если checksum не совпал, НЕ запускать. Команда с явным настоящим Low (набор preset files должен быть в корне установки), CP1251/lang, отдельным профилем; повторить ту же команду после штатного закрытия, логи получают разные timestamps. Если ошибка при Low, сначала анализировать лог; не менять настройки вслепую.
+
+```bash
+set -o pipefail
+sha256sum -c SHA256SUMS.txt
+NVF_REPORTS=0 WGPU_BACKEND=gl NVF_CODE_PAGE=1251 NVF_LANG_DIR="$PWD/lang" \
+NVFOREVER_HOME="$PWD/test-home-e005" NVF_PLAY_SCRIPT_FUNCTIONS="$PWD/schemas/script/functions.json" \
+RUST_BACKTRACE=full RUST_LOG='info,bevy_render=debug,wgpu_core=debug,wgpu_hal=debug' \
+./nvforever-gl --esm-schema "$PWD/schemas/fnv" --nif-schema "$PWD/schemas/nif" \
+  --data "$PWD/../FalloutNV" --window windowed --size 1280x800 \
+  --graphics vanilla --quality low --msaa 1 --upscaler off --frame-generation off --fps \
+  2>&1 | tee "$HOME/nvforever-legacy-e005-gl-$(date +%Y%m%d-%H%M%S).log"
+echo "Exit code: $?"
+```
+
+[план] Проверить в логе Intel IntegratedGpu/Gl, [Fifo], 1280x800, GL-001 warn и GL-002 skip только неподдерживаемых вариантов, отсутствие старых SSAO/R32Float errors, Quality row Low (или объяснённый Custom при override), Smooth terrain off. Меню ≥30 секунд, ввод, штатный выход, повторное меню с тем же профилем, затем New Game/3D, FPS и вода. Визуальный русский проверять отдельно. Hardware ещё не проверен. Не считать старые команды актуальными.
+
+
 > Актуальный E005: E004 CI success и аппаратный GL/видимое меню достигнуты, но два вылета SSAO и R32Float. Не повторять E004 без новой гипотезы. Следующий hardware test только после реализации E005; см. TECHNICAL.md. Использовать отдельный каталог/профиль и сохранить E004.
 
 Тестирует владелец на Ubuntu 26.10 и Intel Iris Pro 5200. WSLg/CI не подтверждают настоящий Haswell OpenGL. Использовать законно приобретённую игру; не загружать ESM/BSA/сохранения в публичный GitHub.

@@ -69,3 +69,7 @@
 
 - UP-001/UP-002: E004 raw archive включает lang; явные NVF_CODE_PAGE=1251 и NVF_LANG_DIR подтверждают ru в startup log и чтение русской строки settings. Автоопределение без override, список языков, визуальные глифы, игровой текст и сохранение выбора ещё не проверены; кандидаты не закрывать. UP-003 без изменений.
 - E004 выявил два GL-дефекта: стандартный Bevy SSAO shader translation и R32Float blit warm. Ведутся как GL-001/GL-002 в TECHNICAL.md, пока не UP-NNN: штатный upstream бинарник на GL не проверен, точное происхождение SSAO translation требует проверки Naga/wgpu. После исследования проверить существующие issues в соответствующих upstream (NVForever, Bevy, wgpu/Naga); не публиковать без отдельного поручения. Сохранить возможность восстановления эффектов.
+
+## E005 — уточнение GL-001/GL-002 (2026-12-11)
+
+[код] Naga v30.0.1 GLSL writer подтверждает ограничение depth textureLoad и ошибочный путь raw depth gather; временный GL-only guard стандартного SSAO. Warm R32Float исправлен capability filter; рябь текущего движка sampled CPU-upload, не камера. См. TECHNICAL.md, source `ca6089c7be7cd72b38e49e718ce340f310b88395`. UP-001/002/003 открыты; новых upstream issues не публиковали. После hardware validation исследовать Naga/wgpu issues и возможное исправление GLSL, не считать временный guard финальным.
