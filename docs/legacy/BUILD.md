@@ -1,5 +1,24 @@
 # Сборка без локального Rust: GitHub Actions
 
+## АКТУАЛЬНО — E006 workflow и упаковка
+
+[код] E006 source [e9a65a1a5c1e576cb97d240dc21e045968a0aab4](https://github.com/Avukatum/NVForever/tree/e9a65a1a5c1e576cb97d240dc21e045968a0aab4) на legacy-opengl; E005 сохранена веткой legacy-e005 на ca6089c7be7cd72b38e49e718ce340f310b88395, E004 сохранена. Workflow main закрепляет E006, [manual dispatch](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml), keep_debug_info=true по умолчанию. **CI не запускался, компиляция и hardware validation pending.** Коннектор не предоставляет workflow_dispatch; владелец запускает Run workflow на main. Не повторять E005 или старый Vulkan baseline без новой причины.
+
+[код] Workflow сохраняет --locked, feature graphs GLES+Vulkan, glibc/ldd/лицензии/schemas/lang, strip-debug только копии. Артефакт один raw tar.gz с archive:false; диагностика отдельным стандартным артефактом. В архив добавлен executable run-legacy-gl.sh; sha256sum обоих файлов, tar listing/mode, CLI help checks, bash -n, mock fixture проверяет скрипт без GPU/game data. Fixture и компиляция пока не запускались. Не выдавать имитацию за аппаратный тест.
+
+### Первый аппаратный E006 после CI success
+
+Отдельно распаковать `nvforever-legacy-e006-linux-x86_64.tar.gz`, не смешивать с E005. Из каталога E006:
+
+```bash
+./run-legacy-gl.sh
+```
+
+Если каталог FalloutNV не соседний: `./run-legacy-gl.sh "/путь/к/FalloutNV"` (принимает корень установки или Data). Исполняемый скрипт проверяет manifest E006, SHA256 бинарника и самого скрипта, схемы и ru.toml; создаёт отдельный test-home-e006; принудительно запрашивает GL и hardware guard (IntegratedGpu/DiscreteGpu), functionality, CP1251 и opt-in ru после apply_stored. 1280x800 windowed, --graphics vanilla --quality low --msaa 1 --upscaler off --frame-generation off --fps. Отчёты отключены. Полные stdout+stderr через tee в уникальный файл в ~/nvforever-legacy-logs (NVF_LEGACY_LOG_DIR при необходимости), сохранён exit status; в конце путь и Low confirmed/NOT confirmed. Не копировать длинный терминальный вывод в чат, приложить файл. Сырые журналы не публиковать. Проверить adapter Intel/Gl, EGL и фактические stage limits (ожидаемые 32, не гарантированы), GL-003..006, строки `quality presets: Low audit` и `startup request Low, actual Low`, язык ru и реальные глифы, 1280x800/FPS, New Game/intro/3D. При первом вылете не повторять тот же тест без анализа; при успехе штатно выйти, повторить с тем же профилем, проверить воду, тени, прозрачность, сохранение/загрузку и FPS в мире. Не считать успех CI доказательством совместимости GPU.
+
+Старые команды ниже исторические.
+
+
 ## АКТУАЛЬНО — E006 подготовка после E005 hardware FAIL
 
 [наблюдение] 2026-12-11, E005 hardware: Ubuntu 26.10, kernel 7.3.0-9-generic, i7-4770HQ, 15.5 GiB RAM, Intel Iris Pro P5200 (Haswell GT3), Mesa 26.2.4-1ubuntu1, аппаратный Gl 4.6 Core, IntegratedGpu, windowed 1280x800 physical/logical, Fifo. E005 source ca6089c7be7cd72b38e49e718ce340f310b88395; CI [run 48851521706](https://github.com/Avukatum/NVForever/actions/runs/48851521706) completed/success, workflow SHA aafb9b8b79c4afea8272e6bcc6712319f5fb1d2d. CI проверен API; manifest скачанного экземпляра отдельно не получен. Локальный журнал владельца nvforever-e005-crash.log (1362 строки), очищенные выдержки ниже; сырой журнал не публикуется.

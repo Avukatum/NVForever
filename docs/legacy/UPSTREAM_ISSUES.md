@@ -89,3 +89,8 @@
 [наблюдение] UP-001/002: CP1251/ru подтверждены; settings layout предупреждает об обрезанном русском label и 19 notes over budget. Main menu log entries английские, визуальный перевод/глифы не проверены, автоматический выбор/сохранение языка не проверены. Не закрывать UP-001/002. UP-003 без изменений. UP-004: GL-002 skip R32Float подтверждён; вода ещё не проверена, кандидат не закрыт.
 
 [наблюдение] GL-003..006 в TECHNICAL.md: bloom format, fragment binding limit, CubeArray heuristic, Naga depth textureLoad в imagespace_blur_pipeline. Пока Legacy-only/происхождение требует проверки; не регистрировать как подтверждённые upstream bugs. В будущем сравнить точные исходники и версии Bevy/wgpu/Naga, искать дубликаты; для GLSL depth textureLoad возможен кандидат в wgpu/Naga. Не публиковать upstream issues без поручения, не добавлять сырой лог.
+
+
+## E006 — уточнение кандидатов (2026-12-11)
+
+[наблюдение] GLX hardware P5200 даёт 32 fragment texture image units и 160 combined; в E005 vendored wgpu-hal gles жёстко ограничивал 16, E006 query+capacity patch. Это кандидат на изучение upstream wgpu GL limits, не подтверждённый универсальный upstream bug; EGL/CI pending. GL-003 format, GL-005 cube heuristic, GL-006 raw depth GLSL имеют отдельные локальные адаптации (TECHNICAL.md); перед любым upstream issue проверить версии и дубликаты. Никаких новых issues не публиковали. UP-001..004 открыты, русский/кириллица и fullscreen не закрыты.
