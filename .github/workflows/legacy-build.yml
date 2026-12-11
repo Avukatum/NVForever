@@ -3,6 +3,12 @@ name: Legacy OpenGL build
 # E003: first controlled experiment, no release, no game data.
 on:
   workflow_dispatch:
+    inputs:
+      keep_debug_info:
+        description: 'Keep full debug line tables in the downloadable executable'
+        type: boolean
+        default: false
+        required: false
 
 permissions:
   contents: read
@@ -100,10 +106,29 @@ jobs:
 
       - name: Package experimental binary and license notices
         shell: bash
+        env:
+          KEEP_DEBUG_INFO: ${{ inputs.keep_debug_info }}
         run: |
           set -euo pipefail
           mkdir -p legacy-package legacy-dist
           install -m 755 engine/target/release/nvforever legacy-package/nvforever-gl
+          # Preserve the linked original in target; only trim the distributed copy.
+          b=legacy-package/nvforever-gl
+          readelf -SW "$b" > legacy-diagnostics/sections-before.txt
+          before=$(stat -c %s "$b")
+          if [ "$KEEP_DEBUG_INFO" != true ]; then
+            strip --strip-debug "$b"
+          fi
+          after=$(stat -c %s "$b")
+          readelf -SW "$b" > legacy-diagnostics/sections-after.txt
+          {
+            echo "keep_debug_info=$KEEP_DEBUG_INFO"
+            echo "binary_bytes_before=$before"
+            echo "binary_bytes_after=$after"
+            file "$b"
+          } | tee -a legacy-diagnostics/manifest.txt
+          ldd "$b" | tee legacy-diagnostics/ldd-packaged.txt
+          if grep -F 'not found' legacy-diagnostics/ldd-packaged.txt; then exit 1; fi
           cp LICENSE LEGAL.md legacy-package/
           # Use the upstream notice generator, with metadata for the actual GLES build.
           python - <<'PY'
