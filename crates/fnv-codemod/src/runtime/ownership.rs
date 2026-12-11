@@ -125,7 +125,8 @@ pub struct ScopeState {
     handles: OwnedHandleRegistry,
     adapter: Box<dyn ScopeAdapter>,
     open: BTreeMap<OwnerScope, Transaction>,
-    retired: BTreeSet<OwnerScope>,
+    // Only stores register owners. Absence denies stale producers and duplicate retirement.
+    active: BTreeSet<OwnerScope>,
 }
 
 impl Default for ScopeState {
@@ -141,7 +142,7 @@ impl ScopeState {
             handles: OwnedHandleRegistry::default(),
             adapter,
             open: BTreeMap::new(),
-            retired: BTreeSet::new(),
+            active: BTreeSet::new(),
         }
     }
 
@@ -157,14 +158,24 @@ impl ScopeState {
         &self.handles
     }
 
+    /// Whether the owner is unavailable to producers, including owners never registered here.
     pub fn is_retired(&self, owner: &OwnerScope) -> bool {
-        self.retired.contains(owner)
+        !self.active.contains(owner)
+    }
+
+    fn register(&mut self, owner: &OwnerScope) {
+        assert!(
+            self.active.insert(owner.clone()),
+            "duplicate live owner {owner}"
+        );
     }
 
     /// Start staging `owner`'s changes for one guest call. An already open
     /// transaction for the same owner keeps staging.
     pub(super) fn begin(&mut self, owner: &OwnerScope) {
-        self.open.entry(owner.clone()).or_default();
+        if self.active.contains(owner) {
+            self.open.entry(owner.clone()).or_default();
+        }
     }
 
     /// Publish `owner`'s staged changes to the adapter.
@@ -252,12 +263,12 @@ impl ScopeState {
     }
 
     /// Discard staged changes, then retire every layer and handle of
-    /// `owner`. Returns `false` when the owner was already retired.
+    /// `owner`. Returns `false` when the owner is no longer registered.
     pub fn retire_owner(&mut self, owner: &OwnerScope, reason: RetireReason) -> bool {
-        self.rollback(owner);
-        if !self.retired.insert(owner.clone()) {
+        if !self.active.remove(owner) {
             return false;
         }
+        self.rollback(owner);
         let mut targets: Vec<_> = self
             .layers
             .remove_owner(owner)
@@ -357,6 +368,7 @@ pub(super) struct TierScope {
 
 impl TierScope {
     pub(super) fn new(state: SharedScope, owner: OwnerScope) -> Self {
+        lock(&state).register(&owner);
         Self {
             state,
             owner,
@@ -382,7 +394,11 @@ impl TierScope {
 
     /// Move a live store to a new owner, retiring the old one.
     pub(super) fn rebind(&mut self, owner: OwnerScope, reason: RetireReason) {
-        self.retire(reason);
+        {
+            let mut state = self.state();
+            state.retire_owner(&self.owner, reason);
+            state.register(&owner);
+        }
         self.owner = owner;
     }
 }
@@ -515,8 +531,13 @@ impl super::Host {
 
     /// Start a new session: retire every live owner and rebind the running
     /// stores to fresh owners in the new epoch.
-    pub(super) fn begin_session(&mut self) {
-        self.session = self.session.next();
+    pub(super) fn begin_session(&mut self) -> anyhow::Result<()> {
+        self.session = SessionEpoch(
+            self.session
+                .0
+                .checked_add(1)
+                .ok_or_else(|| anyhow::anyhow!("code-mod session epoch exhausted"))?,
+        );
         let session = self.session;
         for module in &mut self.mods {
             if let Some(tier) = module.gameplay.as_mut() {
@@ -541,6 +562,7 @@ impl super::Host {
                 scope.rebind(owner, RetireReason::Restore);
             }
         }
+        Ok(())
     }
 }
 
@@ -576,6 +598,7 @@ mod tests {
         let recorder = RecordingScopeAdapter::default();
         let mut state = ScopeState::new(Box::new(recorder.clone()));
         let m = owner(1);
+        state.register(&m);
         state
             .upsert_layers(&m, 0, vec![layer("fog", "storm"), layer("wind", "storm")])
             .unwrap();
@@ -624,6 +647,8 @@ mod tests {
         let mut state = ScopeState::new(Box::new(recorder.clone()));
         let m = owner(1);
         let next = owner(2);
+        state.register(&m);
+        state.register(&next);
         state.upsert_layers(&m, 0, vec![layer("fog", "a")]).unwrap();
         let light = state
             .insert_handle(&m, OwnedResource::new(HandleKind::Light, 1), BTreeSet::new())
@@ -649,6 +674,53 @@ mod tests {
             Err(ScopeError::Retired)
         );
         assert_eq!(state.layers().owner_len(&next), 1);
+    }
+
+    #[test]
+    fn repeated_replacement_retains_only_live_owners() {
+        let recorder = RecordingScopeAdapter::default();
+        let shared = Arc::new(Mutex::new(ScopeState::new(Box::new(recorder.clone()))));
+        let first = owner(1);
+        let visual = TierScope::new(Arc::clone(&shared), first.with_tier(TierKind::Visual));
+
+        for generation in 1..=128 {
+            let current = owner(generation);
+            let gameplay = TierScope::new(Arc::clone(&shared), current.clone());
+            assert_eq!(lock(&shared).active.len(), 2);
+            assert!(gameplay.retire(RetireReason::Reload));
+            drop(gameplay);
+
+            let mut state = lock(&shared);
+            assert_eq!(state.active.len(), 1);
+            assert!(!state.is_retired(&visual.owner));
+            state.begin(&first);
+            assert!(state.open.is_empty());
+            assert_eq!(
+                state.upsert_layers(&first, 0, vec![layer("fog", "late")]),
+                Err(ScopeError::Retired)
+            );
+            assert_eq!(
+                state.insert_handle(
+                    &current,
+                    OwnedResource::new(HandleKind::Light, 1),
+                    BTreeSet::new()
+                ),
+                Err(ScopeError::Retired)
+            );
+            assert!(!state.retire_owner(&first, RetireReason::Dropped));
+            assert_eq!(
+                recorder.take(),
+                [ScopeEvent::OwnerRetired {
+                    owner: current,
+                    reason: RetireReason::Reload,
+                    targets: vec![],
+                    released: vec![],
+                }]
+            );
+        }
+
+        drop(visual);
+        assert!(lock(&shared).active.is_empty());
     }
 
     #[test]

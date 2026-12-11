@@ -903,6 +903,67 @@ fn restore_stages_validation_then_starts_a_new_session() {
 }
 
 #[test]
+fn repeated_host_reload_restore_and_unload_deny_stale_owners() {
+    let (mut host, recorder) = recording_host();
+    let manifest = manifest_v02();
+    let wasm = fixture("", "", "", "", "");
+    let tier = TierKind::Gameplay;
+    host.load(&manifest, &wasm).unwrap();
+    let first = host.scope_owner("hello", tier).unwrap();
+
+    for generation in 1..=8 {
+        let before_restore = host.scope_owner("hello", tier).unwrap();
+        assert_eq!(before_restore.generation, InstanceGeneration(generation));
+        seed_handle(&mut host, "hello", tier, HandleKind::Light, &[]);
+        host.restore(BTreeMap::new()).unwrap();
+        let restored = host.scope_owner("hello", tier).unwrap();
+        assert_ne!(restored.session, before_restore.session);
+        assert_eq!(restored.generation, before_restore.generation);
+        let fresh = seed_handle(&mut host, "hello", tier, HandleKind::Light, &[]);
+        {
+            let mut state = super::ownership::lock(&host.scope);
+            for stale in [&first, &before_restore] {
+                assert_eq!(
+                    state.insert_handle(
+                        stale,
+                        OwnedResource::new(HandleKind::Light, 1),
+                        BTreeSet::new()
+                    ),
+                    Err(super::ownership::ScopeError::Retired)
+                );
+                assert!(!state.retire_owner(stale, RetireReason::Dropped));
+            }
+            assert!(
+                state
+                    .handles()
+                    .get(&restored, fresh, HandleKind::Light)
+                    .is_ok()
+            );
+        }
+
+        let reason = if generation % 2 == 0 {
+            assert!(host.unload("hello").unwrap());
+            assert!(!host.unload("hello").unwrap());
+            RetireReason::Unload
+        } else {
+            RetireReason::Reload
+        };
+        host.load(&manifest, &wasm).unwrap();
+        let replacement = host.scope_owner("hello", tier).unwrap();
+        assert!(
+            host.with_scope(|state| state.is_retired(&restored) && !state.is_retired(&replacement))
+        );
+        assert_eq!(
+            retired(&recorder.take()),
+            [
+                (tier, generation, RetireReason::Restore, 1),
+                (tier, generation, reason, 1),
+            ]
+        );
+    }
+}
+
+#[test]
 fn host_drop_is_the_retirement_backstop() {
     let (mut host, recorder) = recording_host();
     host.load(&manifest_v02(), &fixture("", "", "", "", "")).unwrap();
