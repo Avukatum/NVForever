@@ -1,0 +1,152 @@
+name: Legacy OpenGL build
+
+# E003: first controlled experiment, no release, no game data.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: legacy-opengl-build
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  NVF_REPORTS: "0"
+  LEGACY_BASE: 558acf9faadf0f5871709b6a565160ca96e4a5bc
+
+jobs:
+  build:
+    if: github.repository == 'Avukatum/NVForever' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout the exact experiment base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/heads/legacy-opengl
+          persist-credentials: false
+
+      - name: Verify source and record environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p legacy-diagnostics
+          test "$(git rev-parse HEAD)" = "$LEGACY_BASE"
+          {
+            echo "experiment=E003"
+            echo "source_sha=$(git rev-parse HEAD)"
+            echo "source_url=https://github.com/Avukatum/NVForever/tree/$LEGACY_BASE"
+            echo "workflow_sha=$GITHUB_SHA"
+            echo "workflow_url=https://github.com/Avukatum/NVForever/blob/$GITHUB_SHA/.github/workflows/legacy-build.yml"
+            echo "run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "target=x86_64-unknown-linux-gnu"
+            echo "command=cargo build --release --locked -p nvforever --features wgpu/gles -j 4"
+            uname -a
+            cat /etc/os-release
+            free -h
+            df -h .
+            du -sh .git
+          } | tee legacy-diagnostics/manifest.txt
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+
+      - name: Install upstream Linux build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+          { rustc -Vv; cargo -V; df -h .; } | tee -a legacy-diagnostics/manifest.txt
+
+      - name: Compare backend feature graphs
+        working-directory: engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo tree --locked -p nvforever -e features -i wgpu 2>&1 | tee ../legacy-diagnostics/features-stock.txt
+          cargo tree --locked -p nvforever --features wgpu/gles -e features -i wgpu 2>&1 | tee ../legacy-diagnostics/features-gl.txt
+          cargo tree --locked -p nvforever --features wgpu/gles -e features -i wgpu-hal 2>&1 | tee ../legacy-diagnostics/features-hal-gl.txt
+          grep -F 'wgpu-hal feature "gles"' ../legacy-diagnostics/features-hal-gl.txt
+          grep -F 'wgpu-hal feature "vulkan"' ../legacy-diagnostics/features-hal-gl.txt
+          df -h . | tee -a ../legacy-diagnostics/manifest.txt
+
+      - name: Build only nvforever with GLES and Vulkan
+        working-directory: engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p nvforever --features wgpu/gles -j 4 2>&1 | tee ../legacy-diagnostics/build-gl.log
+          git diff --exit-code -- Cargo.lock ../Cargo.lock
+
+      - name: Inspect executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          b=engine/target/release/nvforever
+          file "$b" | tee legacy-diagnostics/file.txt
+          ldd "$b" | tee legacy-diagnostics/ldd.txt
+          if grep -F 'not found' legacy-diagnostics/ldd.txt; then exit 1; fi
+          objdump -T "$b" > "$RUNNER_TEMP/legacy-symbols.txt"
+          grep -oE 'GLIBC_[0-9][0-9.]*' "$RUNNER_TEMP/legacy-symbols.txt" | sed 's/^GLIBC_//' | sort -uV > legacy-diagnostics/glibc-versions.txt
+          need=$(tail -1 legacy-diagnostics/glibc-versions.txt)
+          test -n "$need"
+          test "$(printf '%s\n%s\n' 2.39 "$need" | sort -V | tail -1)" = 2.39
+          echo "glibc_required=$need" | tee -a legacy-diagnostics/manifest.txt
+
+      - name: Package experimental binary and license notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p legacy-package legacy-dist
+          install -m 755 engine/target/release/nvforever legacy-package/nvforever-gl
+          cp LICENSE LEGAL.md legacy-package/
+          # Use the upstream notice generator, with metadata for the actual GLES build.
+          python - <<'PY'
+          import json, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, "tools/release")
+          import third_party_licenses as lic
+          meta = json.loads(subprocess.check_output(
+              ["cargo", "metadata", "--format-version", "1", "--locked",
+               "--filter-platform", "x86_64-unknown-linux-gnu", "--features", "wgpu/gles"],
+              cwd="engine/nvforever", text=True))
+          pkgs = lic.third_party(meta, ("nvforever",))
+          if not {"glow", "khronos-egl"}.issubset({p["name"] for p in pkgs}):
+              raise SystemExit("GLES dependencies missing from license metadata")
+          rustc = subprocess.check_output(["rustc", "--version"], text=True).strip()
+          notices, missing = lic.render(sorted(pkgs, key=lambda p: (p["name"], p["version"])), rustc)
+          if missing:
+              raise SystemExit("Missing licenses: " + ", ".join(missing))
+          Path("legacy-package/THIRD-PARTY-LICENSES.txt").write_text(notices, encoding="utf-8")
+          PY
+          cp legacy-diagnostics/manifest.txt legacy-package/
+          (cd legacy-package && sha256sum nvforever-gl > SHA256SUMS.txt)
+          tar -C legacy-package -czf legacy-dist/nvforever-legacy-e003-linux-x86_64.tar.gz .
+          (cd legacy-dist && sha256sum *.tar.gz > SHA256SUMS.txt)
+
+      - name: Record final disk usage
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p legacy-diagnostics
+          { df -h .; free -h; du -sh engine/target "$HOME/.cargo/registry" "$HOME/.cargo/git" 2>/dev/null || true; } | tee legacy-diagnostics/resources-final.txt
+
+      - name: Upload diagnostics even on failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: legacy-e003-diagnostics
+          path: legacy-diagnostics/
+          retention-days: 7
+
+      - name: Upload binary archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: legacy-e003-linux-x86_64
+          path: legacy-dist/
+          if-no-files-found: error
+          retention-days: 7
