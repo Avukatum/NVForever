@@ -1754,6 +1754,34 @@ Code: `crates/fnv-world/src/sky.rs` `time_keys`, `NIGHT_KEY_BEYOND`.
   sky colours by the hour against the table above, and the parity lab's
   `L3.frame.goodsprings_dusk` frame (19:06).
 
+### Dawn glow and the climate's sunrise (#5857, 2026-12-11)
+
+Code: `engine/nvforever/src/sky.rs` `dawn_glow_share`, `SkyState::twilight_colours`.
+
+- **The data** [documented: FalloutNV.esm CLMT NVDefaultClimate TNAM, fnvtool esm decode]:
+  sunrise begin 36, end 48, sunset begin 108, end 120 (06:00, 08:00, 18:00, 20:00).
+- **The original** [observed: o35_uw_dawn, the table above]: 45° up over Lake Mead the sky is
+  (5, 6, 11) at night, (9, 10, 17) at 05:32 and (66, 60, 77) at 06:02; at dusk still
+  (59, 51, 59) at 20:06 and night by 20:36. So the dawn sky stays near night until the
+  climate's sunrise, while the dusk sky is lit past sunset end. Nothing was taken at the
+  horizon or between 05:32 and 06:02: observer check 5857-dawn-horizon-before-sunrise.
+- **Ours before** [observed, NVForever, NVWastelandClear, Physical lighting, 1280×720]: the
+  physical sky's twilight glow (a band along the whole horizon in the weather's sunrise
+  colours, `atmo_luts::twilight_glow`) opened with the sun 6.3° under the horizon, about
+  05:39. 45° up over Lake Mead at 05:50 (59, 50, 55), the sky over the eastern hills
+  (107, 89, 88), against (18, 20, 25) at 04:32: the bright band of player report
+  R-R84VRK45 at 05:53. The display-value sky (the default) has no band: 45° up (12, 13, 19)
+  at 04:32, (23, 22, 29) at 05:32, (60, 53, 63) at 06:02, (95, 81, 93) at 06:32, close to
+  the original's rise; at 05:50 outside Goodsprings the volumetric medium on or off changes
+  the horizon by at most 1 per channel.
+- **As built** [hypothesis: no glow before the climate's sunrise]: in the morning the glow's
+  colours are held at 0 until sunrise begin and come in over the next 0.05 h (three game
+  minutes); the evening glow is unchanged. Since the physical horizon colour (the fog's and
+  the volumetric medium's colour under Physical lighting) and the sky's image-based light
+  take the same colours, they follow. Ours after, the same views: 05:50 45° up (39, 33, 35),
+  over the eastern hills (69, 56, 50), what is left the scattering integral's own light
+  with the sun 3° down; 06:02, 06:32 and 20:02 as before.
+
 ### Sunlight Dimmer (Old World Blues comparison F1, 2026-10-23)
 
 - **Where it is** [documented: xEdit wbDefinitionsFNV.pas IMGS DNAM, IMAD]: the twelfth
