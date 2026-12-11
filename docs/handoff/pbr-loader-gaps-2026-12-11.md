@@ -7,55 +7,56 @@ or a gap. Then the gaps ranked, then what this branch fixed. No pack and no game
 opened for this note: every likelihood below cites a figure already in the docs, or says
 there is none.
 
-Line numbers are those of this branch's head.
+Line numbers are those of this branch's head (checked again after the test edits of the
+review round).
 
 ## 1. DDS pixel formats (crates/fnv-dds/src/lib.rs)
 
-`PixelFormat::format` (lib.rs:228) names the format; anything else is
-`unsupported pixel format unknown(flags=0x..,fourcc=..,bits=..,masks=..)` (lib.rs:276,
+`PixelFormat::format` (lib.rs:227) names the format; anything else is
+`unsupported pixel format unknown(flags=0x..,fourcc=..,bits=..,masks=..)` (lib.rs:278,
 `DdsError::Unsupported`, text at lib.rs:17). A legacy row matches on the **whole** flags
-value, except that a FourCC file may also carry `DDPF_ALPHAPIXELS` (lib.rs:236, 253, 268)
+value, except that a FourCC file may also carry `DDPF_ALPHAPIXELS` (lib.rs:235, 252, 267)
 [design, dds.md §5 and §2.1, #4488].
 
 | Layout | Legacy header | DX10 header | Status |
 |---|---|---|---|
-| DXT1 / DXT3 / DXT5 (BC1-3) | `DXT1` `DXT3` `DXT5`, flags 0x4 or 0x5 | 71-72, 74-75, 77-78 | read; GPU blocks when the top level is on the 4-texel grid and BC is sampled, else decoded on the CPU (texture.rs:476-499) |
+| DXT1 / DXT3 / DXT5 (BC1-3) | `DXT1` `DXT3` `DXT5`, flags 0x4 or 0x5 | 71-72, 74-75, 77-78 | read; GPU blocks when the top level is on the 4-texel grid and BC is sampled, else decoded on the CPU (texture.rs:476-498) |
 | DXT2 / DXT4 | refused (unknown) | n/a | gap, no figure; MS lists them in the common formats table |
-| BC4 unsigned / signed | `BC4U`, `ATI1` / `BC4S` (lib.rs:248) | 80 / 81 | read; linear role only (`loader_refusal`, lib.rs:666: `BC4 has one channel and no {sRGB color|normal-map} layout; request linear data`) [design, #3151] |
-| BC5 unsigned / signed | `ATI2` / `BC5S` | 83 / 84 | read; not in the colour role (lib.rs:668: `BC5 has no sRGB color layout; request linear data or a normal map`) [design, dds-bc5.md] |
+| BC4 unsigned / signed | `BC4U`, `ATI1` / `BC4S` (lib.rs:247-248) | 80 / 81 | read; linear role only (`loader_refusal`, lib.rs:665: `BC4 has one channel and no {sRGB color|normal-map} layout; request linear data`) [design, #3151] |
+| BC5 unsigned / signed | `ATI2` / `BC5S` | 83 / 84 | read; not in the colour role (lib.rs:667: `BC5 has no sRGB color layout; request linear data or a normal map`) [design, dds-bc5.md] |
 | BC5 as `BC5U` | refused | n/a | recorded choice: "no file with it has been seen" (dds.md §6.2); see gap G11 |
 | BC6H | n/a | 95 / 96 refused, `unknown(dxgi=95)` | [design, #3151]: no CPU decoder, no HDR texture use |
-| BC7 | none exists (MS table) | 98 / 99 | read when on the grid and BC is sampled; else lib.rs:663 `BC7 needs sides that are multiples of 4 ({w}x{h}); it is not decoded on the CPU` or lib.rs:664 `GPU lacks BC texture support (BC7 is not decoded on the CPU)` [design, dds.md §6.3]; see G10 |
+| BC7 | none exists (MS table) | 98 / 99 | read when on the grid and BC is sampled; else lib.rs:662 `BC7 needs sides that are multiples of 4 ({w}x{h}); it is not decoded on the CPU` or lib.rs:663 `GPU lacks BC texture support (BC7 is not decoded on the CPU)` [design, dds.md §6.3]; see G10 |
 | 32-bit A8R8G8B8, X8R8G8B8, A8B8G8R8, X8B8G8R8 | masks of dds.md §2 / §2.1 | 28-29, 87, 91; **88, 93 since this branch** | read, converted to RGBA8 |
-| 24-bit R8G8B8 (masks 0xFF0000/0xFF00/0xFF) | flags 0x40, read (lib.rs:257) | no DXGI code exists (MS legacy map: "Not available") | **read, in every role, any size** (pinned by this branch, fix A) |
+| 24-bit R8G8B8 (masks 0xFF0000/0xFF00/0xFF) | flags 0x40, read (lib.rs:256) | no DXGI code exists (MS legacy map: "Not available") | **read, in every role, any size** (pinned by this branch, fix A) |
 | 24-bit "BGR" (masks 0xFF/0xFF00/0xFF0000) | refused (unknown) | n/a | gap G6; not a Direct3D 9 format either |
 | 24-bit or 32-bit with `DDPF_ALPHAPIXELS` but a zero alpha mask, or other mask oddities | refused | n/a | gap G6 (no figure) |
 | 16-bit R5G6B5, A1R5G5B5, X1R5G5B5, A4R4G4B4 | read (dds.md §2, §2.1) | **85, 86, 115 since this branch** | read |
-| 16-bit X4R4G4B4, A8R3G3B2; 8-bit A4L4; 16-bit L16, G16R16; 32-bit A2B10G10R10 / A2R10G10B10 | refused | 24, 35, 56 refused | gap G6; all in MS's common formats table |
-| L8, A8L8 (luminance) | read; grey copied to R, G, B (lib.rs:605-614) | 61 (R8), 49 (R8G8) refused | read; meaning as grey: see G9 |
+| 16-bit X4R4G4B4, A8R3G3B2, L16; 8-bit A4L4; 32-bit G16R16 (two 16-bit channels), A2B10G10R10 / A2R10G10B10 | refused | 24 (R10G10B10A2, 32-bit), 35 (R16G16, 32-bit), 56 (R16, 16-bit) refused | gap G6; all in MS's common formats table |
+| L8, A8L8 (luminance) | read; grey copied to R, G, B (lib.rs:604-613) | 61 (R8), 49 (R8G8) refused | read; meaning as grey: see G9 |
 | A8 (alpha only) | refused | 65 refused | [design, dds.md §2.1]: what it looks like in the game is not known |
 | V8U8 / signed uncompressed | refused | 31, 37, 51, 58, 63 refused | gap, no figure |
 | `_TYPELESS` DXGI codes (27, 70, 73, 76, 79, 82, 90, 92, 97...) | n/a | refused `unknown(dxgi=N)` | gap G8; MS: a typeless resource's type is the application's to resolve |
 | Float formats (10, 2, 41, 54...) | FourCC numbers 111-116 refused | refused | not a gap for this engine (no HDR texture use) |
-| PNG bytes saved as `.dds` | decoded (lib.rs:720, `normalize_dds`); indexed PNG refused (lib.rs:802 `unsupported indexed PNG-encoded DDS`) | | [design] |
+| PNG bytes saved as `.dds` | decoded to RGBA8 (lib.rs:719, `normalize_dds`), indexed PNGs included: the decoder is set to `png::Transformations::EXPAND` (lib.rs:756), which turns a palette into RGB or RGBA (with tRNS) before the colour types are matched, so the `unsupported indexed PNG-encoded DDS` arm (lib.rs:801) is a fallback that expansion leaves unreachable; the test at lib.rs:1821-1833 decodes an indexed PNG with tRNS | | [design] |
 
 Layout rules, every format:
 
 - Mips: the stored count, 1 when 0 (dds.md §3). More than a chain down to 1x1 is refused
-  by the flat loader (lib.rs:648 `{mips} mip levels for a {w}x{h} texture (at most
+  by the flat loader (lib.rs:647 `{mips} mip levels for a {w}x{h} texture (at most
   {most})`); more than 32, or less data than the layout needs, by the parse
   (`pixel data is {actual} bytes, the layout needs {expected}`); more data is taken
   [design, #2164]. Full chains are not required by the engine (only `pbr check` warns).
-- Sides of 0 or above 16384: lib.rs:644 `size {w}x{h} out of range (1 to 16384)`
+- Sides of 0 or above 16384: lib.rs:643 `size {w}x{h} out of range (1 to 16384)`
   [design, #1995].
 - Non-power-of-two: read. Block formats off the 4-texel grid: DXT1/3/5 and BC4/BC5
   decoded on the CPU; BC7 refused (above).
 - Rows of uncompressed formats: packed tight, `(w * bpp + 7) / 8` [documented: MS
   "Programming Guide for DDS"; dds.md §3 since this branch].
-- Cube maps: refused in a flat slot (lib.rs:640 `cube map (not used by the viewer)`);
+- Cube maps: refused in a flat slot (lib.rs:639 `cube map (not used by the viewer)`);
   read only by the slot-4 cube loader (texture.rs `dds_cube_image`). DX10 cubes, arrays
-  other than 1 (0 included), 1D and 3D: refused (`dx10_refusal`, lib.rs:392); legacy
-  volumes of more than one slice refused (lib.rs:485) [design, #2981, #5132].
+  other than 1 (0 included), 1D and 3D: refused (`dx10_refusal`, lib.rs:391); legacy
+  volumes of more than one slice refused (lib.rs:484) [design, #2981, #5132].
 - Every refusal of a texture is one warning `texture not loaded: <path>: <reason>`
   (texture.rs:635, `guard::failed`); a flat file in the cube slot is an info line.
 
@@ -206,7 +207,11 @@ plugin; packs' extra bytes after the counted levels.
   where the mean-alpha rule applies (levels of 4x4 and up), as for its legacy form. Shared by
   the engine and `fnvtool pbr survey` (fnv-dds parse), so their verdicts move together;
   the check's member lists are unchanged. dds.md §6.2 lists them; the BC6H code numbers
-  there are now cited.
+  there are now cited. The tests give the channels of every texel distinct non-zero values
+  (B5G5R5A1 also a texel with its alpha bit clear) and check, per code and in every role, the exact RGBA8 and that the same bytes under the
+  legacy masks decode the same (texture.rs
+  `dx10_codes_of_the_legacy_uncompressed_layouts_load_as_those_layouts`; fnv-dds
+  `every_accepted_dxgi_code_names_its_format_hint_and_offset`).
 
 ## 9. What the main session should run
 
