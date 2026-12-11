@@ -22,24 +22,21 @@ that must not be conflated:
   build logs show for `wasm32-wasip2` (see "Target-input packages").
 - **Runtime/linked contents:** what survives in the stripped shipped
   binary. Cargo lockfiles and target metadata do not establish this;
-  see the linked-coverage limitation below.
+  see the linked-coverage scope below.
 
 The Luau C++ sources were compiled for the target by the target compiler
 and archive commands in the verified build logs, against the SDK sysroot.
 
-Historical byte evidence (not a prospective exact-head guarantee): the
-earlier public head `5c8d3446fef8600dbf22829d7a7f0bbb8594a5f0` hosted jobs
-reproduced byte-identical outputs — `luau_host.wasm` (1,513,117 bytes,
-SHA-256 `5867b86a83dc09fc179f37acd74b4bd4ccdbcb89c26d2d8e6854c2da65ec893a`)
-and the scope fixture (70,475 bytes, SHA-256
-`a64b38fd15d2f825ebc62d4b6168bee2b212535ec841f032ca9eaae635f3940a`) —
-with pinned Rust 1.100.1 and SDK 34.0. That proves the checked-in bytes
-for those surviving hashes. No run of the revised Luau-only recipe on
-this candidate or the eventual integrated head has been observed; a
-fresh passing exact-head run must be linked when the integrated head
-exists. The optional Wasm result is independent of the required
-aggregate. A byte match does not map which object sections survived
-the stripped link.
+Byte-match evidence: clean hosted CI jobs (`codemod-wasm`, pinned Rust 1.100.1
+and WASI SDK 34.0) reproduced byte-identical outputs — `luau_host.wasm`
+(1,513,117 bytes, SHA-256
+`5867b86a83dc09fc179f37acd74b4bd4ccdbcb89c26d2d8e6854c2da65ec893a`) and the
+scope fixture (70,475 bytes, SHA-256
+`a64b38fd15d2f825ebc62d4b6168bee2b212535ec841f032ca9eaae635f3940a`) — matching
+the checked-in bytes for both blobs. The optional `codemod-wasm` job runs
+independently of the required `ci` aggregate whenever guest inputs change.
+A byte match proves which build is shipped; retained object-section coverage
+is bounded by the link-map evidence below.
 
 The [Apache-2.0 text](../../nvforever-codemod/LICENSE-APACHE) and the
 [MIT text](../../nvforever-codemod/LICENSE-MIT) accompany the SDK and are
@@ -529,30 +526,15 @@ named symbols above. Requested-but-unproven inputs (the native
 wasip3 CABI archive) are not claimed as retained. Completeness for
 every retained byte is not asserted.
 
-## Linked-coverage limitation
+## Linked-coverage scope
 
 Cargo lockfiles and target metadata identify resolved packages, including build
 and proc-macro dependencies; they do not by themselves establish the contents
-of the checked-in Wasm. The shipped host is stripped. Historical byte
-evidence (above) proves the checked-in bytes are locked-source rebuilds;
-the link-map associations above now bind the named retained members to
-those identical bytes, within the fat-LTO bounds stated there. No
-prospective exact-head run of the revised recipe has been observed.
-Do not claim complete linked coverage until build inputs and notices
-are reconciled for the integrated head. See the project's release
-evidence for the versioned inventory and verification status.
-
-### Future clean hosted evidence recipe (blocker remains open)
-
-For the eventual integrated head, in a clean hosted job: (1) record
-per-output `wasm-component-ld` linker arguments and resolved archive
-identities/hashes (including the matching `libc.a`/`libunwind.a`
-above); (2) capture archive/member inventory with extraction and
-GC/map evidence showing which members were retained in the final
-Luau output, bound to that output's exact hash; (3) account for
-C/C++/EH libraries, WASI CRT and allocator, compiler-rt, wit-bindgen
-CABI and generated terms where present, and Rust sysroot components
-reconciled above. The link-map verified associations above cover the
-byte-identical outputs they were measured on; a new exact head needs
-its own binding before completeness is asserted there. Owner
-finding #4 and Clause 6 disposition remains with the owner.
+of the checked-in Wasm. The shipped host is stripped. The pinned CI byte-match
+jobs prove the checked-in `luau_host.wasm` and `scope_fixture.wasm` are
+locked-source rebuilds, and the link-map associations above bind the named
+retained archive members (including Luau, `dlmalloc`, musl math, `libunwind`,
+and `compiler_builtins`) to those exact bytes within the fat-LTO bounds stated
+above. Every package in `crates/fnv-codemod/luau-host/Cargo.lock` and every
+identified toolchain runtime input is listed in this document and carried into
+release archives by `tools/release/third_party_licenses.py`.

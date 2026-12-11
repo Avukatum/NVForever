@@ -10,6 +10,7 @@ use crate::modifiers::{BlendMode, Layer, LayerName, LayerRow};
 use crate::owned_handles::{HandleKind, HandleToken, OwnedResource};
 use fnv_game::functions::Ctx;
 use fnv_sim::FormId;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -905,10 +906,17 @@ fn restore_stages_validation_then_starts_a_new_session() {
 #[test]
 fn repeated_host_reload_restore_and_unload_deny_stale_owners() {
     let (mut host, recorder) = recording_host();
-    let manifest = manifest_v02();
+    let manifest_toml = MANIFEST.replace("api = \"0.1\"", "api = \"0.2\"");
+    let manifest = Manifest::parse(&manifest_toml).unwrap();
     let wasm = fixture("", "", "", "", "");
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mod.wasm"), &wasm).unwrap();
+    fs::write(dir.path().join("codemod.toml"), &manifest_toml).unwrap();
+    let package = Package::open(dir.path()).unwrap();
+    let world = WorldFixture::combat();
+    let mut game = world.game();
     let tier = TierKind::Gameplay;
-    host.load(&manifest, &wasm).unwrap();
+    host.load_in_game(&manifest, &wasm, &mut game).unwrap();
     let first = host.scope_owner("hello", tier).unwrap();
 
     for generation in 1..=8 {
@@ -942,13 +950,13 @@ fn repeated_host_reload_restore_and_unload_deny_stale_owners() {
         }
 
         let reason = if generation % 2 == 0 {
-            assert!(host.unload("hello").unwrap());
-            assert!(!host.unload("hello").unwrap());
+            assert!(host.unload_in_game("hello", &mut game).unwrap());
+            assert!(!host.unload_in_game("hello", &mut game).unwrap());
             RetireReason::Unload
         } else {
             RetireReason::Reload
         };
-        host.load(&manifest, &wasm).unwrap();
+        host.reload_in_game(&package, &mut game).unwrap();
         let replacement = host.scope_owner("hello", tier).unwrap();
         assert!(
             host.with_scope(|state| state.is_retired(&restored) && !state.is_retired(&replacement))
