@@ -83,3 +83,9 @@
 ## E005 — уточнение GL-001/GL-002 (2026-12-11)
 
 [код] Naga v30.0.1 GLSL writer подтверждает ограничение depth textureLoad и ошибочный путь raw depth gather; временный GL-only guard стандартного SSAO. Warm R32Float исправлен capability filter; рябь текущего движка sampled CPU-upload, не камера. См. TECHNICAL.md, source `ca6089c7be7cd72b38e49e718ce340f310b88395`. UP-001/002/003 открыты; новых upstream issues не публиковали. После hardware validation исследовать Naga/wgpu issues и возможное исправление GLSL, не считать временный guard финальным.
+
+## E005 — уточнение реестра (2026-12-11)
+
+[наблюдение] UP-001/002: CP1251/ru подтверждены; settings layout предупреждает об обрезанном русском label и 19 notes over budget. Main menu log entries английские, визуальный перевод/глифы не проверены, автоматический выбор/сохранение языка не проверены. Не закрывать UP-001/002. UP-003 без изменений. UP-004: GL-002 skip R32Float подтверждён; вода ещё не проверена, кандидат не закрыт.
+
+[наблюдение] GL-003..006 в TECHNICAL.md: bloom format, fragment binding limit, CubeArray heuristic, Naga depth textureLoad в imagespace_blur_pipeline. Пока Legacy-only/происхождение требует проверки; не регистрировать как подтверждённые upstream bugs. В будущем сравнить точные исходники и версии Bevy/wgpu/Naga, искать дубликаты; для GLSL depth textureLoad возможен кандидат в wgpu/Naga. Не публиковать upstream issues без поручения, не добавлять сырой лог.
