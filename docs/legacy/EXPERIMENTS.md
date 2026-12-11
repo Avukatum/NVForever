@@ -239,3 +239,5 @@ Actions run ID / URL, artifact SHA256 (если есть):
 - launcher/quality/locale: [e9a65a1a5c1e](https://github.com/Avukatum/NVForever/commit/e9a65a1a5c1e576cb97d240dc21e045968a0aab4)
 
 [наблюдение] GLX подтвердил аппаратные 32 texture units/stage, combined 160, array layers 2048 на Intel P5200. [код] Адаптации GL-003/004/005 и обратимый GL-006 fallback; Low audit, launcher, workflow raw tar.gz. Полные технические решения/ограничения и откат — TECHNICAL.md, команда — TESTING.md. Результат compile/CI/hardware: NOT RUN. Следующий шаг manual CI и аппаратный тест E006, без повторения E005.
+
+[проверка] Локально в изолированном контейнере ассистента, без Rust/игры/GPU: Git blob SHA скопированного launcher совпал с репозиторием (ae769890cacd6d271ebfdc14eecf8c925188f433); bash -n PASS; mock fixture с путём игры с пробелом, env/flags, manifest/checksum, полный stdout/stderr и exit 42 PASS. Это не CI и не реальная проверка Low. В Git mode 100755, workflow pin E006/один archive:false проверены повторным чтением. CI/hardware pending.

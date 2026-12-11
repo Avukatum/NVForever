@@ -2,6 +2,8 @@
 
 ## АКТУАЛЬНЫЙ HANDOFF — E006 source готов, CI pending
 
+[проверка] Локально в изолированном контейнере ассистента, без Rust/игры/GPU: Git blob SHA скопированного launcher совпал с репозиторием (ae769890cacd6d271ebfdc14eecf8c925188f433); bash -n PASS; mock fixture с путём игры с пробелом, env/flags, manifest/checksum, полный stdout/stderr и exit 42 PASS. Это не CI и не реальная проверка Low. В Git mode 100755, workflow pin E006/один archive:false проверены повторным чтением. CI/hardware pending.
+
 [код] E006 source [e9a65a1a5c1e576cb97d240dc21e045968a0aab4](https://github.com/Avukatum/NVForever/tree/e9a65a1a5c1e576cb97d240dc21e045968a0aab4) на legacy-opengl; E005 сохранена веткой legacy-e005 на ca6089c7be7cd72b38e49e718ce340f310b88395, E004 сохранена. Workflow main закрепляет E006, [manual dispatch](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml), keep_debug_info=true по умолчанию. **CI не запускался, компиляция и hardware validation pending.** Коннектор не предоставляет workflow_dispatch; владелец запускает Run workflow на main. Не повторять E005 или старый Vulkan baseline без новой причины.
 
 Не создавать новую сборку до проверки CI E006. При failure прочитать build log/diagnostics и исправить только конкретный blocker. При success тестировать готовый архив и launcher по TESTING.md. Все четыре GL patches и ограничения записаны в TECHNICAL.md. Не удалять старые ветки, не повторять эксперименты. Русский/кириллица и fullscreen остаются обязательными. Ниже исторические handoff.
