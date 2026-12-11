@@ -33,6 +33,12 @@
 - [код] Добавление workflow запустило неизменённые upstream [ci 48818312484](https://github.com/Avukatum/NVForever/actions/runs/48818312484) и [game-data-guard 48818313723](https://github.com/Avukatum/NVForever/actions/runs/48818313723). На момент проверки первый выполнялся; guard job success. Не считать их результатом E003. Локальные release Python checks не запускались; действующий upstream CI может их выполнить.
 - [блокер] В текущем GitHub connector отсутствует операция workflow_dispatch. Legacy run ID и артефактов нет; T0–T9 untested. Не пытаться обходить ограничение. Владелец запускает [workflow](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml) с main. Следующий шаг — прочитать конкретный run и разобрать первую ошибку либо проверить артефакт на Haswell. До получения доказательств не менять Rust.
 
+## E003 — результат облачной сборки (2026-12-11)
+
+- [код] [Run 48818847415](https://github.com/Avukatum/NVForever/actions/runs/48818847415), job 150101858523: success, 2026-12-11. Source SHA 558acf9faadf0f5871709b6a565160ca96e4a5bc; workflow head 36a3c75e1ac04f30e5c5a0253e109d321eeb55d5. Rust 1.100.1, Cargo 1.100.1; release build 28m 52s. Stock graph shows vulkan; experimental graph adds wgpu/gles (command-line) and wgpu-hal gles while retaining vulkan. --locked build and lockfile diff check passed. ELF x86-64, glibc 2.39, ldd check passed. Disk free 85G before, 76G after; engine/target 7.3G, cargo registry 493M. Packaging/license check passed.
+- [код] [Бинарный ZIP](https://github.com/Avukatum/NVForever/actions/runs/48818847415/artifacts/16544870507) (289462029 bytes, SHA256 ZIP `47a06d056f243a618695b4e5bd44c5564557cb08330f0db020acda8c66b2676b`); [диагностика](https://github.com/Avukatum/NVForever/actions/runs/48818847415/artifacts/16543718996) (21773 bytes, SHA256 ZIP `2838f5be3185af65c0598febb8ca8acb7742397faf4426a5a01fa00febc7a88b`). Срок хранения до 2026-12-18 16:24 UTC. SHA256 самого tar.gz и бинарника находятся в соответствующих SHA256SUMS.txt внутри ZIP и tar.gz; сами значения не извлекались.
+- [решение] T0 пройден. T1–T9 untested. Следующий шаг: нативный аппаратный тест Intel Iris Pro 5200 по TESTING.md, не менять код до получения результата. Не делать вывод об играбельности из успеха компиляции.
+
 ## Шаблон новой записи
 
 ```text

@@ -1,6 +1,6 @@
 # Текущее состояние Legacy
 
-Обновлено: 2026-12-11. Состояние: E003 подготовлен, ожидается первый ручной запуск; работающий OpenGL ещё НЕ получен.
+Обновлено: 2026-12-11. Состояние: E003: T0 успешно пройден; аппаратный OpenGL ещё НЕ подтверждён.
 
 ## Репозиторий и база
 
@@ -11,7 +11,7 @@
 - Тег v0.9.1 в форке не найден (404); исходный commit доступен. Создать рабочую ветку от commit SHA, не от main и не от объекта тега.
 - В предыдущем анализе обнаружен релиз 0.9.2; не меняем базу до окончания первоначального эксперимента. Более новые версии проверять отдельно.
 - Рабочая ветка: [`legacy-opengl`](https://github.com/Avukatum/NVForever/tree/legacy-opengl), head `558acf9faadf0f5871709b6a565160ca96e4a5bc`, создана и проверена 2026-12-11. Rust-исходники и lockfile не изменены.
-- Workflow: [legacy-build.yml](https://github.com/Avukatum/NVForever/blob/9d88247e176d6a1c3c19b9483f17ad3ba58d388c/.github/workflows/legacy-build.yml), commit `9d88247e176d6a1c3c19b9483f17ad3ba58d388c`, workflow ID `450016030`, state `active` по API. Только workflow_dispatch с main; checkout legacy-opengl и строгая проверка SHA E003. Запуск Legacy ещё не выполнен.
+- Workflow: [legacy-build.yml](https://github.com/Avukatum/NVForever/blob/9d88247e176d6a1c3c19b9483f17ad3ba58d388c/.github/workflows/legacy-build.yml), commit `9d88247e176d6a1c3c19b9483f17ad3ba58d388c`, workflow ID `450016030`, state `active` по API. Только workflow_dispatch с main; checkout legacy-opengl и строгая проверка SHA E003. Legacy run 48818847415 завершился success.
 
 ## Выполнено / не выполнено
 
@@ -23,19 +23,25 @@
 - [ ] Проверить готовую Linux-сборку с WGPU_BACKEND=gl (необязательно, дешёвый диагностический тест).
 - [x] Создать legacy-opengl от точного commit.
 - [x] Создать отдельный ручной workflow в форке (проверены регистрация, отсутствие release job и триггера публикации).
-- [ ] Проверить Cargo feature graph и lockfile.
-- [ ] Получить первый Linux-бинарник и сохранить build manifest/логи.
+- [x] Проверить Cargo feature graph и lockfile.
+- [x] Получить первый Linux-бинарник и сохранить build manifest/логи.
 - [ ] Подтвердить реальный Intel IntegratedGpu / Gl под нативной Ubuntu.
 - [ ] Получить окно/меню и загрузить 3D-сцену.
 - [ ] Достичь стабильной игровой сессии, проверить Vulkan-регрессии и производительность.
 
+## E003 — результат
+
+[Run 48818847415](https://github.com/Avukatum/NVForever/actions/runs/48818847415), job 150101858523: success, 2026-12-11. Source SHA 558acf9faadf0f5871709b6a565160ca96e4a5bc; workflow head 36a3c75e1ac04f30e5c5a0253e109d321eeb55d5. Rust 1.100.1, Cargo 1.100.1; release build 28m 52s. Stock graph shows vulkan; experimental graph adds wgpu/gles (command-line) and wgpu-hal gles while retaining vulkan. --locked build and lockfile diff check passed. ELF x86-64, glibc 2.39, ldd check passed. Disk free 85G before, 76G after; engine/target 7.3G, cargo registry 493M. Packaging/license check passed.
+
+[Бинарный ZIP](https://github.com/Avukatum/NVForever/actions/runs/48818847415/artifacts/16544870507) (289462029 bytes, SHA256 ZIP `47a06d056f243a618695b4e5bd44c5564557cb08330f0db020acda8c66b2676b`); [диагностика](https://github.com/Avukatum/NVForever/actions/runs/48818847415/artifacts/16543718996) (21773 bytes, SHA256 ZIP `2838f5be3185af65c0598febb8ca8acb7742397faf4426a5a01fa00febc7a88b`). Срок хранения до 2026-12-18 16:24 UTC. SHA256 самого tar.gz и бинарника находятся в соответствующих SHA256SUMS.txt внутри ZIP и tar.gz; сами значения не извлекались.
+
 ## Ближайшее действие
 
-**Владелец:** открыть [Legacy OpenGL build](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml), нажать Run workflow → main → Run workflow. У connector нет операции первого dispatch; повторный запуск failed jobs здесь не помогает. **Следующая AI-сессия:** проверить runs workflow ID 450016030, получить run ID, jobs, логи и артефакты. Сначала проверить feature graph и результат --locked; если ошибка, исправлять только установленную причину. Если успех — скачать бинарник, проверить SHA256, выполнить T1–T3 по TESTING.md. До результата не менять исходники. При изменении ветки для нового эксперимента явно обновить фиксированный SHA в workflow и журнале. Не заменять документацию upstream.
+Владелец скачивает ZIP, проверяет SHA256 tar.gz, распаковывает его отдельно, проверяет SHA256 nvforever-gl и копирует бинарник в отдельную копию официального Linux-релиза v0.9.1. Затем нативная Ubuntu, WGPU_BACKEND=gl, NVF_REPORTS=0, --data и параметры схем по TESTING.md. Предоставить AdapterInfo и первую существенную ошибку либо результат T1–T3. Не менять Rust до аппаратного теста. Опциональный stock GL test не обязателен.
 
 ## Блокеры и неизвестные
 
-E003 не запущен. При добавлении workflow автоматически стартовали существующие upstream CI ([48818312484](https://github.com/Avukatum/NVForever/actions/runs/48818312484)) и game-data-guard ([48818313723](https://github.com/Avukatum/NVForever/actions/runs/48818313723)); при проверке CI выполнялся, job guard завершился success. Это не Legacy-сборка. Локальные upstream checks не выполнялись; workflow зарегистрирован GitHub и статически проверен, но команды не испытаны. Не измерено фактическое свободное место runner и расход диска Cargo. Не подтверждена компиляция GLES с данным lockfile. Не установлен бэкенд оригинальной Linux-сборки при прежнем вылете. Не доказана работоспособность GL на NVForever; успешный пример другого Bevy-приложения не доказательство. Нет аппаратного доступа к GPU через CI. Причина Linux-вылета пока неизвестна.
+T1–T9 не выполнены. CI не подтверждает совместимость реального Haswell, создание device/surface, рендеринг или производительность. Причина прежнего Linux-вылета неизвестна. Штатные upstream ci 48818312484 и game-data-guard 48818313723, 48818614073 также success, но не заменяют Legacy hardware tests. 
 
 ## Продолжение чата
 
