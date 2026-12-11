@@ -75,3 +75,10 @@ Actions run ID / URL, artifact SHA256 (если есть):
 ```
 
 Заполнять после каждого существенного эксперимента, включая неудачный. Сохранять ссылки на постоянные коммиты, а не только временные Actions artifacts. Если результат неизвестен, писать untested. Обновлять STATUS.md. Не переписывать историю так, будто неудачных попыток не было.
+
+## E003 — протокол первого аппаратного теста подготовлен (2026-12-11, MSK)
+
+- [код] Повторно проверены GitHub: main `c504f8d827aee7b9105f3e048cc6fc441e93185b`, legacy-opengl `558acf9faadf0f5871709b6a565160ca96e4a5bc`; E003 Actions 48818847415 success. Перепроверен официальный `tools/release/nvforever.sh` v0.9.1: скрипт устанавливает NVF_PLAY_SCRIPT_FUNCTIONS и передаёт схемы.
+- [наблюдение] Владелец уже распаковал исходный unstripped ELF около 1.5 ГБ и перешёл в нативную Ubuntu, но журнал аппаратного запуска пока отсутствует. T1–T3 остаются **untested**, как и T4–T9.
+- [план/команда] Предварительно `glxinfo -B`, `eglinfo -B`, `echo "$XDG_SESSION_TYPE"`, `file nvforever-gl`, `ldd nvforever-gl`, проверить schemas и путь к законным игровым ресурсам. Из каталога Linux-релиза 0.9.1: `set -o pipefail; NVF_REPORTS=0 WGPU_BACKEND=gl RUST_BACKTRACE=full RUST_LOG='info,bevy_render=debug,wgpu_core=debug,wgpu_hal=debug' NVF_PLAY_SCRIPT_FUNCTIONS="$PWD/schemas/script/functions.json" ./nvforever-gl --esm-schema "$PWD/schemas/fnv" --nif-schema "$PWD/schemas/nif" --data "$GAME_DIR" 2>&1 | tee "$HOME/nvforever-legacy-gl.log"; echo "Exit code: $?"`. Проверить hardware AdapterInfo и не путать GL с программным llvmpipe.
+- [решение] Пока без патчей и сборки; strip отложен. Следующее действие — анализ фактических логов, только после этого новый минимальный эксперимент или точечное исправление.
