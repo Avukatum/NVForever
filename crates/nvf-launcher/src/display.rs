@@ -120,11 +120,9 @@ pub fn steps(key: &str) -> Option<Vec<String>> {
         "field-of-view" => Some((0..13).map(|i| format!("{}°", 50 + 5 * i)).collect()),
         "viewmodel-field-of-view" => Some((0..13).map(|i| format!("{}°", 30 + 5 * i)).collect()),
         // The light in the air's strength, 0 % to 200 % in steps of 10 (engine
-        // settings.rs `air_strength_slider`: the stored part is strength / 2).
-        "volumetric-light-strength" => Some((0..21).map(|i| format!("{}%", 10 * i)).collect()),
-        // The terrain parallax's depth, 0 % to 300 % in steps of 10 (`parallax_depth_slider`,
-        // #7342: the stored part is the factor / 3, 100 % at 0.333).
-        "terrain-parallax-depth" => Some((0..31).map(|i| format!("{}%", 10 * i)).collect()),
+        // settings.rs `air_strength_slider`: the stored part is strength / 2), and the terrain
+        // parallax's depth, likewise (`parallax_depth_slider`, #7342).
+        "volumetric-light-strength" | "terrain-parallax-depth" => Some((0..21).map(|i| format!("{}%", 10 * i)).collect()),
         // The Custom difficulty's three: 50-300% in steps of 5 (nvf-play difficulty.rs).
         "difficulty-player-damage" | "difficulty-npc-damage" | "difficulty-kill-xp" => Some((0..51).map(|i| format!("{}%", 50 + 5 * i)).collect()),
         k if colour_of_part(k).is_some() => Some((0..=255).map(|i: u32| i.to_string()).collect()),
@@ -435,13 +433,8 @@ mod tests {
         let strength = steps("volumetric-light-strength").unwrap();
         assert_eq!((strength.len(), strength[0].as_str(), strength[15].as_str(), strength[20].as_str()), (21, "0%", "150%", "200%"));
         assert_eq!(strength[(0.75f64 * 20.0).round() as usize], "150%");
-        // The terrain parallax's depth: a stored 0.333 (the game's 100 %) reads 100 %, 1 reads
-        // 300 % (#7342).
-        let depth = steps("terrain-parallax-depth").unwrap();
-        assert_eq!((depth.len(), depth[0].as_str(), depth[10].as_str(), depth[30].as_str()), (31, "0%", "100%", "300%"));
-        assert_eq!(depth[(0.333f64 * 30.0).round() as usize], "100%");
-        assert_eq!(depth[(0.167f64 * 30.0).round() as usize], "50%");
-        assert!(engine("settings.rs").contains("shown: Some(TerrainParallaxDepth::shown)") && engine("terrain.rs").contains("pub const PARALLAX_DEPTH_MOST: f32 = 3.0;") && engine("terrain.rs").contains("pub const PARALLAX_DEPTH_STEPS: f32 = 30.0;"));
+        assert_eq!(steps("terrain-parallax-depth"), Some(strength), "the terrain parallax's depth: the same steps (#7342)");
+        assert!(engine("settings.rs").contains("shown: Some(TerrainParallaxDepth::shown)") && engine("terrain.rs").contains("pub const PARALLAX_DEPTH_MOST: f32 = 2.0;"));
         assert_eq!(steps("pipboy-blue").unwrap().len(), 256);
         assert_eq!(colour_of_part("hud-green"), Some("hud-colour"));
         assert_eq!(preset_rgb("blue"), Some([46, 207, 255]));

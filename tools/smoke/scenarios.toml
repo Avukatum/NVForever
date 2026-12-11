@@ -40129,14 +40129,14 @@ forbid = [
 
 [[scenario]]
 name = "terrain-parallax-depth"
-source = "[design, #7342] engine/nvforever/src/terrain.rs \"Parallax\" (`TerrainParallaxDepth`, `sync_parallax_depth`, `TerrainLayersUniform::from`), docs/spec-notes/pbr-materials.md \"Terrain layers: parallax\" (\"Depth control\"): over the generated DXT5 diffuses with a height map in the alpha (NVF_PLAY_TEST_PBR_GROUND_PACK=alpha-height) with Terrain parallax on, the Terrain parallax depth slider moved on the settings page to 50 %, 300 % and back to 100 %: each move edits the loaded folded materials that hold the alpha heights at once (no restart), without a rendering or pipeline error"
-note = "The slider is set to 100 % at 11 s first (nothing changes then on a fresh home: it only puts back a value an interrupted run may have left in the home's INI), then 50 % at 12 s, 300 % at 13.5 s and 100 % at 15 s, on the settings page. The stored part is the factor / 3 to the thousandth: 0.333 is 100 %, 0.167 is 50 %, 1 is 300 %. The run ends at 100 %, so the home's INI is left at the default. Pictures of the depth are taken by hand (the issue's stills at 50 / 100 / 300 %)."
+source = "[design, #7342] engine/nvforever/src/terrain.rs \"Parallax\" (`TerrainParallaxDepth`, `sync_parallax_depth`, `TerrainLayersUniform::from`), docs/spec-notes/pbr-materials.md \"Terrain layers: parallax\" (\"Depth control\"): over the generated DXT5 diffuses with a height map in the alpha (NVF_PLAY_TEST_PBR_GROUND_PACK=alpha-height) with Terrain parallax on, the Terrain parallax depth slider moved on the settings page to 50 %, 200 % and back to 100 %: each move edits the loaded folded materials that hold the alpha heights at once (no restart), without a rendering or pipeline error"
+note = "The slider is set to 100 % at 11 s first (nothing changes then on a fresh home: it only puts back a value an interrupted run may have left in the home's INI), then 50 % at 12 s, 200 % at 13.5 s and 100 % at 15 s, on the settings page. The run ends at 100 %, so the home's INI is left at the default. Pictures of the depth are taken by hand (the issue's stills at 50 / 100 / 200 %)."
 areas = ["renderer", "graphics", "terrain", "textures", "settings"]
 paths = [
   "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain_surface.rs", "engine/nvforever/src/settings.rs",
   "engine/nvf-play/src/settings_layout.rs", "crates/nvf-settings-layout/src/lib.rs",
 ]
-env = { NVF_PLAY_TEST_PBR_GROUND_PACK = "alpha-height", NVFOREVER_HOME = "terrain-parallax-depth-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:16", NVF_PLAY_TEST_SETTINGS = "11:terrain-parallax-depth=0.333,12:terrain-parallax-depth=0.167,13.5:terrain-parallax-depth=1,15:terrain-parallax-depth=0.333" }
+env = { NVF_PLAY_TEST_PBR_GROUND_PACK = "alpha-height", NVFOREVER_HOME = "terrain-parallax-depth-home", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PAUSE = "10:16", NVF_PLAY_TEST_SETTINGS = "11:terrain-parallax-depth=0.5,12:terrain-parallax-depth=0.25,13.5:terrain-parallax-depth=1,15:terrain-parallax-depth=0.5" }
 args = ["--pos=-72000,2152,8390", "--heading", "90", "--play", "--no-voice", "--no-messages", "--no-grass", "--hour", "12", "--size", "1280x720", "--graphics-only", "authored-materials,terrain-parallax,no-eye-adaptation"]
 run_seconds = 22
 timeout = 180
@@ -40145,11 +40145,11 @@ expect = [
   { re = 'terrain: first folded material with heights from diffuse alphas: [0-6] of [0-6] layers( and the base)? \(depth 0\.03\)', count = 1, label = "a folded material took the alphas (their depth as the source gives it; the row scales it in the uniform)" },
 ]
 order = [[
-  { text = "test aid NVF_PLAY_TEST_SETTINGS: terrain-parallax-depth=0.167", label = "the aid moved the slider (the row is free with Terrain parallax on)" },
+  { text = "test aid NVF_PLAY_TEST_SETTINGS: terrain-parallax-depth=0.25", label = "the aid moved the slider (the row is free with Terrain parallax on)" },
   "settings: terrain-parallax-depth 50%",
   { re = 'terrain: parallax depth 50% \([1-9]\d* folded quadrant materials with height maps, [1-9]\d* changed\)', label = "50 %: the loaded materials with alpha heights take the factor at once" },
-  "settings: terrain-parallax-depth 300%",
-  { re = 'terrain: parallax depth 300% \([1-9]\d* folded quadrant materials with height maps, [1-9]\d* changed\)', label = "300 %: likewise" },
+  "settings: terrain-parallax-depth 200%",
+  { re = 'terrain: parallax depth 200% \([1-9]\d* folded quadrant materials with height maps, [1-9]\d* changed\)', label = "200 %: likewise" },
   "settings: terrain-parallax-depth 100%",
   { re = 'terrain: parallax depth 100% \([1-9]\d* folded quadrant materials with height maps, [1-9]\d* changed\)', label = "back at 100 %: likewise" },
 ]]
