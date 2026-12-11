@@ -41204,6 +41204,32 @@ expect = [
 forbid = ["Caught rendering error"]
 
 [[scenario]]
+name = "dawn-glow-waits-for-sunrise"
+source = "[documented + hypothesis] #5857 (player report R-R84VRK45: a bright band along the whole horizon at 05:53, NVWastelandClear, the volumetric medium on), docs/spec-notes/world.md §6 'Dawn glow and the climate's sunrise', engine/nvforever/src/sky.rs dawn_glow_share: NVDefaultClimate's TNAM begins the sunrise at 06:00, so under Physical lighting at 05:53 outside Goodsprings the twilight glow is held at 0 though its own gate is open (the sun about 3 degrees down), with the Volumetric light row on"
+areas = ["renderer", "sky"]
+paths = ["engine/nvforever/src/sky.rs", "engine/nvforever/src/atmo_luts.rs", "engine/nvforever/src/sky.wesl", "crates/fnv-world/src/sky.rs"]
+args = ["--explore", "--cell", "Goodsprings", "--pos=-67758,2867,8900", "--heading", "90", "--pitch", "2", "--hour", "5.88", "--weather", "NVWastelandClear", "--graphics-only", "physical-pbr,volumetric-light"]
+run_seconds = 16
+expect = [
+  { re = 'sky: 05:5\d  climate NVDefaultClimate  weather NVWastelandClear ', label = "05:5x, the Mojave's climate, clear weather" },
+  { re = 'sky: twilight glow x0\.00 \(gate 0\.[5-9]\d with the sun at -[2-4]\.\d°, dawn hold 0\.00, sunrise begins 06:00\)', label = "the glow's gate is open (the sun about 3 degrees down) but the dawn hold keeps it at 0 until the climate's sunrise (06:00)" },
+]
+forbid = ["Caught rendering error", { re = 'sky: twilight glow x(0\.0[1-9]|0\.[1-9]|1)', label = "any twilight glow before 06:00" }]
+
+[[scenario]]
+name = "dusk-glow-kept-after-sunset"
+source = "[observed + design] #5857's other side, docs/spec-notes/world.md §6 'Dawn glow and the climate's sunrise' (the original's dusk sky is still lit at 20:06, after sunset end): the dawn hold of engine/nvforever/src/sky.rs dawn_glow_share leaves the evening alone, so under Physical lighting at 20:10 outside Goodsprings the twilight glow is drawn (the sun about 3 degrees down, the hold 1)"
+areas = ["renderer", "sky"]
+paths = ["engine/nvforever/src/sky.rs", "engine/nvforever/src/atmo_luts.rs"]
+args = ["--explore", "--cell", "Goodsprings", "--pos=-67758,2867,8900", "--heading", "270", "--pitch", "2", "--hour", "20.17", "--weather", "NVWastelandClear", "--graphics-only", "physical-pbr"]
+run_seconds = 16
+expect = [
+  { re = 'sky: 20:1\d  climate NVDefaultClimate  weather NVWastelandClear ', label = "20:1x, the Mojave's climate, clear weather" },
+  { re = 'sky: twilight glow x0\.([1-9]\d) \(gate 0\.[3-9]\d with the sun at -[2-4]\.\d°, dawn hold 1\.00, sunrise begins 06:00\)', label = "the evening glow is drawn after sunset end, not held" },
+]
+forbid = ["Caught rendering error"]
+
+[[scenario]]
 name = "coop-online-local-duo-browse"
 source = "[design, #3795] docs/design/coop-networking.md section 12 (the online duo offline) and docs/design/coop-lobby-browser.md section 9 (a public host browsed): the matchmaking service runs in the game (NVF_COOP_SIGNAL=local) and a guest with no window joins (NVF_COOP_TEST_GUEST), so one launch needs no second game and no internet"
 note = "Hosts a public lobby with a title and a password on UDP port 27997 (NVF_COOP_HOST, the variable a load's restart carries the lobby in). The test guest joins by its online code through the service with the password, the host lets it in (join approval's Let In), and they connect on loopback. Then the Browse tab lists the lobby, a row opens, the Players heading sorts and the row's Report reaches the service"
