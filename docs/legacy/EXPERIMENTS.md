@@ -241,3 +241,8 @@ Actions run ID / URL, artifact SHA256 (если есть):
 [наблюдение] GLX подтвердил аппаратные 32 texture units/stage, combined 160, array layers 2048 на Intel P5200. [код] Адаптации GL-003/004/005 и обратимый GL-006 fallback; Low audit, launcher, workflow raw tar.gz. Полные технические решения/ограничения и откат — TECHNICAL.md, команда — TESTING.md. Результат compile/CI/hardware: NOT RUN. Следующий шаг manual CI и аппаратный тест E006, без повторения E005.
 
 [проверка] Локально в изолированном контейнере ассистента, без Rust/игры/GPU: Git blob SHA скопированного launcher совпал с репозиторием (ae769890cacd6d271ebfdc14eecf8c925188f433); bash -n PASS; mock fixture с путём игры с пробелом, env/flags, manifest/checksum, полный stdout/stderr и exit 42 PASS. Это не CI и не реальная проверка Low. В Git mode 100755, workflow pin E006/один archive:false проверены повторным чтением. CI/hardware pending.
+
+
+## E006 — удаление дополнительной диагностики Low
+
+[решение] По просьбе владельца удалена дополнительная диагностика Low: [commit 2b333e128b5a](https://github.com/Avukatum/NVForever/commit/2b333e128b5a38767c70984f29dbe76c6df21ddc). Файл quality.rs восстановлен побайтно до E005 (blob 89f334fdd473ff395993db8aa100fcc3e6825737), в launcher удалён анализ журнала на Low confirmed/NOT confirmed. Причина Very High в E005 — пропущенный в команде флаг, а не установленный дефект пресетов. Штатный --quality low, исходное логирование E005, полный журнал, exit code и остальные исправления сохранены. Workflow закреплён на новом SHA; тест изменённого launcher и компиляция в CI ещё предстоят.

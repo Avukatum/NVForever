@@ -1,6 +1,6 @@
 name: Legacy OpenGL build
 
-# E006: GL texture limits, HDR bloom format, cube arrays, flat blur fallback, audited Low launcher.
+# E006: GL texture limits, HDR bloom format, cube arrays, flat blur fallback, Low launcher.
 on:
   workflow_dispatch:
     inputs:
@@ -21,7 +21,7 @@ env:
   CARGO_TERM_COLOR: never
   NVF_REPORTS: "0"
   LEGACY_BASE: 558acf9faadf0f5871709b6a565160ca96e4a5bc
-  LEGACY_SOURCE: e9a65a1a5c1e576cb97d240dc21e045968a0aab4
+  LEGACY_SOURCE: 2b333e128b5a38767c70984f29dbe76c6df21ddc
 
 jobs:
   build:
@@ -103,7 +103,6 @@ jobs:
           [[ "$*" == *"--quality low"* && "$*" == *"--size 1280x800"* && "$*" == *"--window windowed"* && "$*" == *"--fps"* ]]
           [[ "$*" == *"--msaa 1"* && "$*" == *"--upscaler off"* && "$*" == *"--frame-generation off"* ]]
           printf 'arg=%s\n' "$@"
-          echo 'quality presets: startup request Low, actual Low'
           echo 'launcher-fixture-stderr' >&2
           exit 42
           SH
@@ -120,7 +119,6 @@ jobs:
           test "${#logs[@]}" = 1
           grep -Fx "arg=$fixture/game dir" "${logs[0]}"
           grep -Fx 'launcher-fixture-stderr' "${logs[0]}"
-          grep -Fx 'Low confirmed by engine startup log' "${logs[0]}"
           grep -Fx 'Exit code: 42 (tee: 0)' "${logs[0]}"
           echo 'Launcher fixture PASS (not an engine, GPU, or game-data test)' | tee legacy-diagnostics/launcher-fixture.txt
           rm -rf "$fixture"

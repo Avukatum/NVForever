@@ -2,7 +2,9 @@
 
 ## Текущая версия — E006
 
-[код] E006 source [e9a65a1a5c1e576cb97d240dc21e045968a0aab4](https://github.com/Avukatum/NVForever/tree/e9a65a1a5c1e576cb97d240dc21e045968a0aab4) на legacy-opengl; E005 сохранена веткой legacy-e005 на ca6089c7be7cd72b38e49e718ce340f310b88395, E004 сохранена. Workflow main закрепляет E006, [manual dispatch](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml), keep_debug_info=true по умолчанию. **CI не запускался, компиляция и hardware validation pending.** Коннектор не предоставляет workflow_dispatch; владелец запускает Run workflow на main. Не повторять E005 или старый Vulkan baseline без новой причины.
+[решение] По просьбе владельца удалена дополнительная диагностика Low: [commit 2b333e128b5a](https://github.com/Avukatum/NVForever/commit/2b333e128b5a38767c70984f29dbe76c6df21ddc). Файл quality.rs восстановлен побайтно до E005 (blob 89f334fdd473ff395993db8aa100fcc3e6825737), в launcher удалён анализ журнала на Low confirmed/NOT confirmed. Причина Very High в E005 — пропущенный в команде флаг, а не установленный дефект пресетов. Штатный --quality low, исходное логирование E005, полный журнал, exit code и остальные исправления сохранены. Workflow закреплён на новом SHA; тест изменённого launcher и компиляция в CI ещё предстоят.
+
+[код] E006 source [2b333e128b5a38767c70984f29dbe76c6df21ddc](https://github.com/Avukatum/NVForever/tree/2b333e128b5a38767c70984f29dbe76c6df21ddc) на legacy-opengl; E005 сохранена веткой legacy-e005 на ca6089c7be7cd72b38e49e718ce340f310b88395, E004 сохранена. Workflow main закрепляет E006, [manual dispatch](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml), keep_debug_info=true по умолчанию. **CI не запускался, компиляция и hardware validation pending.** Коннектор не предоставляет workflow_dispatch; владелец запускает Run workflow на main. Не повторять E005 или старый Vulkan baseline без новой причины.
 
 Канонический тест после CI: [TESTING.md](TESTING.md), в архиве `run-legacy-gl.sh`. Реестр обратимости и roadmap: [TECHNICAL.md](TECHNICAL.md).
 
