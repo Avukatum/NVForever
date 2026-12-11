@@ -1248,11 +1248,17 @@ mod tests {
         assert_eq!(t.levels[0].iter().map(|l| l.len()).collect::<Vec<_>>(), [45, 6, 3]);
         assert_eq!(t.header.expected_size(Format::R8G8B8), 54);
         assert_eq!(Dds::parse(&d[..d.len() - 1]).unwrap_err(), DdsError::SizeMismatch { expected: 54, actual: 53 });
-        // An odd width: every texel of a row read in order, stored B, G, R.
-        let mut d = build(3, 1, 1, PF_RGB, &[0; 4], 24, masks, 0, 0);
-        d.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        // An odd width over two rows and two levels (3x2, 1x1): rows of 9 bytes, the second
+        // starting at byte 9, not at a padded 12; every texel read in order, stored B, G, R.
+        let mut d = build(3, 2, 2, PF_RGB, &[0; 4], 24, masks, 0, 0);
+        d.extend(1..=21u8);
         let t = Dds::parse(&d).unwrap();
-        assert_eq!(to_rgba8(t.format, t.levels[0][0]).unwrap(), [3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255]);
+        assert_eq!(t.levels[0].iter().map(|l| l.len()).collect::<Vec<_>>(), [18, 3]);
+        assert_eq!(
+            to_rgba8(t.format, t.levels[0][0]).unwrap(),
+            [3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255, 12, 11, 10, 255, 15, 14, 13, 255, 18, 17, 16, 255]
+        );
+        assert_eq!(to_rgba8(t.format, t.levels[0][1]).unwrap(), [21, 20, 19, 255]);
         assert_eq!(alpha_all_opaque(&d), Some(true), "no alpha: opaque");
     }
 
@@ -1494,20 +1500,27 @@ mod dx10_tests {
         let bgra_bytes = dx10(ext(87), 1, 1, 1, 0, 4);
         let bgra = Dds::parse(&bgra_bytes).unwrap();
         assert_eq!(to_rgba8(bgra.format, &[1, 2, 3, 4]).unwrap(), [3, 2, 1, 4]);
-        // B8G8R8X8 is stored B, G, R and an unused byte (opaque); the 16-bit B-first codes
-        // keep blue in the low bits and convert as the legacy masks they equal.
-        let bgrx_bytes = dx10(ext(88), 1, 1, 1, 0, 4);
-        let bgrx = Dds::parse(&bgrx_bytes).unwrap();
-        assert_eq!(to_rgba8(bgrx.format, &[1, 2, 3, 4]).unwrap(), [3, 2, 1, 255]);
-        let b565_bytes = dx10(ext(85), 1, 1, 1, 0, 2);
-        let b565 = Dds::parse(&b565_bytes).unwrap();
-        assert_eq!(to_rgba8(b565.format, &0x001Fu16.to_le_bytes()).unwrap(), [0, 0, 255, 255], "blue in the low five bits");
-        let b5551_bytes = dx10(ext(86), 1, 1, 1, 0, 2);
-        let b5551 = Dds::parse(&b5551_bytes).unwrap();
-        assert_eq!(to_rgba8(b5551.format, &0x801Fu16.to_le_bytes()).unwrap(), [0, 0, 255, 255], "alpha in the top bit");
-        let b4444_bytes = dx10(ext(115), 1, 1, 1, 0, 2);
-        let b4444 = Dds::parse(&b4444_bytes).unwrap();
-        assert_eq!(to_rgba8(b4444.format, &0x8F00u16.to_le_bytes()).unwrap(), [255, 0, 0, 0x88], "blue low, then green, red, alpha");
+        // B8G8R8X8 and its sRGB twin are stored B, G, R and an unused byte (opaque); the 16-bit
+        // B-first codes keep blue in the low bits and convert as the legacy masks they equal.
+        // The channels of a vector are distinct and non-zero (B5G5R5A1 also with its alpha bit
+        // clear), so two channels or two codes swapped fail. Widening: 5 bits (c << 3) | (c >> 2), 6 bits
+        // (c << 2) | (c >> 4), 4 bits c * 17.
+        let le = |v: u16| v.to_le_bytes().to_vec();
+        for (code, texel, rgba) in [
+            (88u32, vec![0x30u8, 0x60, 0x90, 0x7F], [0x90u8, 0x60, 0x30, 255]),
+            (93, vec![0x30, 0x60, 0x90, 0x7F], [0x90, 0x60, 0x30, 255]),
+            // r 8, g 48, b 28: 0x4000 | 0x0600 | 0x1C -> 66, 195, 231.
+            (85, le(0x461C), [66, 195, 231, 255]),
+            // r 6, g 17, b 27: 0x1800 | 0x0220 | 0x1B -> 49, 140, 222; the top bit is alpha.
+            (86, le(0x9A3B), [49, 140, 222, 255]),
+            (86, le(0x1A3B), [49, 140, 222, 0]),
+            // a 3, r 12, g 5, b 9: 0x3C59 -> 204, 85, 153, 51.
+            (115, le(0x3C59), [204, 85, 153, 51]),
+        ] {
+            let d = dx10(ext(code), 1, 1, 1, 0, texel.len());
+            let t = Dds::parse(&d).unwrap_or_else(|e| panic!("dxgi {code}: {e}"));
+            assert_eq!(to_rgba8(t.format, &texel).unwrap(), rgba, "dxgi {code}");
+        }
         // Every pixel of a B8G8R8X8 is opaque, whatever its fourth byte.
         assert_eq!(alpha_all_opaque(&dx10(ext(88), 1, 1, 1, 0, 4)), Some(true));
         // A legacy file has no hint and its data at 128.
