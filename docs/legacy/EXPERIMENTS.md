@@ -246,3 +246,10 @@ Actions run ID / URL, artifact SHA256 (если есть):
 ## E006 — удаление дополнительной диагностики Low
 
 [решение] По просьбе владельца удалена дополнительная диагностика Low: [commit 2b333e128b5a](https://github.com/Avukatum/NVForever/commit/2b333e128b5a38767c70984f29dbe76c6df21ddc). Файл quality.rs восстановлен побайтно до E005 (blob 89f334fdd473ff395993db8aa100fcc3e6825737), в launcher удалён анализ журнала на Low confirmed/NOT confirmed. Причина Very High в E005 — пропущенный в команде флаг, а не установленный дефект пресетов. Штатный --quality low, исходное логирование E005, полный журнал, exit code и остальные исправления сохранены. Workflow закреплён на новом SHA; тест изменённого launcher и компиляция в CI ещё предстоят.
+
+
+## E006 — CI success и отложенные задачи постобработки
+
+[наблюдение] E006 CI [run #5 / 48866232724](https://github.com/Avukatum/NVForever/actions/runs/48866232724) completed/success, workflow e2ea576e47b366730a34bb71d7fb3879f4e0f276, source 2b333e128b5a38767c70984f29dbe76c6df21ddc. GitHub API подтвердил success всех шагов, включая проверку launcher, cargo build GLES+Vulkan, упаковку и загрузку raw tar.gz. [Архив](https://github.com/Avukatum/NVForever/actions/runs/48866232724/artifacts/16568060654) 295700360 bytes, digest sha256:5cf59da886ed0ee59a0ba483b42e03603b11f76858611172f507508bc3646e8c; [diagnostics](https://github.com/Avukatum/NVForever/actions/runs/48866232724/artifacts/16568010763). Владелец начал скачивание. Аппаратный тест E006, визуальная корректность, FPS и Vulkan regression ещё не проверены.
+
+[план] Открыта отложенная задача **GL-006-R (P2, средний приоритет)**: восстановить DOF, motion blur, photo bokeh и размытие фона Pip-Boy с резким передним планом на аппаратном GL. Четыре подзадачи и критерии приёмки — [TECHNICAL.md#gl-006-r--восстановить-полноценную-постобработку-с-глубиной-в-opengl](TECHNICAL.md#gl-006-r--восстановить-полноценную-постобработку-с-глубиной-в-opengl). Вернуться после стабильного Vanilla/3D; не закрывать как решённую по успешному CI или обходу GL-006.
