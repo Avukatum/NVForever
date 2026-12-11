@@ -209,31 +209,7 @@ jobs:
           (cd legacy-package && sha256sum nvforever-gl run-legacy-gl.sh > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
           tar -C legacy-package -czf legacy-dist/nvforever-legacy-e006-linux-x86_64.tar.gz .
           tar -tvzf legacy-dist/nvforever-legacy-e006-linux-x86_64.tar.gz > legacy-diagnostics/tar-list.txt
-          grep -E '^-rwxr-xr-x .* \./run-legacy-gl\.sh
-
-      - name: Record final disk usage
-        if: always()
-        shell: bash
-        run: |
-          mkdir -p legacy-diagnostics
-          { df -h .; free -h; du -sh engine/target "$HOME/.cargo/registry" "$HOME/.cargo/git" 2>/dev/null || true; } | tee legacy-diagnostics/resources-final.txt
-
-      - name: Upload diagnostics even on failure
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: legacy-e006-diagnostics
-          path: legacy-diagnostics/
-          retention-days: 7
-
-      - name: Upload native Linux archive without ZIP wrapper
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          path: legacy-dist/nvforever-legacy-e006-linux-x86_64.tar.gz
-          archive: false
-          if-no-files-found: error
-          retention-days: 7
- legacy-diagnostics/tar-list.txt
+          grep -E '^-rwxr-xr-x .* \./run-legacy-gl\.sh$' legacy-diagnostics/tar-list.txt
           (cd legacy-dist && sha256sum *.tar.gz) | tee legacy-diagnostics/SHA256SUMS.txt
 
       - name: Record final disk usage
