@@ -90,7 +90,7 @@ impl Host {
         }
         // The restored game is a new session: old layers and handles refer to
         // the previous world.
-        self.begin_session();
+        self.begin_session()?;
         for (index, (storage, rng)) in staged {
             let tier = self.mods[index].gameplay.as_mut().expect("staged live tier");
             let data = tier.store.data_mut();
