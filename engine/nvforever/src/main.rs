@@ -766,6 +766,10 @@ struct Args {
     /// Deck's first start also takes SMAA, which no switch here sets; --msaa sets multisampling).
     #[arg(long, value_enum, requires = "benchmark")]
     benchmark_quality: Option<benchmark::QualityArg>,
+    /// Apply a real game-folder quality preset in normal play, after stored settings,
+    /// before the first scene. Explicit row switches win; changes use normal INI setters.
+    #[arg(long, value_enum, conflicts_with = "benchmark")]
+    quality: Option<benchmark::QualityArg>,
     /// A settings sweep: a baseline, then each Graphics row (and Display's upscaling and
     /// anti-aliasing rows) changed alone. short (the default): the list and slider ends at
     /// one scene, measured, writing sweep.json and sweep.md (a stated ceiling of ten minutes);

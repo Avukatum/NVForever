@@ -82,7 +82,7 @@ pub(crate) enum QualityArg {
 
 impl QualityArg {
     /// The preset's name as the Quality row shows it (quality.rs `PRESETS`, `STEAM_DECK`).
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Low => crate::quality::PRESETS[0].0,
             Self::Medium => crate::quality::PRESETS[1].0,

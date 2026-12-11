@@ -646,6 +646,21 @@ fn log_reading(world: &mut World) {
     }
 }
 
+/// Explicit normal-play quality preset, using the same setters and ordering as
+/// the existing Steam Deck first-start and benchmark paths.
+fn start_quality(world: &mut World) {
+    let Some(label) = world.resource::<Args>().quality.map(|q| q.label()) else { return };
+    let Some(kept) = apply_preset(world, label, given, true) else {
+        error!("quality presets: requested {label} is unavailable; check the game folder preset files");
+        world.write_message(bevy::app::AppExit::error());
+        return;
+    };
+    for key in kept {
+        info!("quality presets: {label}: {key} kept from the command line");
+    }
+    info!("quality presets: startup request {label}, actual {}", quality_reading(world));
+}
+
 fn paused(p: Option<Res<nvf_play::pause::Paused>>) -> bool {
     p.is_some_and(|p| p.0)
 }
@@ -655,7 +670,8 @@ fn paused(p: Option<Res<nvf_play::pause::Paused>>) -> bool {
 /// effects row that set the effect rows at once is gone: the owner, 2026-11-15, "no need to
 /// have it twice" (the menu overhaul); each effect keeps its own row.
 pub fn register(app: &mut App, group: &'static str) {
-    app.add_systems(PostStartup, log_reading.after(settings::apply_stored).after(deck_first_start));
+    app.add_systems(PostStartup, log_reading.after(settings::apply_stored).after(deck_first_start).after(start_quality));
+    app.add_systems(PostStartup, start_quality.after(deck_first_start).after(settings::apply_stored).before(settings::fix_smooth_terrain));
     let first_aid = std::env::var(STEAM_DECK_ENV).is_ok_and(|v| v.trim() == "first");
     if let Ok(v) = std::env::var(STEAM_DECK_ENV) {
         info!("test aid {STEAM_DECK_ENV}: {}", v.trim());
