@@ -1036,11 +1036,17 @@ and is off by default and in both presets [design].
   100 % the march takes more steps rather than longer ones (at 200 % a step is 1.6 % longer
   than at 100 % at a view 20 degrees above the ground, 7 % at 45; longer only toward head-on,
   where the whole shift is short, as the shader mixes the step count with the view's
-  steepness). terrain.wesl is not changed: the drawn shift is the depth over the scale x the
+  steepness). terrain.wesl's code is not changed (only its comment on the values): the drawn shift is the depth over the scale x the
   scale, so it grows with k alone, and the self-shadow's reach (the scale x the depth over the
   scale) follows the relief by itself; its darkness, worked from the depths over the scale,
   lightens below 100 % and stays as at 100 % above it [documented: terrain.wesl
-  `parallax_self_shadow`; the look is not judged in pictures]. At k = 1 the uniform is the one without the row, field
+  `parallax_self_shadow`; the look is not judged in pictures]. So above 100 % the
+  self-shadowed area grows with the depth too: the shadow march reads the same scaled values
+  as the drawn march (the scale x max(1, k), the depths x k), and its samples toward the sun
+  lie the scale x the depth over the scale away, so a ridge's shadow reaches k times as far
+  across the ground as at 100 %, at the 100 % darkness [documented: terrain.rs
+  `TerrainLayersUniform::from`, terrain.wesl `parallax_self_shadow`; not seen in pictures].
+  At k = 1 the uniform is the one without the row, field
   for field (the test `the_uniform_at_the_depth_rows_default_is_the_one_without_it`); a sunk
   layer moves k times as far at k = 0.5 and 2, and the ridge test holds at 200 %
   (`a_sunk_layer_moves_k_times_as_far_at_the_depth_row`,

@@ -876,13 +876,15 @@ pub fn sync_parallax(graphics: Option<Res<crate::graphics::Graphics>>, mut mater
 /// logged with how many hold a height map and how many changed. A material without one is not
 /// touched: its uniform draws no depth whatever the factor. One given an alpha height later
 /// takes the factor then ([`sync_alpha_heights`]), and a new one when it is made
-/// ([`TerrainCtx::folded_material`]) [design, #7342].
+/// ([`TerrainCtx::folded_material`]) [design, #7342]. Values are compared, and given, as their
+/// factor ([`TerrainParallaxDepth::factor`]): two values held to the same factor (3 and 2, NaN
+/// and 1) are one, so they stamp no material again, and NaN does not stamp every frame.
 pub fn sync_parallax_depth(depth: Option<Res<TerrainParallaxDepth>>, mut materials: ResMut<Assets<TerrainMaterial>>, mut edits: Option<ResMut<ParallaxEdits>>, mut last: Local<Option<TerrainParallaxDepth>>) {
-    let want = depth.as_deref().copied().unwrap_or_default();
+    let want = TerrainParallaxDepth(depth.as_deref().copied().unwrap_or_default().factor());
     if *last == Some(want) {
         return;
     }
-    let stale: Vec<AssetId<TerrainMaterial>> = materials.iter().filter(|(_, m)| m.extension.parallax_depth != want && m.extension.holds_heights()).map(|(id, _)| id).collect();
+    let stale: Vec<AssetId<TerrainMaterial>> = materials.iter().filter(|(_, m)| m.extension.parallax_depth.factor() != want.0 && m.extension.holds_heights()).map(|(id, _)| id).collect();
     for id in &stale {
         if let Some(mut m) = materials.get_mut(*id) {
             m.extension.parallax_depth = want;
@@ -3896,6 +3898,28 @@ mod tests {
         assert_eq!((depth(&app, &a), depth(&app, &b)), (TerrainParallaxDepth(0.5), TerrainParallaxDepth::default()));
         assert_eq!(app.world().resource::<ParallaxEdits>().0.get(&a.id()), Some(&1), "the edit noted");
         assert!(!app.world().resource::<ParallaxEdits>().0.contains_key(&b.id()));
+    }
+
+    /// #7342 review: the depth's sync compares the factor, not the raw value: 3 then 2 (both
+    /// 200 %) stamp the material once, and NaN (100 %) stamps it once, not every frame.
+    #[test]
+    fn the_depth_row_stamps_once_per_factor() {
+        let mut app = App::new();
+        app.insert_resource(Assets::<TerrainMaterial>::default()).insert_resource(TerrainParallaxDepth(3.0)).init_resource::<ParallaxEdits>();
+        app.add_systems(Update, sync_parallax_depth);
+        let mapped = TerrainMaterial { base: StandardMaterial::default(), extension: TerrainLayers { count: 1, tile: 256.0, height0: Some(Handle::<Image>::default()), parallax_depths: [0.04; 6], ..default() } };
+        let a = app.world_mut().resource_mut::<Assets<TerrainMaterial>>().add(mapped);
+        let stamped = |app: &App| (app.world().resource::<Assets<TerrainMaterial>>().get(&a).unwrap().extension.parallax_depth, app.world().resource::<ParallaxEdits>().0.get(&a.id()).copied());
+        app.update();
+        assert_eq!(stamped(&app), (TerrainParallaxDepth(2.0), Some(1)), "3 is given as its factor, 2");
+        app.insert_resource(TerrainParallaxDepth(2.0));
+        app.update();
+        assert_eq!(stamped(&app), (TerrainParallaxDepth(2.0), Some(1)), "2 after 3: the same factor, no stamp");
+        app.insert_resource(TerrainParallaxDepth(f32::NAN));
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(stamped(&app), (TerrainParallaxDepth(1.0), Some(2)), "NaN: 100 %, stamped once");
     }
 
     /// #3322 review: an edit the parallax switch did not make remakes the capture even when
