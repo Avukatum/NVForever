@@ -556,6 +556,11 @@ fn the_load_check_follows_the_loader() {
     assert_eq!(check(&rgb, &[]), Loads::Yes);
     assert!(matches!(load_check(&rgb, rgb.len() as u64 - 1, &[Role::Colour]).1, Loads::No(_)));
     assert_eq!(fnv_pbr::orm_refusal(fnv_dds::Format::R8G8B8), None, "the survey lists no 24-bit `_orm` as refused");
+    // The DX10 codes of the legacy uncompressed layouts load as those layouts (dds.md §6.2).
+    for (code, name) in [(85, "B5G6R5_UNORM"), (86, "B5G5R5A1_UNORM"), (88, "B8G8R8X8_UNORM"), (93, "B8G8R8X8_UNORM_SRGB"), (115, "B4G4R4A4_UNORM")] {
+        let (header, loads) = load_check(&dx10_dds(code, 5, 3, 3, 0), dx10_dds(code, 5, 3, 3, 0).len() as u64, &[Role::Colour, Role::Normal, Role::Linear]);
+        assert_eq!((header.unwrap().format, loads), (name.to_string(), Loads::Yes), "dxgi {code}");
+    }
 }
 
 /// A pack installed loose into Data (the surveyed folder is the Data folder): replacers are

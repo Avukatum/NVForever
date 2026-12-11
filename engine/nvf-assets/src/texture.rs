@@ -2650,6 +2650,29 @@ mod dx10_tests {
         assert!(dx10_even.lacks_alpha && legacy_even.lacks_alpha);
     }
 
+    /// The DX10 codes of the legacy uncompressed layouts (dds.md §6.2: B8G8R8X8 and its sRGB
+    /// twin, B5G6R5, B5G5R5A1, B4G4R4A4) load as those layouts do, in every role, decoded to
+    /// RGBA8 in the role's colour space; B8G8R8X8's fourth byte is no alpha, so as a normal map
+    /// it holds no specular mask.
+    #[test]
+    fn dx10_codes_of_the_legacy_uncompressed_layouts_load_as_those_layouts() {
+        for (code, bytes_per_texel) in [(85u32, 2usize), (86, 2), (88, 4), (93, 4), (115, 2)] {
+            // 5x3 with two levels (5x3, 2x1): rows packed tight.
+            let bytes = dx10(code, 0, 0, 5, 3, 2, &vec![0x11; (15 + 2) * bytes_per_texel]);
+            for usage in [TextureUsage::Color, TextureUsage::Linear, TextureUsage::Normal, TextureUsage::NormalTwoChannel] {
+                let t = dds_texture(&bytes, usage, true, false).unwrap_or_else(|e| panic!("dxgi {code}, {usage:?}: {e}"));
+                let srgb = usage == TextureUsage::Color;
+                assert_eq!(t.image.texture_descriptor.format, if srgb { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm }, "dxgi {code}, {usage:?}");
+                assert_eq!(t.image.data.as_ref().unwrap().len(), (15 + 2) * 4);
+            }
+            assert_eq!(dds_texture(&bytes, TextureUsage::Color, true, false).unwrap().srgb_code, code == 93, "dxgi {code}: the sRGB hint");
+        }
+        let bgrx = dx10(88, 0, 0, 4, 4, 1, &[0x10; 64]);
+        let normal = dds_texture(&bgrx, TextureUsage::Normal, true, false).unwrap();
+        assert!(normal.image.data.as_ref().unwrap().chunks(4).all(|p| p == [0x10, 0x10, 0x10, 255]), "the unused byte reads as opaque");
+        assert!(normal.lacks_alpha, "B8G8R8X8 holds no specular mask");
+    }
+
     #[test]
     fn dx10_cube_maps_and_unknown_codes_are_refused() {
         assert!(dds_image(&dx10(98, 0x4, 0, 4, 4, 1, &[0; 96]), true, true).unwrap_err().contains("cube"));
