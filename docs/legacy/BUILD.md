@@ -17,7 +17,20 @@ cargo build --release --locked -p fnvtool -p nvf-launcher
 
 ## Реализация E003 (сборка успешна)
 
-[Legacy OpenGL build](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml) зарегистрирован как active (ID 450016030). Исходный commit workflow: `9d88247e176d6a1c3c19b9483f17ad3ba58d388c`. Для запуска выбрать main и нажать Run workflow. Ввод произвольного ref намеренно исключён: checkout legacy-opengl обязан совпасть с SHA базы E003. При следующем эксперименте менять ожидаемый SHA осознанно. Таймаут 90 минут; 4 jobs Cargo; cache не используется. Actions закреплены на SHA. Артефакты `legacy-e003-diagnostics` (включая ошибки) и `legacy-e003-linux-x86_64` (только при успешной упаковке), 7 дней. Проверяются оба backend feature, неизменность lockfile, ldd и glibc <= 2.39. Генератор лицензий upstream используется с metadata GLES; исходники и workflow доступны по точным SHA в manifest. Не задаётся NVF_OFFICIAL_BUILD; NVF_REPORTS=0. Стандартные upstream workflows не редактировались. Первый запуск успешно завершён; см. STATUS.md и EXPERIMENTS.md.
+[Legacy OpenGL build](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml) зарегистрирован как active (ID 450016030). Исходный commit workflow: `9d88247e176d6a1c3c19b9483f17ad3ba58d388c`. Для запуска выбрать main и нажать Run workflow. Ввод произвольного ref намеренно исключён: checkout legacy-opengl обязан совпасть с SHA базы E003. При следующем эксперименте менять ожидаемый SHA осознанно. Таймаут 90 минут; 4 jobs Cargo; cache не используется. Actions закреплены на SHA. Артефакты первого run: `legacy-e003-diagnostics` (включая ошибки) и `legacy-e003-linux-x86_64` (ZIP с tar.gz), 7 дней. Следующие run используют прямую загрузку tar.gz, см. ниже. Проверяются оба backend feature, неизменность lockfile, ldd и glibc <= 2.39. Генератор лицензий upstream используется с metadata GLES; исходники и workflow доступны по точным SHA в manifest. Не задаётся NVF_OFFICIAL_BUILD; NVF_REPORTS=0. Стандартные upstream workflows не редактировались. Первый запуск успешно завершён; см. STATUS.md и EXPERIMENTS.md.
+
+### Формат бинарных артефактов (обязательное правило)
+
+По требованию владельца следующие бинарные артефакты скачиваются напрямую как один стандартный Linux .tar.gz (actions/upload-artifact v7, `archive: false`, один файл; имя артефакта равно имени файла). Сохраняются executable bit, лицензии, manifest, внутренний SHA256SUMS.txt для бинарника. SHA256 tar.gz публикуется в логе и отдельной диагностике. Формат диагностики не меняется. Старый E003 ZIP неизменен; новый формат проверен по action.yml/README закреплённой версии, но ещё не испытан в новом run. Повторную компиляцию ради упаковки не запускать.
+
+Документация закреплённой версии: [action.yml](https://github.com/actions/upload-artifact/blob/cf430e030ddbb5b0abf93d22962f4752f3646cd9/action.yml), [README](https://github.com/actions/upload-artifact/blob/cf430e030ddbb5b0abf93d22962f4752f3646cd9/README.md).
+
+```yaml
+path: legacy-dist/nvforever-legacy-e003-linux-x86_64.tar.gz
+archive: false
+```
+
+Скачанный tar.gz распаковать один раз: `tar -xzf nvforever-legacy-e003-linux-x86_64.tar.gz`. Проверить внутренний SHA256SUMS.txt в каталоге распаковки командой `sha256sum -c SHA256SUMS.txt`.
 
 ### План и требования для следующих итераций
 
@@ -33,7 +46,7 @@ cargo tree --locked -p nvforever --features wgpu/gles -e features -i wgpu-hal
 cargo build --release --locked -p nvforever --features wgpu/gles -j 4 2>&1 | tee build-gl.log
 ```
 Если несколько версий, уточнить package ID; если lockfile требует изменения, изучить минимальный diff без --locked в отдельном эксперименте, зафиксировать проверенный Cargo.lock, затем повторить --locked. Не выполнять cargo update без причины. Если feature не активна, рассмотреть явное добавление gles в engine/nvforever/Cargo.toml, не удаляя vulkan.
-- Проверить результат: file, ldd, objdump -T (GLIBC_*), sha256sum. Ожидается engine/target/release/nvforever. Подготовить tar.gz с сохранением executable bit; SHA256, manifest (upstream base, actual SHA, rustc/cargo, features, command, runner OS), feature tree и очищенный build log. Загружать отдельным Actions artifact (разумная retention, например 7 дней); на ошибке сохранять диагностические логи, но не весь target. Не включать секреты или игровые данные.
+- Проверить результат: file, ldd, objdump -T (GLIBC_*), sha256sum. Ожидается engine/target/release/nvforever. Подготовить tar.gz с сохранением executable bit; SHA256, manifest (upstream base, actual SHA, rustc/cargo, features, command, runner OS), feature tree и очищенный build log. Загружать сам tar.gz отдельным Actions artifact с archive: false (разумная retention, например 7 дней); на ошибке сохранять диагностические логи, но не весь target. Не включать секреты или игровые данные.
 - При ENOSPC: измерить du -sh для target, cargo cache, checkout; удалить только ненужные предустановленные toolchain при подтверждённой необходимости, не трогать зависимости сборки; рассмотреть снижение jobs при OOM. Не путать нехватку диска и RAM. Не обещать успешную сборку до её результата.
 
 ## Установка и откат
