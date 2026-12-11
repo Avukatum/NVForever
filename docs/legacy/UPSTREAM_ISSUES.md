@@ -19,6 +19,7 @@
 | UP-001 | Автоопределение Windows-1251 и mojibake русских игровых текстов | Вероятный upstream bug | Кандидат, не отправлен |
 | UP-002 | '?' в названиях языков при выборе языка | Вероятный upstream bug | Кандидат, не отправлен |
 | UP-003 | Ненативное полноэкранное разрешение при одном video mode Wayland | Ограничение upstream / feature request | Кандидат, не отправлен |
+| UP-004 | Вероятно устаревший R32Float blit warm для CPU-расчёта ряби | Вероятная избыточная работа / совместимость | Кандидат, не отправлен |
 
 ## Общая доказательная база
 
@@ -53,6 +54,15 @@
 - [код] [window_mode.rs:89–99](https://github.com/Avukatum/NVForever/blob/558acf9faadf0f5871709b6a565160ca96e4a5bc/engine/nvforever/src/window_mode.rs#L89-L99), [window_mode.rs:168–224](https://github.com/Avukatum/NVForever/blob/558acf9faadf0f5871709b6a565160ca96e4a5bc/engine/nvforever/src/window_mode.rs#L168-L224): варианты берутся из video modes и выбранного размера, а INI хранит отдельные window/fullscreen значения. [upscaler.rs](https://github.com/Avukatum/NVForever/blob/558acf9faadf0f5871709b6a565160ca96e4a5bc/engine/nvforever/src/upscaler.rs) содержит Off/FSR/DLSS/SGSR2; возможность текущих альтернатив проверять отдельно.
 - [план] Проверить актуальный upstream и существующий render scale, если есть. Предложить независимое внутреннее разрешение/лёгкое масштабирование без обязательных compute/upscaler backend, сохранив режимы Windows и Vulkan. Не выдавать добавление пункта в меню за реальное снижение нагрузки. При будущем тесте проверить лог surface и render target, переключение режимов, сохранение выбора, мышь/UI.
 - Связь с Legacy: обязательная задача следующей функциональной версии; отдельный патч после изолированной проверки E004.
+
+## UP-004 — Review stale R32Float blit warm keys and validate format capabilities
+
+- Категория: вероятная избыточная работа при запуске / потенциальный дефект совместимости. Статус: кандидат, не отправлен; upstream issue не создан. Дата: 2026-12-11.
+- [код] В базе v0.9.1 `558acf9faadf0f5871709b6a565160ca96e4a5bc` [blit_warm.rs](https://github.com/Avukatum/NVForever/blob/558acf9faadf0f5871709b6a565160ca96e4a5bc/engine/nvforever/src/blit_warm.rs) включает R32Float в список предварительно компилируемых blit-конвейеров с/без alpha blending и объясняет его рябью. В E004 [ripples.rs:395–417](https://github.com/Avukatum/NVForever/blob/ca83e9e7857460abae63100ce49e00910ece94b8/engine/nvforever/src/ripples.rs#L395-L417) рассчитывает высоты на CPU и загружает их через RenderQueue::write_texture; [water.rs:168–170](https://github.com/Avukatum/NVForever/blob/ca83e9e7857460abae63100ce49e00910ece94b8/engine/nvforever/src/water.rs#L168-L170) использует нефильтруемую float texture, [water.wesl:111–119](https://github.com/Avukatum/NVForever/blob/ca83e9e7857460abae63100ce49e00910ece94b8/engine/nvforever/src/water.wesl#L111-L119) читает её через textureLoad и интерполирует вручную. Рябь не нуждается в рисовании в R32Float как color attachment ни на Vulkan, ни на GL.
+- [наблюдение] E004 GL (Intel Haswell, Mesa 26.2.4, Wayland): `Device::create_render_pipeline, label = 'blit pipeline': Format R32Float is not renderable`. Это отдельная validation error, не доказанная причина фатального вылета SSAO. На Vulkan лишняя компиляция вероятна по коду, но её стоимость не измерена; официальный релиз на GL не проверен.
+- [гипотеза] Список warm может содержать устаревшие ключи после перехода ряби на CPU. История перехода и отсутствие иных реальных потребителей R32Float render attachment ещё не проверены. Не утверждать, что формат вообще не используется или что удаление улучшит FPS.
+- [предложение] Проверить все фактические render targets; если R32Float не нужен, удалить только устаревшие warm keys и обновить комментарий. Независимо от этого фильтровать warm keys по фактическим возможностям адаптера и включённым features устройства: RENDER_ATTACHMENT, BLENDABLE при blending. Сохранить sampled R32Float и рябь.
+- [код] Локальный E005 [GL-002](https://github.com/Avukatum/NVForever/commit/1422853d6760c205b12b0bd8a2814e01f8a69864): capability filter только на GL, Vulkan без изменения; не удаляет R32Float. CI запущен по сообщению владельца, результат и hardware validation ещё не подтверждены. После успешного теста проверить воду, актуальный upstream и дубликаты; затем подготовить англоязычный issue с разделением доказанных фактов и гипотез. Не повторять отменённый Vulkan FPS-тест. Ожидаемая выгода — меньше ненужной работы при старте и меньше ошибок совместимости, не обещание роста игрового FPS.
 
 ## Шаблон следующей записи
 
