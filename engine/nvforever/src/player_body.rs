@@ -2329,7 +2329,12 @@ fn ensure_body(
         }
         // PERF-009: measure only actual rebuilds, not the steady-state system.
         let creator_trace = std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1");
-        let rebuild_began = creator_trace.then(std::time::Instant::now);
+        // A slow rebuild can consume the whole existing 100ms throttle itself.
+        // On Legacy, leave the same interval after the work completes so subsequent
+        // slider events can coalesce. Explicit script/equipment reloads still bypass it.
+        let coalesce = look_due && !force_body
+            && bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy;
+        let rebuild_began = (creator_trace || coalesce).then(std::time::Instant::now);
         if creator_trace {
             info!("PERF-009 player rebuild begin: t={:.3}s look_changed={look_changed} look_due={look_due} forced={force_body} has_old={}", real.elapsed_secs_f64(), state.body.is_some());
         }
@@ -2343,7 +2348,13 @@ fn ensure_body(
         let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };
         let built = build(&mut commands, world_root, &world, &mut ctx, &worn, look.as_ref());
         if let Some(began) = rebuild_began {
-            info!("PERF-009 player rebuild prepared: t={:.3}s cpu_wall_ms={:.2} ok={} (deferred entity commands, GPU not measured)", real.elapsed_secs_f64(), began.elapsed().as_secs_f64() * 1000.0, built.is_ok());
+            let elapsed = began.elapsed();
+            if coalesce {
+                *last_look += elapsed.as_secs_f32();
+            }
+            if creator_trace {
+                info!("PERF-009 player rebuild prepared: t={:.3}s cpu_wall_ms={:.2} ok={} (deferred entity commands, GPU not measured)", real.elapsed_secs_f64(), elapsed.as_secs_f64() * 1000.0, built.is_ok());
+            }
         }
         match built {
             Ok(mut b) => {

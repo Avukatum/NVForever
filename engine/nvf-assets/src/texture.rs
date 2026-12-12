@@ -242,17 +242,10 @@ impl WorkerTextures {
         images: &AssetHandleProvider,
         load: impl FnOnce(&str) -> Result<DecodedTexture, String>,
     ) -> Option<(Handle<Image>, TextureFormat, bool)> {
-        let trace_began = (std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1")).then(std::time::Instant::now);
         let gate = self.load_gate(&key);
         // The gate carries no data. A panicking producer has published no partial
         // image, so a later request may safely retry under the recovered gate.
         let _loading = gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(began) = trace_began {
-            let ms = began.elapsed().as_secs_f64() * 1000.0;
-            if ms >= 20.0 {
-                bevy::log::info!("PERF-009 worker texture gate: path={} wall_ms={ms:.2}", key.0);
-            }
-        }
         let shared = |w: &WorkerTexture| (w.handle.clone(), w.format, w.lacks_alpha);
         if let Some(w) = self.entries.lock().expect("worker textures").get(&key) {
             return Some(shared(w));
@@ -260,15 +253,7 @@ impl WorkerTextures {
         if self.failed.lock().expect("worker textures").contains_key(&key) {
             return None;
         }
-        let load_began = trace_began.map(|_| std::time::Instant::now());
-        let result = load(&key.0);
-        if let Some(began) = load_began {
-            let ms = began.elapsed().as_secs_f64() * 1000.0;
-            if ms >= 20.0 {
-                bevy::log::info!("PERF-009 worker texture load/decode: path={} wall_ms={ms:.2} ok={}", key.0, result.is_ok());
-            }
-        }
-        let decoded = match result {
+        let decoded = match load(&key.0) {
             Ok(decoded) => decoded,
             Err(error) => {
                 self.failed.lock().expect("worker textures").insert(key, Some(error));
@@ -1015,20 +1000,17 @@ impl TextureCache {
             }
         }
         let bc = formats.is_none_or(|f| f.0.contains(CompressedImageFormats::BC));
-        let trace_began = (std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1")).then(std::time::Instant::now);
         let read_span = bevy::log::info_span!("texture::read").entered();
         // The file behind the key: a cube map's key is its path with [`CUBE_KEY`] added.
         let (file, cube) = split_cube(&path);
         let read = self.ahead.remove(file).map(|(bytes, _)| bytes).or_else(|| data.read(file));
         drop(read_span);
-        let read_elapsed = trace_began.map(|began| began.elapsed());
         let decode_span = bevy::log::info_span!("texture::decode").entered();
         let result = match read {
             None => Err("not in any archive".to_string()),
             Some(bytes) => decode(&bytes, cube, usage, bc),
         };
         drop(decode_span);
-        let decode_elapsed = trace_began.zip(read_elapsed).map(|(began, read)| began.elapsed().saturating_sub(read));
         let handle = match result {
             Ok(DecodedTexture { mut image, lacks_alpha, srgb_code, source }) => {
                 image.texture_descriptor.label = Some(folder_label(file));
@@ -1048,12 +1030,6 @@ impl TextureCache {
                 None
             }
         };
-        if let Some(((began, read), decode)) = trace_began.zip(read_elapsed).zip(decode_elapsed) {
-            let total = began.elapsed();
-            if total.as_millis() >= 20 {
-                bevy::log::info!("PERF-009 texture main: path={path} read_ms={:.2} decode_ms={:.2} publish_ms={:.2} ok={}", read.as_secs_f64() * 1000.0, decode.as_secs_f64() * 1000.0, total.saturating_sub(read).saturating_sub(decode).as_secs_f64() * 1000.0, handle.is_some());
-            }
-        }
         (if clamp { &mut self.clamped } else { &mut self.map }).insert((path, usage), handle.clone());
         self.generation += 1;
         handle
