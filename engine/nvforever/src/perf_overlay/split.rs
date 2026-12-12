@@ -53,7 +53,7 @@ use std::time::{Duration, Instant};
 use bevy::diagnostic::DiagnosticsStore;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::render::diagnostic::{DiagnosticsRecorder, RenderDiagnosticsPlugin, RenderDiagnosticsRecorded};
+use bevy::render::diagnostic::{DiagnosticsRecorder, LegacyTransparentMeasurements, RenderDiagnosticsPlugin, RenderDiagnosticsRecorded};
 use bevy::render::renderer::RenderDevice;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use nvf_play::settings::{switch_after_ini, GivenSwitches};
@@ -490,6 +490,7 @@ pub(super) fn log_gpu_passes(
     clock: Res<SplitClock>,
     recorded: Option<Res<RenderDiagnosticsRecorded>>,
     store: Option<Res<DiagnosticsStore>>,
+    legacy_transparent: Option<Res<LegacyTransparentMeasurements>>,
     time: Res<Time<Real>>,
     mut state: Local<PassLog>,
 ) {
@@ -519,7 +520,11 @@ pub(super) fn log_gpu_passes(
                     let m = d.measurements().find(|m| m.time == imported)?;
                     Some((path, m.value))
                 });
-                state.window.note_frame(imported.saturating_duration_since(began).as_secs_f64() * 1000.0, values);
+                // Transient transparent spans are imported by the same sync_diagnostics
+                // call as 'recorded'; the latest vector belongs to this exact import.
+                let transparent = legacy_transparent.iter().flat_map(|frame| frame.0.iter())
+                    .map(|d| (d.path.as_str(), d.value));
+                state.window.note_frame(imported.saturating_duration_since(began).as_secs_f64() * 1000.0, values.chain(transparent));
             }
         }
     }
