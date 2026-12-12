@@ -1,3 +1,7 @@
+#[path = "legacy_transparent_windows.rs"]
+mod legacy_transparent_windows;
+
+use std::collections::HashMap;
 use crate::{
     core_3d::Transparent3d,
     oit::{resolve::OitResolvePipelineId, OrderIndependentTransparencySettings},
@@ -30,6 +34,7 @@ pub fn main_transparent_pass_3d(
     )>,
     transparent_phases: Res<ViewSortedRenderPhases<Transparent3d>>,
     mut ctx: RenderContext,
+    mut cursors: Local<HashMap<Entity, usize>>,
 ) {
     let view_entity = view.entity();
 
@@ -104,36 +109,39 @@ pub fn main_transparent_pass_3d(
             let draw_functions = world.resource::<DrawFunctions<Transparent3d>>();
             let mut draw_functions = draw_functions.write();
             draw_functions.prepare(world);
-            let mut start = 0;
-            let mut groups = 0;
+            let runs = legacy_transparent_windows::runs(items.len(), |index| {
+                let (_, item) = items.get_index(index).unwrap();
+                ((item.pipeline, item.draw_function), item.batch_range.len())
+            });
+            // Per-view rotation, independent of how many other views render this frame.
+            // Retain a small bounded set of cursors for diagnostic-only camera churn.
+            if cursors.len() > 64 {
+                cursors.clear();
+            }
+            let cursor = cursors.entry(view_entity).or_default();
+            let windows = legacy_transparent_windows::windows(runs.len(), cursor);
             let mut result = Ok(());
-            while start < items.len() {
-                let (_, first) = items.get_index(start).unwrap();
-                if first.batch_range.is_empty() {
-                    start += 1;
-                    continue;
-                }
-                let key = (first.pipeline, first.draw_function);
-                let mut end = start;
-                let name = if groups >= 12 {
-                    end = items.len();
-                    "remaining".to_owned()
-                } else {
-                    while end < items.len() {
-                        let (_, item) = items.get_index(end).unwrap();
-                        if !item.batch_range.is_empty() && (item.pipeline, item.draw_function) != key {
-                            break;
-                        }
-                        end += item.batch_range.len().max(1);
-                    }
-                    let mut name = format!("pipeline-{:?} draw-{}", first.pipeline, first.draw_function.0);
+            for window in windows {
+                let run = &runs[window.runs.start];
+                let end = runs[window.runs.end - 1].end;
+                let start = run.start;
+                let name = if window.detailed {
+                    let (_, first) = items.get_index(start).unwrap();
+                    let mut name = format!(
+                        "legacy-run v={:?} r={}-of-{} items={}..{} calls={} instances={} first={:?} pipeline-{:?} draw-{}",
+                        view_entity, window.runs.start, runs.len(), start, end,
+                        run.calls, run.instances, first.entity.0, first.pipeline, first.draw_function.0,
+                    );
                     if let Some(descriptor) = cache.try_get_render_pipeline_descriptor(first.pipeline) {
                         if let Some(label) = descriptor.label.as_deref() {
                             name.push(' ');
                             name.push_str(&label.replace('/', "_"));
                         }
+                        if let Some(depth) = &descriptor.depth_stencil {
+                            name.push_str(&format!(" depth_write={:?} depth_compare={:?}", depth.depth_write_enabled, depth.depth_compare));
+                        }
                         if let Some(fragment) = &descriptor.fragment {
-                            for flag in ["BLEND_MULTIPLY", "BLEND_PREMULTIPLIED_ALPHA", "ALPHA_TO_COVERAGE", "NVF_SOFT_FADE", "ADD_LINEAR", "NVF_HAIR", "FIRST_PERSON_DEPTH", "REFRACT", "TERRAIN_LAYER", "DISTANCE_FOG"] {
+                            for flag in ["BLEND_MULTIPLY", "BLEND_PREMULTIPLIED_ALPHA", "ALPHA_TO_COVERAGE", "NVF_SOFT_FADE", "ADD_LINEAR", "NVF_HAIR", "FIRST_PERSON_DEPTH", "REFRACT", "TERRAIN_LAYER", "DISTANCE_FOG", "DEPTH_PREPASS", "TONEMAP_IN_SHADER", "NVF_PHYSICAL_PBR", "NVF_LEGACY_FAST_FALLOFF"] {
                                 if fragment.shader_defs.contains(&ShaderDefVal::from(flag)) {
                                     name.push(' ');
                                     name.push_str(flag);
@@ -142,12 +150,18 @@ pub fn main_transparent_pass_3d(
                         }
                     }
                     name
+                } else {
+                    let calls: usize = runs[window.runs.clone()].iter().map(|r| r.calls).sum();
+                    format!(
+                        "legacy-coarse v={:?} r={}..{}-of-{} items={}..{} calls={}",
+                        view_entity, window.runs.start, window.runs.end, runs.len(), start, end, calls,
+                    )
                 };
                 let span = diagnostics.pass_span(&mut render_pass, name);
-                // The normal sorted phase prepares draw functions exactly once.
-                // Keep its identical batch iteration and error handling within each span.
+                // Preserve the original sorted phase's draw order, batch jumps and
+                // single prepare. Windows partition runs; only timestamp boundaries change.
                 let mut index = start;
-                while index < end.min(items.len()) {
+                while index < end {
                     let (_, item) = items.get_index(index).unwrap();
                     if item.batch_range.is_empty() {
                         index += 1;
@@ -160,8 +174,6 @@ pub fn main_transparent_pass_3d(
                 }
                 span.end(&mut render_pass);
                 if result.is_err() { break; }
-                start = end;
-                groups += 1;
             }
             result
         } else {
