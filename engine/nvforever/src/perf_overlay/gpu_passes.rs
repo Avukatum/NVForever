@@ -212,6 +212,25 @@ mod tests {
     }
 
     #[test]
+    fn hot_entities_cap_and_view_identity() {
+        let mut w = PassWindow::default();
+        let paths: Vec<_> = (0..12u64).map(|i| format!(
+            "render/main_transparent_pass_3d/legacy-run v=5v1 r={i}-of-12 calls=1 instances=1 main_bits={} view_bits={}/elapsed_gpu",
+            i / 2 + 1, i % 2 + 10
+        )).collect();
+        w.note_frame(200.0, paths.iter().enumerate().map(|(i, p)| (p.as_str(), 10.0 + i as f64)).chain([
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=0-of-12 calls=1 instances=1 main_bits=bad view_bits=42/elapsed_gpu", 500.0),
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=0-of-12 calls=1 instances=1 main_bits=99/elapsed_gpu", 500.0),
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=0-of-12 calls=1 instances=1 main_bits=99 view_bits=42/elapsed_gpu", f64::NAN),
+        ]));
+        let hot = w.hot_entities();
+        assert_eq!(hot.len(), 8);
+        assert_eq!(hot[0], (6, 11, 21.0, 1));
+        assert_eq!(hot[1], (6, 10, 20.0, 1));
+        assert_eq!(hot[7], (3, 10, 14.0, 1));
+    }
+
+    #[test]
     fn roots_are_summed_per_frame_and_children_and_wall_are_separate() {
         let mut w = PassWindow::default();
         w.note_frame(300.0, [
