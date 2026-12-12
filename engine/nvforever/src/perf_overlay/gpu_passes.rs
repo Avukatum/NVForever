@@ -36,6 +36,7 @@ pub(super) struct PassWindow {
     lag: Stats,
     root_sum: Stats,
     wall: Stats,
+    rejected_wall: Stats,
     roots: BTreeMap<String, Stats>,
     nested: BTreeMap<String, Stats>,
 }
@@ -61,8 +62,16 @@ impl PassWindow {
             let Some(name) = path.strip_prefix("render/").and_then(|p| p.strip_suffix("/elapsed_gpu")) else {
                 continue;
             };
+            if name == "zz:rejected_gpu_wall" {
+                self.rejected_wall.add(ms);
+                continue;
+            }
             if name == "zz:frame_gpu_wall" {
-                self.wall.add(ms);
+                if lag_ms.is_finite() && lag_ms >= 0.0 && ms > lag_ms + (lag_ms * 0.05).max(5.0) {
+                    self.rejected_wall.add(ms);
+                } else {
+                    self.wall.add(ms);
+                }
                 continue;
             }
             if name.is_empty() || name.starts_with("enc:") || name.starts_with("zz:") {
@@ -104,9 +113,9 @@ impl PassWindow {
 
     pub(super) fn report(&self, seconds: f64) -> String {
         format!(
-            "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} | roots [{}] | nested (not added) [{}]",
+            "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} rejected_gpu_wall={} | roots [{}] | nested (not added) [{}]",
             self.imported, self.root_sum.n, self.lag.describe(), self.root_sum.describe(),
-            self.wall.describe(), Self::ranked(&self.roots, 12), Self::ranked(&self.nested, 8),
+            self.wall.describe(), self.rejected_wall.describe(), Self::ranked(&self.roots, 12), Self::ranked(&self.nested, 8),
         )
     }
 }
@@ -118,7 +127,7 @@ mod tests {
     #[test]
     fn roots_are_summed_per_frame_and_children_and_wall_are_separate() {
         let mut w = PassWindow::default();
-        w.note_frame(30.0, [
+        w.note_frame(300.0, [
             ("render/opaque/elapsed_gpu", 100.0),
             ("render/opaque/material/elapsed_gpu", 70.0),
             ("render/ui/elapsed_gpu", 10.0),
@@ -139,6 +148,19 @@ mod tests {
         assert_eq!(w.wall.n, 1);
         assert_eq!(w.roots.len(), 2);
         assert_eq!(w.root_sum.max, 110.0);
+    }
+
+    #[test]
+    fn impossible_wall_does_not_hide_valid_passes() {
+        let mut w = PassWindow::default();
+        w.note_frame(450.0, [
+            ("render/transparent/elapsed_gpu", 153.0),
+            ("render/opaque/elapsed_gpu", 25.0),
+            ("render/zz:frame_gpu_wall/elapsed_gpu", 68573.0),
+        ]);
+        assert_eq!(w.wall.n, 0);
+        assert_eq!(w.rejected_wall.n, 1);
+        assert_eq!(w.root_sum.mean(), Some(178.0));
     }
 
     #[test]

@@ -92,7 +92,52 @@ pub fn main_transparent_pass_3d(
             render_pass.set_camera_viewport(&viewport);
         }
 
-        if let Err(err) = transparent_phase.render(&mut render_pass, world, view_entity) {
+        // Profile contiguous runs only: never reorder transparent draws or split a batch.
+        // Nested pass statistics queries are not legal, so leave that mode untouched.
+        let detail = diagnostics.is_some()
+            && std::env::var("NVF_LEGACY_TRANSPARENT_DETAIL").is_ok_and(|v| v == "1")
+            && !std::env::var("NVF_PLAY_TEST_PROFILE_STATS").is_ok_and(|v| v == "1");
+        let result = if detail {
+            let cache = world.resource::<PipelineCache>();
+            let items = &transparent_phase.items;
+            let mut start = 0;
+            let mut groups = 0;
+            let mut result = Ok(());
+            while start < items.len() {
+                let (_, first) = items.get_index(start).unwrap();
+                if first.batch_range.is_empty() {
+                    start += 1;
+                    continue;
+                }
+                let key = (first.pipeline, first.draw_function);
+                let mut end = start;
+                let name = if groups >= 12 {
+                    end = items.len();
+                    "remaining".to_owned()
+                } else {
+                    while end < items.len() {
+                        let (_, item) = items.get_index(end).unwrap();
+                        if !item.batch_range.is_empty() && (item.pipeline, item.draw_function) != key {
+                            break;
+                        }
+                        end += item.batch_range.len().max(1);
+                    }
+                    let descriptor = cache.get_render_pipeline_descriptor(first.pipeline);
+                    let label = descriptor.label.as_deref().unwrap_or("unnamed").replace('/', "_");
+                    format!("{label} {:?} {:?}", first.pipeline, first.draw_function)
+                };
+                let span = diagnostics.pass_span(&mut render_pass, name);
+                result = transparent_phase.render_range(&mut render_pass, world, view_entity, start..end.min(items.len()));
+                span.end(&mut render_pass);
+                if result.is_err() { break; }
+                start = end;
+                groups += 1;
+            }
+            result
+        } else {
+            transparent_phase.render(&mut render_pass, world, view_entity)
+        };
+        if let Err(err) = result {
             error!("Error encountered while rendering the transparent phase {err:?}");
         }
 

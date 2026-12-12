@@ -691,6 +691,14 @@ impl FrameData {
             }
         };
 
+        // Recording began before submission and this readback has completed.
+        // Allow clock drift, but never report impossible GPU durations as valid.
+        let budget_ms = self.began.map(|t| {
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            ms + (ms * 0.05).max(5.0)
+        }).unwrap_or(f64::INFINITY);
+        let (mut min_ts, mut max_ts) = (u64::MAX, 0u64);
+        let mut rejected_pairs = 0u32;
         for span in &self.closed_spans {
             if let (Some(begin), Some(end)) = (span.begin_instant, span.end_instant) {
                 push_sum(
@@ -702,16 +710,24 @@ impl FrameData {
 
             if let (Some(begin), Some(end)) = (span.begin_timestamp_index, span.end_timestamp_index)
             {
-                let begin = timestamps[begin as usize] as f64;
-                let end = timestamps[end as usize] as f64;
-                let value = (end - begin) * (timestamp_period_ns as f64) / 1e6;
+                let begin = timestamps[begin as usize];
+                let end = timestamps[end as usize];
+                let value = end.saturating_sub(begin) as f64 * f64::from(timestamp_period_ns) / 1e6;
+                let valid = begin != 0 && end >= begin && timestamp_period_ns.is_finite()
+                    && timestamp_period_ns > 0.0 && value <= budget_ms;
+                if valid {
+                    min_ts = min_ts.min(begin);
+                    max_ts = max_ts.max(end);
+                } else {
+                    rejected_pairs += 1;
+                }
 
                 #[cfg(feature = "tracing-tracy")]
                 {
                     // Calling span_alloc() and end_zone() here instead of in open_span() and close_span() means that tracy does not know where each GPU command was recorded on the CPU timeline.
                     // Unfortunately we must do it this way, because tracy does not play nicely with multithreaded command recording. The start/end pairs would get all mixed up.
                     // The GPU spans themselves are still accurate though, and it's probably safe to assume that each GPU span in frame N belongs to the corresponding CPU render node span from frame N-1.
-                    if let Some(tracy_gpu_context) = &self.tracy_gpu_context {
+                    if let Some(tracy_gpu_context) = self.tracy_gpu_context.as_ref().filter(|_| valid) {
                         let name = &self.path_components[span.path_range.clone()].join("/");
                         let mut tracy_gpu_span =
                             tracy_gpu_context.span_alloc(name, "", "", 0).unwrap();
@@ -721,7 +737,7 @@ impl FrameData {
                     }
                 }
 
-                if value >= 0.0 {
+                if valid {
                     push_sum(
                         self.diagnostic_path(&span.path_range, "elapsed_gpu"),
                         "ms",
@@ -769,19 +785,22 @@ impl FrameData {
             }
         }
 
-        // Frame-wide GPU wall span (earliest to latest valid GPU timestamp in this frame).
-        let (mut min_ts, mut max_ts) = (u64::MAX, 0u64);
-        for &ts in &timestamps {
-            if ts > 0 {
-                min_ts = min_ts.min(ts);
-                max_ts = max_ts.max(ts);
-            }
-        }
-        if min_ts < max_ts {
+        // Only completed, valid pairs contribute endpoints. Valid individual pairs
+        // can still belong to discontinuous GPU clock epochs; flag that wall separately.
+        if min_ts <= max_ts {
+            let value = (max_ts - min_ts) as f64 * f64::from(timestamp_period_ns) / 1e6;
+            let name = if value <= budget_ms { "zz:frame_gpu_wall" } else { "zz:rejected_gpu_wall" };
             diagnostics.push(RenderDiagnostic {
-                path: DiagnosticPath::from_components(["render", "zz:frame_gpu_wall", "elapsed_gpu"]),
+                path: DiagnosticPath::from_components(["render", name, "elapsed_gpu"]),
                 suffix: "ms",
-                value: (max_ts - min_ts) as f64 * (timestamp_period_ns as f64) / 1e6,
+                value,
+            });
+        }
+        if rejected_pairs > 0 {
+            diagnostics.push(RenderDiagnostic {
+                path: DiagnosticPath::from_components(["render", "zz:invalid_timestamp_pairs"]),
+                suffix: "",
+                value: f64::from(rejected_pairs),
             });
         }
 

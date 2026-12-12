@@ -1194,9 +1194,15 @@ fn nif_fragment(
     @if(REFRACT) return refracted;
     // |N·V|: the normal is already flipped towards the viewer on back faces of double-sided
     // shapes; abs() also covers single-sided ones seen edge-on.
-    let cos_angle = abs(dot(normalize(pbr_input.world_normal), pbr_input.V));
-    @if(PREPASS_PIPELINE) let falloff = falloff_opacity(cos_angle, surface.falloff);
-    @if(!PREPASS_PIPELINE) let falloff = falloff_opacity(cos_angle, surface.falloff) * soft_fade(in.position, pbr_input.world_position.xyz, surface.soft.x);
+    // Falloff::NONE is exactly constant opacity. Skip angle math only for this
+    // canonical value; retain the full formula for every authored falloff.
+    @if(NVF_LEGACY_FAST_FALLOFF) var angle_falloff = 1.0;
+    @if(NVF_LEGACY_FAST_FALLOFF) if any(surface.falloff != vec4<f32>(1.0, 0.0, 1.0, 1.0)) {
+        angle_falloff = falloff_opacity(abs(dot(normalize(pbr_input.world_normal), pbr_input.V)), surface.falloff);
+    }
+    @if(!NVF_LEGACY_FAST_FALLOFF) let angle_falloff = falloff_opacity(abs(dot(normalize(pbr_input.world_normal), pbr_input.V)), surface.falloff);
+    @if(PREPASS_PIPELINE) let falloff = angle_falloff;
+    @if(!PREPASS_PIPELINE) let falloff = angle_falloff * soft_fade(in.position, pbr_input.world_position.xyz, surface.soft.x);
     pbr_input.material.base_color.a *= falloff;
     if pbr_input.material.base_color.a < surface.alpha_cut {
         discard;

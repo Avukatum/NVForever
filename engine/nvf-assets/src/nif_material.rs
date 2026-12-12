@@ -1025,6 +1025,13 @@ impl MaterialExtension for NifSurface {
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         nif_prepass(descriptor, key.mesh_key);
+        if std::env::var("NVF_LEGACY_FAST_FALLOFF").is_ok_and(|v| v == "1")
+            && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"))
+        {
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push("NVF_LEGACY_FAST_FALLOFF".into());
+            }
+        }
         if key.bind_group_data.shadow_both_sides {
             shadow_both_sides(descriptor, key.mesh_key);
         }
