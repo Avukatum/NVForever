@@ -89,6 +89,73 @@ struct LightScale(f32);
 impl Plugin for CreatorViewPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(LightScale(self.light_scale)).init_resource::<Hidden>().init_resource::<Studio>().add_systems(PostUpdate, (lights, clear_view, studio).before(TransformSystems::Propagate));
+        // Sample after creator input/body creation, before UI layout and render extraction.
+        app.add_systems(Update, preview_cover.after(nvf_play::PlaySet::Ui).after(nvf_play::player::BodySet));
+    }
+}
+
+/// PERF-009: keep the initial preview behind an opaque UI cover while its pipelines
+/// are being requested and compiled. The actual portrait camera and meshes stay active.
+/// A separate wait reuses the established fresh-render-sample/quiet/cap policy;
+// do not touch the pause menu's GraphicsResume resource.
+#[derive(Default)]
+struct PreviewCover {
+    opened: bool,
+    entity: Option<Entity>,
+    roots: Vec<Entity>,
+    wait: nvf_play::graphics_resume::GraphicsResume,
+}
+
+fn preview_cover(
+    mut commands: Commands,
+    menu: Option<Res<CreatorMenu>>,
+    body: Option<Res<crate::player_body::PlayerBody>>,
+    gate: Option<Res<crate::pipeline_gate::PipelineGate>>,
+    real: Res<Time<Real>>,
+    mut state: Local<PreviewCover>,
+) {
+    let open = bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
+        && menu.as_deref().is_some_and(CreatorMenu::is_open)
+        && !std::env::var("NVF_LEGACY_CREATOR_COVER").is_ok_and(|v| v == "0");
+    let Some(gate) = gate.filter(|_| open) else {
+        if let Some(e) = state.entity.take() {
+            commands.entity(e).despawn();
+        }
+        *state = PreviewCover::default();
+        return;
+    };
+    if state.opened && state.entity.is_none() {
+        return;
+    }
+    let now = real.elapsed_secs_f64();
+    let roots = body.as_deref().map_or_else(Vec::new, |b| b.roots());
+    // The global gate is not proof of asset upload: require a body and fresh samples
+    // and restart quiet settling if the body is replaced during this initial wait.
+    state.wait.sample(gate.frames(), gate.busy().max(u32::from(roots.is_empty())), gate.asked());
+    if !state.opened {
+        state.opened = true;
+        state.roots = roots;
+        state.wait.changed();
+        state.wait.request(now);
+        // Under CreatorRoot (z=30), non-interactive; the UI and the 3D view still render.
+        state.entity = Some(commands.spawn((
+            Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() },
+            BackgroundColor(Color::BLACK),
+            GlobalZIndex(29),
+            bevy::picking::Pickable::IGNORE,
+            Name::new("Legacy creator preview cover"),
+        )).id());
+        return;
+    }
+    if state.roots != roots {
+        state.roots = roots;
+        state.wait.changed();
+    }
+    if let Some(done) = state.wait.poll(now) {
+        if let Some(e) = state.entity.take() {
+            commands.entity(e).despawn();
+        }
+        info!("PERF-009 initial preview cover: waited={:.3}s pending={} capped={}", done.waited, done.pending, done.capped);
     }
 }
 
