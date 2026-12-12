@@ -425,6 +425,13 @@ jobs:
             "$RUSTC_WRAPPER" --show-stats --stats-format json > ../legacy-diagnostics/sccache-stats-after-shader.json || true
           fi
           cp target/cargo-timings/cargo-timing.html ../legacy-diagnostics/shader-timing.html
+          # E015+ production material specialization (older source SHAs may not have it).
+          if grep -q '^fn legacy_unlit_transparent_no_fade_compiles_to_spirv()' nvf-shader-tests/tests/ambient_occlusion_lighting.rs; then
+            { time cargo test --release --locked -p nvf-shader-tests --test ambient_occlusion_lighting --features legacy-gl-depth -j 4 --timings legacy_unlit_transparent_no_fade_compiles_to_spirv -- --exact; } 2>&1 | tee ../legacy-diagnostics/legacy-unlit-shader-tests.log
+            cp target/cargo-timings/cargo-timing.html ../legacy-diagnostics/legacy-unlit-shader-timing.html
+          else
+            echo 'SKIP: production Legacy specialization fixture absent in historical source' | tee ../legacy-diagnostics/legacy-unlit-shader-tests.log
+          fi
           git diff --exit-code -- Cargo.lock ../Cargo.lock
 
       - name: Build only nvforever with GLES and Vulkan
