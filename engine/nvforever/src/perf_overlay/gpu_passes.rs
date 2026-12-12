@@ -163,21 +163,22 @@ impl PassWindow {
     }
 
     /// Rank expensive single-call/single-instance runs by their conditional mean,
-    /// retaining one entry per main entity. Multi-instance batches cannot identify
+    /// retaining one entry per main entity and camera. Multi-instance batches cannot identify
     /// individual contributors from a single timing, so do not attribute them.
-    pub(super) fn hot_entities(&self) -> Vec<(u64, f64, usize)> {
+    pub(super) fn hot_entities(&self) -> Vec<(u64, u64, f64, usize)> {
         let mut candidates: Vec<_> = self.transparent_runs.iter().filter_map(|(name, stats)| {
             let field = |key: &str| name.split_whitespace().find_map(|s| s.strip_prefix(key));
             if field("calls=") != Some("1") || field("instances=") != Some("1") {
                 return None;
             }
             let bits = field("main_bits=")?.parse::<u64>().ok()?;
+            let view = field("view_bits=")?.parse::<u64>().ok()?;
             let mean = stats.mean()?;
-            (mean >= 5.0).then_some((bits, mean, stats.n))
+            (mean >= 5.0).then_some((bits, view, mean, stats.n))
         }).collect();
-        candidates.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)).then_with(|| b.2.cmp(&a.2)));
+        candidates.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)).then_with(|| a.1.cmp(&b.1)).then_with(|| b.3.cmp(&a.3)));
         let mut seen = BTreeSet::new();
-        candidates.retain(|(bits, _, _)| seen.insert(*bits));
+        candidates.retain(|(bits, view, _, _)| seen.insert((*bits, *view)));
         candidates.truncate(8);
         candidates
     }
@@ -201,13 +202,13 @@ mod tests {
     fn hot_entities_are_ranked_deduplicated_and_single_instance_only() {
         let mut w = PassWindow::default();
         w.note_frame(200.0, [
-            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=0-of-5 calls=1 instances=1 main_bits=17/elapsed_gpu", 60.0),
-            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=1-of-5 calls=1 instances=1 main_bits=18/elapsed_gpu", 83.0),
-            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=2-of-5 calls=1 instances=1 main_bits=17/elapsed_gpu", 52.0),
-            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=3-of-5 calls=1 instances=2 main_bits=19/elapsed_gpu", 90.0),
-            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=4-of-5 calls=1 instances=1 main_bits=20/elapsed_gpu", 1.0),
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=0-of-5 calls=1 instances=1 main_bits=17 view_bits=42/elapsed_gpu", 60.0),
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=1-of-5 calls=1 instances=1 main_bits=18 view_bits=42/elapsed_gpu", 83.0),
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=2-of-5 calls=1 instances=1 main_bits=17 view_bits=42/elapsed_gpu", 52.0),
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=3-of-5 calls=1 instances=2 main_bits=19 view_bits=42/elapsed_gpu", 90.0),
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=4-of-5 calls=1 instances=1 main_bits=20 view_bits=42/elapsed_gpu", 1.0),
         ]);
-        assert_eq!(w.hot_entities(), vec![(18, 83.0, 1), (17, 60.0, 1)]);
+        assert_eq!(w.hot_entities(), vec![(18, 42, 83.0, 1), (17, 42, 60.0, 1)]);
     }
 
     #[test]
