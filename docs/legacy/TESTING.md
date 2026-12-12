@@ -123,7 +123,7 @@ Default Legacy, no extra env needed. One target run: New Game, skip intro if con
 
 ## E018 — hardware test after CI/package PASS
 ```bash
-grep -Fx 'source_sha=639692501630c6c54afd3b975d850ecf76f4408b' manifest.txt &&
+grep -Fx 'source_sha=98fea73c5bf614b065961b19f3aa83252310de0b' manifest.txt &&
 ./run-legacy-gl.sh "$PWD/../FalloutNV"
 ```
 Same Data path as usual (adjust if needed), 1280×800 windowed Vanilla Low ru. New Game, note film/room flash, doctor dialogue, reflectron stall, initial preview and sex/slider changes, normal exit after comparable steady views. Inspect highlights/normal/emissive/color/fog and Open/Take translations. Whole unique log, compare opaque/transparent/root wall and CPU separately. Optional only if needed A/B NVF_LEGACY_CLASSIC_LIGHT=0 (classic alone), NVF_LEGACY_SKIP_ZERO_LIGHT=0, NVF_LEGACY_CREATOR_COVER=0. No forced new Wine run. Subsequent coverage Goodsprings/exterior/interiors/Strip/combat/lights/water/particles/Pip-Boy/HDR/ImageSpace. Test compiled active shader definitions and actual path, not marker alone. T0–T9 not all passed by package.
