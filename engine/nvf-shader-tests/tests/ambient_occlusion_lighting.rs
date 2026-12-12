@@ -185,4 +185,17 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
             }),
         ).expect("production opaque fragment translates to SPIR-V");
     }
+    // The independently selected classical direct-light path must compose in the actual
+    // NIF shader, including ordinary alpha-test and the observed in-shader tonemap path.
+    for extra in [vec![], vec!["MAY_DISCARD"], vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_NONE"]] {
+        let mut defs = vec!["VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG", "NVF_LEGACY_CLASSIC_LIGHT"];
+        defs.extend(extra);
+        let compiled = compiler.compile("nvf_assets/nif_material.wesl", &defs);
+        assert!(has_fn(&compiled, "nvf_legacy_classic_highlight"), "{defs:?}");
+        naga::back::spv::write_vec(
+            &compiled.module, &compiled.info, &naga::back::spv::Options::default(),
+            Some(&naga::back::spv::PipelineOptions { shader_stage: naga::ShaderStage::Fragment, entry_point: "fragment".into() }),
+        ).expect("classical direct lighting fragment translates to SPIR-V");
+    }
+
 }

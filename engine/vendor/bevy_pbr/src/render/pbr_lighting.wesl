@@ -634,6 +634,31 @@ fn specular_fix_remap(a: f32) -> f32 {
     return 1.0 - inv_a_sq * inv_a_sq;
 }
 
+// LR-005: classical direct highlight for the ordinary game-world lighting path.
+// The diffuse term is already accumulated in display space by nvf_apply_pbr_lighting.
+// Recover the authored Blinn exponent from nif_spawn::gloss_roughness (r^4=2/(n+2)).
+// Peak normalization is an engineering starting point, not measured original parity.
+@if(NVF_LEGACY_CLASSIC_LIGHT && !NVF_PHYSICAL_PBR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY && !STANDARD_MATERIAL_DIFFUSE_TRANSMISSION && !STANDARD_MATERIAL_SPECULAR_TRANSMISSION && !LIGHT_TEXTURES && !ATMOSPHERE)
+fn nvf_legacy_classic_highlight(input: ptr<function, LightingInput>, L: vec3<f32>, colour: vec3<f32>, attenuation: f32) -> vec3<f32> {
+    let F0 = mix((*input).F0_dielectric, (*input).F0_metallic, (*input).metallic);
+    let N = (*input).layers[LAYER_BASE].N;
+    let ndotl = saturate(dot(N, L));
+    if ndotl == 0.0 || all(F0 == vec3(0.0)) || attenuation <= 0.0 {
+        return vec3(0.0);
+    }
+    let h = L + (*input).V;
+    let h2 = dot(h, h);
+    let ndoth = saturate(dot(N, h * inverseSqrt(max(h2, 1e-8))));
+    let r = (*input).layers[LAYER_BASE].perceptual_roughness;
+    let r2 = r * r;
+    let exponent = clamp(2.0 / max(r2 * r2, 1e-5) - 2.0, 0.0, 512.0);
+    let lobe = pow(ndoth, max(exponent, 0.0001)) * ((exponent + 2.0) / (8.0 * PI));
+    // Same conversion as the display-lighting hook; no GGX/Smith/Fresnel/multiscatter.
+    let k = max(view_bindings::view.exposure / PI, 1e-8);
+    let linear_colour = pow(max(colour * k, vec3(0.0)), vec3(2.2)) / k;
+    return F0 * (lobe * ndotl * attenuation) * linear_colour;
+}
+
 fn point_light(
     light_id: u32,
     input: ptr<function, LightingInput>,
@@ -650,8 +675,12 @@ fn point_light(
     let light_to_frag = (*light).position_radius.xyz - P;
     let L = normalize(light_to_frag);
     let distance_square = dot(light_to_frag, light_to_frag);
-    let distance = sqrt(distance_square);
     let rangeAttenuation = getDistanceAttenuation(distance_square, (*light).color_inverse_square_range.w);
+    @if(NVF_LEGACY_CLASSIC_LIGHT && !NVF_PHYSICAL_PBR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY && !STANDARD_MATERIAL_DIFFUSE_TRANSMISSION && !STANDARD_MATERIAL_SPECULAR_TRANSMISSION && !LIGHT_TEXTURES && !ATMOSPHERE)
+    if view_bindings::lights.ambient_color.a < 0.0 && (*light).position_radius.w == 0.0 {
+        return nvf_legacy_classic_highlight(input, L, (*light).color_inverse_square_range.rgb, rangeAttenuation);
+    }
+    let distance = sqrt(distance_square);
 
     // Base layer
 
@@ -858,6 +887,10 @@ fn directional_light(
     let light = &view_bindings::lights.directional_lights[light_id];
 
     let L = (*light).direction_to_light.xyz;
+    @if(NVF_LEGACY_CLASSIC_LIGHT && !NVF_PHYSICAL_PBR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY && !STANDARD_MATERIAL_DIFFUSE_TRANSMISSION && !STANDARD_MATERIAL_SPECULAR_TRANSMISSION && !LIGHT_TEXTURES && !ATMOSPHERE)
+    if view_bindings::lights.ambient_color.a < 0.0 {
+        return nvf_legacy_classic_highlight(input, L, (*light).color.rgb, 1.0);
+    }
     var derived_input = derive_lighting_input(N, V, L);
 
     var diffuse = vec3(0.0);

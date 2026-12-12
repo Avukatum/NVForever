@@ -1229,6 +1229,25 @@ impl MaterialExtension for NifSurface {
                 REPORTED.call_once(|| info!("LR-005: NVF_LEGACY_SKIP_ZERO_LIGHT selected for ordinary opaque NIF main passes"));
             }
         }
+        // LR-005 stage 1: a distinct classical highlight family for ordinary lit
+        // NIF opaque/cutout geometry; retain shared material sampling and view ABI.
+        // Authored/advanced materials and all special paths remain on the existing shader.
+        if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
+            && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"))
+            && (blend == MeshPipelineKey::BLEND_OPAQUE || blend == MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE)
+            && !std::env::var("NVF_LEGACY_CLASSIC_LIGHT").is_ok_and(|v| v == "0")
+            && view_defs.is_empty() && physical_def.is_empty() && reflect_def.is_empty()
+            && metal_def.is_empty() && mask_def.is_empty()
+            && !(surface.first_person || surface.shade_light || surface.facegen || surface.skin
+                || surface.eye || surface.hair || surface.outfit || surface.foliage || surface.decal
+                || surface.refract || surface.terrain_layer || surface.pipboy_screen || surface.add_linear)
+        {
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push("NVF_LEGACY_CLASSIC_LIGHT".into());
+                static REPORTED: std::sync::Once = std::sync::Once::new();
+                REPORTED.call_once(|| info!("LR-005: NVF_LEGACY_CLASSIC_LIGHT selected for ordinary opaque/cutout NIF"));
+            }
+        }
         if skin_split_applies(crate::authored::screen_sss_enabled(), descriptor, key.mesh_key, &key.bind_group_data, view_defs.is_empty()) {
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 push_shader_def_once(&mut fragment.shader_defs, &ShaderDefVal::from(crate::authored::SKIN_SPLIT_DEF));
