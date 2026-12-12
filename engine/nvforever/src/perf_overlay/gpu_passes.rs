@@ -42,6 +42,8 @@ pub(super) struct PassWindow {
     nested: BTreeMap<String, Stats>,
     transparent_runs: BTreeMap<String, Stats>,
     transparent_coarse: BTreeMap<String, Stats>,
+    transparent_partition: Stats,
+    transparent_parent_matched: Stats,
 }
 
 impl PassWindow {
@@ -58,6 +60,8 @@ impl PassWindow {
             self.lag.add(lag_ms);
         }
         let mut root_sum = None;
+        let mut transparent_sum = None;
+        let mut transparent_parent = None;
         for (path, ms) in values {
             if path == "render/zz:invalid_timestamp_pairs" {
                 if ms.is_finite() && ms >= 0.0 { self.rejected_pairs = self.rejected_pairs.saturating_add(ms as u64); }
@@ -84,6 +88,14 @@ impl PassWindow {
             if name.is_empty() || name.starts_with("enc:") || name.starts_with("zz:") {
                 continue;
             }
+            if name == "main_transparent_pass_3d" {
+                transparent_parent = Some(ms);
+            }
+            if name.starts_with("main_transparent_pass_3d/legacy-run ")
+                || name.starts_with("main_transparent_pass_3d/legacy-coarse ")
+            {
+                *transparent_sum.get_or_insert(0.0) += ms;
+            }
             let group = if name.starts_with("main_transparent_pass_3d/legacy-run ") {
                 &mut self.transparent_runs
             } else if name.starts_with("main_transparent_pass_3d/legacy-coarse ") {
@@ -102,6 +114,10 @@ impl PassWindow {
                 stats.add(ms);
                 group.insert(name.to_owned(), stats);
             }
+        }
+        if let (Some(partition), Some(parent)) = (transparent_sum, transparent_parent) {
+            self.transparent_partition.add(partition);
+            self.transparent_parent_matched.add(parent);
         }
         if let Some(total) = root_sum {
             self.root_sum.add(total);
@@ -148,9 +164,10 @@ impl PassWindow {
 
     pub(super) fn report(&self, seconds: f64) -> String {
         format!(
-            "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} rejected_gpu_wall={} rejected_timestamp_pairs={} | roots [{}] | nested (not added) [{}] | transparent coverage [{}] | transparent detailed (not added) [{}] | transparent coarse (not added) [{}]",
+            "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} rejected_gpu_wall={} rejected_timestamp_pairs={} | roots [{}] | nested (not added) [{}] | transparent matched_parent={} partition_sum={} | transparent coverage [{}] | transparent detailed (not added) [{}] | transparent coarse (not added) [{}]",
             self.imported, self.root_sum.n, self.lag.describe(), self.root_sum.describe(),
             self.wall.describe(), self.rejected_wall.describe(), self.rejected_pairs, Self::ranked(&self.roots, 12), Self::ranked(&self.nested, 8),
+            self.transparent_parent_matched.describe(), self.transparent_partition.describe(),
             self.transparent_coverage(), Self::ranked(&self.transparent_runs, 32), Self::ranked(&self.transparent_coarse, 8),
         )
     }
@@ -234,6 +251,9 @@ mod tests {
         ]);
         assert_eq!(w.root_sum.mean(), Some(150.0));
         assert_eq!(w.transparent_runs.len(), 3);
+        assert_eq!(w.transparent_partition.mean(), Some(76.0));
+        assert_eq!(w.transparent_parent_matched.mean(), Some(150.0));
+        assert_eq!(w.transparent_partition.n, 2);
         assert_eq!(w.transparent_coarse.len(), 1);
         assert!(w.nested.is_empty());
         assert!(w.report(5.0).contains("v=5v1 2/3 run-indices"));
