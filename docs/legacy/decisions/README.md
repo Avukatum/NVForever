@@ -5,3 +5,5 @@
 - [ADR-001 — организация разработки](0001-project-workflow.md)
 - [ADR-002 — сборочная инфраструктура](0002-build-infrastructure.md)
 - [ADR-003 — raw depth translation](0003-raw-depth.md)
+
+- [ADR-004 — Legacy performance measurement and covered intro](0004-legacy-perf.md)

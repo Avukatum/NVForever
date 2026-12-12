@@ -26,3 +26,6 @@
 E005 CLI `--quality low` использует штатный preset после stored settings, явные CLI switches имеют приоритет, Vanilla отдельный look. Handoff не переносит одноразовый preset. E006 удалена лишняя диагностика Low по решению владельца; E007 actual Low подтверждён. Launcher и сборка — BUILD/TESTING, не дублировать команды здесь.
 
 Источники исследования GL: архивный TECHNICAL и ADR-003, [UPSTREAM_ISSUES](UPSTREAM_ISSUES.md). Не заимствовать патчи иных версий Bevy вслепую; сохранить clean-room.
+
+## E009: производительность (PERF-002/003/004)
+[код] `menu_view.rs`: existing MenuHeld/MenuUiCamera + Last hold/First release, actual Gl, Intro::is_playing && !playing_script_film; `NVF_LEGACY_INTRO_3D=1` возвращает прежний путь. Не трогает Vulkan по умолчанию, PlayBink, декодер, ввод, audio, graphics preset. Возможен перенос shader warmup на первый видимый кадр; не обещать снижение затрат CPU всех систем. `perf_overlay/mod.rs` startup override SPLIT/LOADED только при явном NVF_LEGACY_PERF_DETAIL=1/0, без переменной штатный INI. Launcher: 5 s periodic log, source_sha/source_selection, RUST_LOG override. Отмена: env overrides либо обычный revert соответствующих двух коммитов; старый E008 SHA достижим. См. [ADR-004](decisions/0004-legacy-perf.md). Runtime pending.

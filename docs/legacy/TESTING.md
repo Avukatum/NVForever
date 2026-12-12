@@ -1,6 +1,17 @@
 # Тестирование и приёмка
 
-## Текущий аппаратный тест
+## E009 — текущий аппаратный тест
+После CI PASS распаковать отдельно, в каталоге с executable, launcher и manifest:
+```bash
+grep -Fx 'source_sha=dfc55019582d319e9bfd64d6fe9482c4ad6f0752' manifest.txt &&
+sha256sum -c SHA256SUMS.txt &&
+./run-legacy-gl.sh "$PWD/../FalloutNV"
+```
+Если игра не соседняя, заменить последний путь фактическим корнем игры или Data. Один обычный запуск: дождаться меню, New Game, смотреть ролик (звук/плавность/letterbox), затем пропустить либо дождаться конца. Записать время от skip/end до видимой сцены, после стабилизации 30–60 s в доме (одинаковый ракурс/разрешение), отдельно 30 s поворотов/движения при доступном управлении; наблюдать графические дефекты, FPS, загрузку. Приложить colocated log и наблюдения. В логе source_sha, periodic `fps counter:`, SPLIT main/render/wait/GPU если доступно, LOADED; периоды перехода не смешивать со steady scene. CPU/GPU spans overlap; не складывать; `Not available` не ноль. GPU usage и GPU timestamp — разные величины.
+
+Дополнительный A/B только если нужен после анализа первого лога: тот же бинарник, настройки/профиль, одинаковая длительность intro и ракурс; `NVF_LEGACY_INTRO_3D=1 ./run-legacy-gl.sh "$PWD/../FalloutNV"` возвращает hidden 3D в intro. Учитывать порядок запусков и cold/warm shader cache; сравнить повторно при необходимости, не выдавать эффект холодного старта за патч. `NVF_LEGACY_PERF_DETAIL=0` отключает диагностические SPLIT/LOADED rows в начале, для оценки overhead; `NVF_FPS_LOG=0` отключает periodic overlay log. `RUST_LOG='info,bevy_render=debug,wgpu_core=debug,wgpu_hal=debug'` возвращает подробную диагностику, в т.ч. GLSL, только при проблемах, не baseline. Не использовать `--log-frame-times` для baseline: меняет display sync. При необходимости отдельный запуск `NVF_PLAY_TEST_SAMPLE=5` для census/physics/mesh alloc; frame telemetry aid максимум 60 s со старта, не по умолчанию. WineD3D сравнивать в той же сцене/разрешении, сходных графических параметрах и с контролем warmup; не требовать немедленного отдельного теста. Enhanced и Vulkan — последующие проверки, не менять preset сейчас.
+
+## E008 — исторический аппаратный тест
 Владелец скачивает именно E008 rebuild из [STATUS](STATUS.md), распаковывает отдельно. Из доступного для записи каталога с executable, launcher и manifest:
 ```bash
 grep -Fx 'source_sha=4597ee869faeea94d4922a53b3b8648ba7278fe1' manifest.txt &&
