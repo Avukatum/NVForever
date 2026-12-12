@@ -256,6 +256,9 @@ jobs:
           SCCACHE_DIR: ${{ runner.temp }}/legacy-sccache
           SCCACHE_CACHE_SIZE: "3G"
           SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+          SCCACHE_IDLE_TIMEOUT: "0"
+          SCCACHE_ERROR_LOG: ${{ github.workspace }}/legacy-diagnostics/sccache-server.log
+          SCCACHE_LOG: "sccache::server=info"
         run: |
           set -euo pipefail
           version=v0.21.0
@@ -290,12 +293,16 @@ jobs:
           SCCACHE_DIR: ${{ runner.temp }}/legacy-sccache
           SCCACHE_CACHE_SIZE: "3G"
           SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+          SCCACHE_IDLE_TIMEOUT: "0"
+          SCCACHE_ERROR_LOG: ${{ github.workspace }}/legacy-diagnostics/sccache-server.log
+          SCCACHE_LOG: "sccache::server=info"
           WRAPPER: ${{ steps.compiler_cache_setup.outputs.wrapper }}
         run: |
           set -euo pipefail
           "$WRAPPER" --start-server
           "$WRAPPER" "$(rustup which rustc)" -vV
           "$WRAPPER" --zero-stats
+          ps -C sccache -o pid,etimes,rss,args | tee legacy-diagnostics/sccache-process-start.txt || true
           echo "wrapper=$WRAPPER" >> "$GITHUB_OUTPUT"
 
       - name: Record compiler cache mode
@@ -307,6 +314,7 @@ jobs:
           set -euo pipefail
           if [[ -n "$WRAPPER" ]]; then
             echo "compiler_cache_active=true"
+            echo "compiler_cache_idle_timeout=0"
           else
             echo "compiler_cache_active=false"
           fi | tee -a legacy-diagnostics/manifest.txt
@@ -393,10 +401,17 @@ jobs:
           SCCACHE_DIR: ${{ runner.temp }}/legacy-sccache
           SCCACHE_CACHE_SIZE: "3G"
           SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+          SCCACHE_IDLE_TIMEOUT: "0"
+          SCCACHE_ERROR_LOG: ${{ github.workspace }}/legacy-diagnostics/sccache-server.log
+          SCCACHE_LOG: "sccache::server=info"
         run: |
           set -euo pipefail
           glslangValidator --version | tee ../legacy-diagnostics/glslang-version.txt
           { time cargo test --release --locked -p nvf-shader-tests --test legacy_gl_depth --features legacy-gl-depth -j 4 --timings; } 2>&1 | tee ../legacy-diagnostics/gl009-shader-tests.log
+          if [[ -n "$RUSTC_WRAPPER" ]]; then
+            ps -C sccache -o pid,etimes,rss,args > ../legacy-diagnostics/sccache-process-after-shader.txt || true
+            "$RUSTC_WRAPPER" --show-stats --stats-format json > ../legacy-diagnostics/sccache-stats-after-shader.json || true
+          fi
           cp target/cargo-timings/cargo-timing.html ../legacy-diagnostics/shader-timing.html
           git diff --exit-code -- Cargo.lock ../Cargo.lock
 
@@ -408,8 +423,20 @@ jobs:
           SCCACHE_DIR: ${{ runner.temp }}/legacy-sccache
           SCCACHE_CACHE_SIZE: "3G"
           SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+          SCCACHE_IDLE_TIMEOUT: "0"
+          SCCACHE_ERROR_LOG: ${{ github.workspace }}/legacy-diagnostics/sccache-server.log
+          SCCACHE_LOG: "sccache::server=info"
         run: |
           set -euo pipefail
+          if [[ -n "$RUSTC_WRAPPER" ]]; then
+            {
+              date -u
+              ps -C sccache -o pid,etimes,rss,args || true
+              for f in /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.peak; do
+                if [[ -r "$f" ]]; then echo "$f"; cat "$f"; fi
+              done
+            } > ../legacy-diagnostics/sccache-before-build.txt
+          fi
           { time cargo build --release --locked -p nvforever --features wgpu/gles -j 4 --timings; } 2>&1 | tee ../legacy-diagnostics/build-gl.log
           cp target/cargo-timings/cargo-timing.html ../legacy-diagnostics/build-timing.html
           git diff --exit-code -- Cargo.lock ../Cargo.lock
@@ -510,9 +537,24 @@ jobs:
           SCCACHE_DIR: ${{ runner.temp }}/legacy-sccache
           SCCACHE_CACHE_SIZE: "3G"
           SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+          SCCACHE_IDLE_TIMEOUT: "0"
+          SCCACHE_ERROR_LOG: ${{ github.workspace }}/legacy-diagnostics/sccache-server.log
+          SCCACHE_LOG: "sccache::server=info"
         run: |
           set -euo pipefail
           mkdir -p legacy-diagnostics
+          {
+            date -u
+            ps -C sccache -o pid,etimes,rss,args || true
+            for f in /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.peak; do
+              if [[ -r "$f" ]]; then echo "$f"; cat "$f"; fi
+            done
+            if grep -F 'compiling locally instead' legacy-diagnostics/build-gl.log legacy-diagnostics/gl009-shader-tests.log 2>/dev/null; then
+              echo "sccache_fallback_observed=true"
+            else
+              echo "sccache_fallback_observed=false"
+            fi
+          } | tee legacy-diagnostics/sccache-after-build.txt
           "$WRAPPER" --show-stats | tee legacy-diagnostics/sccache-stats.txt
           "$WRAPPER" --show-stats --stats-format json > legacy-diagnostics/sccache-stats.json
           du -sh "$SCCACHE_DIR" | tee legacy-diagnostics/sccache-disk.txt
