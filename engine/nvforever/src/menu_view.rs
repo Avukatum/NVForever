@@ -15,7 +15,8 @@
 //! so the menu holds them all [design]. Cameras that were already off (the Pip-Boy's, the
 //! terminal's) are left as they are.
 //!
-//! Legacy GL also holds the view under the opaque New Game intro (not scripted films).
+//! Legacy GL also holds the view from the New Game request through the opaque intro
+//! (not scripted films), including the frame before the intro consumes the request.
 //! `NVF_LEGACY_INTRO_3D=1` restores the old intro path for A/B tests.
 //! Log: `main menu: 3D view off`, `intro: 3D view off`, `main menu: 3D view on again`.
 
@@ -38,8 +39,8 @@ pub fn holds_view(menu: Option<&nvf_play::main_menu::MainMenu>) -> bool {
 
 /// Legacy GL only: the New Game film has an opaque fullscreen UI root.
 // Scripted films keep their original path; they can be requested during play.
-fn intro_cover(gl: bool, playing: bool, scripted: bool, keep_3d: bool) -> bool {
-    gl && playing && !scripted && !keep_3d
+fn intro_cover(gl: bool, pending_or_playing: bool, scripted: bool, keep_3d: bool) -> bool {
+    gl && pending_or_playing && !scripted && !keep_3d
 }
 
 fn holds_covered_view(
@@ -50,7 +51,7 @@ fn holds_covered_view(
     holds_view(menu) || intro.is_some_and(|film| {
         intro_cover(
             adapter.is_some_and(|a| a.backend == wgpu::Backend::Gl),
-            film.is_playing(),
+            film.is_playing() || film.new_game_pending(),
             film.playing_script_film(),
             std::env::var("NVF_LEGACY_INTRO_3D").is_ok_and(|v| v == "1"),
         )

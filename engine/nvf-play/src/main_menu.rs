@@ -701,7 +701,7 @@ fn choose(
     mut request: ResMut<PageRequest>,
     entries: Query<(&PointerState, &EntryNode), Changed<PointerState>>,
     mut loads: MessageWriter<crate::save::LoadRequest>,
-    mut intro: MessageWriter<crate::intro::PlayIntro>,
+    (mut intro, mut intro_state): (MessageWriter<crate::intro::PlayIntro>, Option<ResMut<crate::intro::Intro>>),
     mut exit: MessageWriter<AppExit>,
     mut commands: Commands,
     roots: Query<Entity, With<MenuRoot>>,
@@ -819,6 +819,9 @@ fn choose(
             menu.open = false;
             for r in &roots {
                 commands.entity(r).despawn();
+            }
+            if let Some(state) = intro_state.as_deref_mut() {
+                state.request_new_game();
             }
             intro.write(crate::intro::PlayIntro);
             info!("main menu: closed, the intro film plays");

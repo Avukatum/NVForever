@@ -687,7 +687,13 @@ pub(crate) fn update_grade(
     // A new game shows nothing of the world before its opening runs: until the scripts
     // have started the screen is white, as the opening's first modifier then holds it
     // [engineering choice: the script data loads while the room is already drawn].
-    if new_game.is_some() && script.as_deref().is_some_and(|s| s.rt.is_none() && s.off.is_none()) {
+    if new_game.is_some() && script.as_deref().is_some_and(|s| {
+        s.off.is_none() && (s.rt.is_none() ||
+            (bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
+                && s.rt.as_ref().is_some_and(|rt| !rt.ticked && !rt.restored_from_save)))
+    }) {
+        // PLAY-002: a constructed runtime is not evidence that the opening has run.
+        // Preserve the existing white opening cover until the first actual script tick.
         effect.fade = [1.0; 4];
     }
     // Sleeping fades the world to black under the menu (`nvf_play::wait`), and the dead

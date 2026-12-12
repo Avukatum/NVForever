@@ -161,6 +161,8 @@ pub struct Intro {
     film: Option<String>,
     /// The intro film has been shown (played or skipped) in this run.
     intro_shown: bool,
+    /// A New Game request has closed the menu but the intro system has not consumed it.
+    new_game_pending: bool,
     // PLAY-002 temporary trace: at most twelve snapshots after the real New Game film.
     handoff_trace_frames: u8,
     /// Scripted films are played (not in an unattended run without `NVF_PLAY_TEST_FILMS`).
@@ -168,6 +170,14 @@ pub struct Intro {
 }
 
 impl Intro {
+    pub(crate) fn request_new_game(&mut self) {
+        self.new_game_pending = true;
+    }
+
+    pub fn new_game_pending(&self) -> bool {
+        self.new_game_pending
+    }
+
     pub fn frame_ready(&self) -> bool {
         self.playing.as_ref().is_some_and(|p| p.frame_uploaded)
     }
@@ -363,6 +373,7 @@ fn start(mut asked: MessageReader<PlayIntro>, mut intro: ResMut<Intro>, mut paus
             Some(f) => info!("intro: not built in (cargo feature intro-video); {f} is not played"),
             None => info!("intro: none ({} is empty)", crate::game_start::INTRO_KEY),
         }
+        intro.new_game_pending = false;
         intro.intro_shown = true;
         begin_game(&mut paused, &mut next);
     }
@@ -403,6 +414,7 @@ fn start(
         return;
     }
     let (film, opened) = if asked.read().last().is_some() {
+        intro.new_game_pending = false;
         intro.intro_shown = true;
         let Some(file) = intro.film.clone() else {
             info!("intro: none ({} is empty)", crate::game_start::INTRO_KEY);
