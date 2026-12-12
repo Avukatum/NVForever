@@ -9,9 +9,10 @@ on:
         type: string
         required: true
       source_sha:
-        description: 'Exact 40-character source commit SHA on legacy-opengl'
+        description: 'Optional: exact 40-character source SHA for rebuilding; blank = latest legacy-opengl'
         type: string
-        required: true
+        required: false
+        default: ''
       use_cache:
         description: 'Restore/save Rust dependency build cache'
         type: boolean
@@ -34,7 +35,7 @@ env:
   CARGO_TERM_COLOR: never
   NVF_REPORTS: "0"
   LEGACY_BASE: 558acf9faadf0f5871709b6a565160ca96e4a5bc
-  LEGACY_SOURCE: ${{ inputs.source_sha }}
+  LEGACY_SOURCE_REQUEST: ${{ inputs.source_sha }}
   LEGACY_EXPERIMENT: ${{ inputs.experiment }}
   CARGO_INCREMENTAL: "0"
 
@@ -44,13 +45,26 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - name: Validate manual inputs
+      - name: Validate inputs and resolve exact source SHA
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$LEGACY_EXPERIMENT" =~ ^E[0-9]{3,}$ ]]
-          [[ "$LEGACY_SOURCE" =~ ^[0-9a-f]{40}$ ]]
-          echo "LEGACY_EXPERIMENT_LOWER=${LEGACY_EXPERIMENT,,}" >> "$GITHUB_ENV"
+          source_sha="$LEGACY_SOURCE_REQUEST"
+          source_selection=explicit
+          if [[ -z "$source_sha" ]]; then
+            source_selection=legacy-opengl-head
+            source_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/legacy-opengl" --jq '.object.sha')"
+          fi
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+          printf 'Resolved source SHA: %s (%s)\n' "$source_sha" "$source_selection"
+          {
+            echo "LEGACY_EXPERIMENT_LOWER=${LEGACY_EXPERIMENT,,}"
+            echo "LEGACY_SOURCE=$source_sha"
+            echo "LEGACY_SOURCE_SELECTION=$source_selection"
+          } >> "$GITHUB_ENV"
 
       - name: Checkout the exact experiment source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -68,6 +82,7 @@ jobs:
           {
             echo "experiment=$LEGACY_EXPERIMENT"
             echo "source_sha=$(git rev-parse HEAD)"
+            echo "source_selection=$LEGACY_SOURCE_SELECTION"
             echo "upstream_base=$LEGACY_BASE"
             echo "source_url=https://github.com/Avukatum/NVForever/tree/$LEGACY_SOURCE"
             echo "workflow_sha=$GITHUB_SHA"
