@@ -2,7 +2,7 @@
 //! Root spans, nested spans and the frame wall span are separate; never add them together.
 //! The existing recorder already sums multiple occurrences of the same path in a frame.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 struct Stats {
@@ -40,6 +40,8 @@ pub(super) struct PassWindow {
     rejected_pairs: u64,
     roots: BTreeMap<String, Stats>,
     nested: BTreeMap<String, Stats>,
+    transparent_runs: BTreeMap<String, Stats>,
+    transparent_coarse: BTreeMap<String, Stats>,
 }
 
 impl PassWindow {
@@ -82,7 +84,11 @@ impl PassWindow {
             if name.is_empty() || name.starts_with("enc:") || name.starts_with("zz:") {
                 continue;
             }
-            let group = if name.contains('/') {
+            let group = if name.starts_with("main_transparent_pass_3d/legacy-run ") {
+                &mut self.transparent_runs
+            } else if name.starts_with("main_transparent_pass_3d/legacy-coarse ") {
+                &mut self.transparent_coarse
+            } else if name.contains('/') {
                 &mut self.nested
             } else {
                 *root_sum.get_or_insert(0.0) += ms;
@@ -116,11 +122,36 @@ impl PassWindow {
         format!("{} of {}: {}", lines.len(), ranked.len(), lines.join(", "))
     }
 
+    // Coverage counts only valid imported detailed GPU timings, not planned spans
+    // or coarse timings. Indices describe each frame's sorted run sequence:
+    // moving views/objects may change its membership even if total count is equal.
+    fn transparent_coverage(&self) -> String {
+        let mut views = BTreeMap::<(&str, usize), BTreeSet<usize>>::new();
+        for path in self.transparent_runs.keys() {
+            let Some(label) = path.strip_prefix("main_transparent_pass_3d/legacy-run ") else { continue };
+            let mut fields = label.split_whitespace();
+            let Some(view) = fields.next().and_then(|v| v.strip_prefix("v=")) else { continue };
+            let Some((index, count)) = fields.next().and_then(|r| r.strip_prefix("r=")).and_then(|r| r.split_once("-of-")) else { continue };
+            let (Ok(index), Ok(count)) = (index.parse::<usize>(), count.parse::<usize>()) else { continue };
+            if index < count {
+                views.entry((view, count)).or_default().insert(index);
+            }
+        }
+        if views.is_empty() {
+            return "unavailable".into();
+        }
+        let lines: Vec<_> = views.iter().take(8).map(|((view, count), indices)| {
+            format!("v={view} {}/{count} run-indices", indices.len())
+        }).collect();
+        format!("{} of {} view/count combinations: {}", lines.len(), views.len(), lines.join(", "))
+    }
+
     pub(super) fn report(&self, seconds: f64) -> String {
         format!(
-            "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} rejected_gpu_wall={} rejected_timestamp_pairs={} | roots [{}] | nested (not added) [{}]",
+            "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} rejected_gpu_wall={} rejected_timestamp_pairs={} | roots [{}] | nested (not added) [{}] | transparent coverage [{}] | transparent detailed (not added) [{}] | transparent coarse (not added) [{}]",
             self.imported, self.root_sum.n, self.lag.describe(), self.root_sum.describe(),
             self.wall.describe(), self.rejected_wall.describe(), self.rejected_pairs, Self::ranked(&self.roots, 12), Self::ranked(&self.nested, 8),
+            self.transparent_coverage(), Self::ranked(&self.transparent_runs, 32), Self::ranked(&self.transparent_coarse, 8),
         )
     }
 }
@@ -185,5 +216,30 @@ mod tests {
         let report = w.report(5.0);
         assert!(report.contains("roots [12 of 20: pass19"));
         assert!(!report.contains("pass00"));
+    }
+
+    #[test]
+    fn transparent_coverage_counts_unique_valid_indices_and_separates_coarse() {
+        let mut w = PassWindow::default();
+        w.note_frame(200.0, [
+            ("render/main_transparent_pass_3d/elapsed_gpu", 150.0),
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=0-of-3 calls=2/elapsed_gpu", 1.0),
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=1-of-3 calls=1/elapsed_gpu", 3.0),
+            ("render/main_transparent_pass_3d/legacy-coarse v=5v1 r=2..3-of-3/elapsed_gpu", 146.0),
+        ]);
+        w.note_frame(200.0, [
+            ("render/main_transparent_pass_3d/elapsed_gpu", 150.0),
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=1-of-3 calls=3/elapsed_gpu", 2.0),
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=2-of-3 calls=1/elapsed_gpu", f64::NAN),
+        ]);
+        assert_eq!(w.root_sum.mean(), Some(150.0));
+        assert_eq!(w.transparent_runs.len(), 3);
+        assert_eq!(w.transparent_coarse.len(), 1);
+        assert!(w.nested.is_empty());
+        assert!(w.report(5.0).contains("v=5v1 2/3 run-indices"));
+        w.note_frame(200.0, [
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=2-of-3 calls=1/elapsed_gpu", 146.0),
+        ]);
+        assert!(w.report(5.0).contains("v=5v1 3/3 run-indices"));
     }
 }
