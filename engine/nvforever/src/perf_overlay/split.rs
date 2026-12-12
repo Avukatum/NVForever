@@ -474,18 +474,20 @@ pub(super) fn note_gpu_frame(clock: Res<SplitClock>, recorded: Option<Res<Render
     }
 }
 
+type TransparentShape = (
+    Option<&'static Mesh3d>,
+    Option<&'static MeshMaterial3d<nvf_assets::NifMaterial>>,
+    Option<&'static MeshMaterial3d<StandardMaterial>>,
+    Option<&'static GlobalTransform>,
+    Option<&'static bevy::camera::primitives::Aabb>,
+);
+
 /// E013: inspect only expensive single-instance entities from the last import
 /// window. GPU results arrive asynchronously: the lookups below describe the
 /// *current* main world, not a reconstruction of the recorded GPU frame.
 #[derive(SystemParam)]
 pub(super) struct TransparentObjects<'w, 's> {
-    shapes: Query<'w, 's, (
-        Option<&'static Mesh3d>,
-        Option<&'static MeshMaterial3d<nvf_assets::NifMaterial>>,
-        Option<&'static MeshMaterial3d<StandardMaterial>>,
-        Option<&'static GlobalTransform>,
-        Option<&'static bevy::camera::primitives::Aabb>,
-    )>,
+    shapes: Query<'w, 's, TransparentShape>,
     ancestry: Query<'w, 's, (Option<&'static Name>, Option<&'static nvf_play::RefVisual>, Option<&'static ChildOf>)>,
     cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform)>,
     meshes: Option<Res<'w, Assets<Mesh>>>,
@@ -644,18 +646,25 @@ pub(super) struct PassLog {
     window: PassWindow,
 }
 
+/// The three resources imported together by Bevy's diagnostics sync.
+#[derive(SystemParam)]
+pub(super) struct ImportedGpuPasses<'w> {
+    recorded: Option<Res<'w, RenderDiagnosticsRecorded>>,
+    store: Option<Res<'w, DiagnosticsStore>>,
+    legacy_transparent: Option<Res<'w, LegacyTransparentMeasurements>>,
+}
+
 /// Independent of the half-second SPLIT reading; never consumes its CPU accumulators
 /// or requests additional GPU timestamps. The launcher opts in, ordinary starts do not.
 pub(super) fn log_gpu_passes(
     counter: Res<super::FpsCounter>,
     clock: Res<SplitClock>,
-    recorded: Option<Res<RenderDiagnosticsRecorded>>,
-    store: Option<Res<DiagnosticsStore>>,
-    legacy_transparent: Option<Res<LegacyTransparentMeasurements>>,
+    imported_passes: ImportedGpuPasses,
     time: Res<Time<Real>>,
     mut state: Local<PassLog>,
     objects: TransparentObjects,
 ) {
+    let ImportedGpuPasses { recorded, store, legacy_transparent } = imported_passes;
     let Some(every) = super::log_every() else { return };
     if !counter.show || !counter.rows.split || !clock.0.is_on() {
         if state.generation.is_some() {
@@ -768,9 +777,7 @@ impl SplitInputs<'_> {
 mod tests {
     use super::*;
     use bevy::asset::RenderAssetUsages;
-    use bevy::mesh::Indices;
-    use bevy::asset::RenderAssetUsages;
-    use bevy::mesh::Indices;
+    use bevy::mesh::{Indices, PrimitiveTopology};
 
     #[test]
     fn gpu_frames_give_each_import_its_recording_time() {

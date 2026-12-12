@@ -968,11 +968,19 @@ fn prepare_blur(
     }
 }
 
+type BlurView = (
+    &'static ViewTarget,
+    &'static DynamicUniformIndex<ImageSpaceGrade>,
+    &'static ImageSpaceGrade,
+    &'static BlurPipelineIds,
+    Option<&'static ViewPrepassTextures>,
+);
+
 /// Smear the picture by its motion while a motion blur is on, draw photo mode's lens blur
 /// while its Blur is up, then blur it across and down while a modifier blurs or a depth of
 /// field is on (a view without a depth prepass is not blurred).
 pub(crate) fn blur_pass(
-    view: ViewQuery<(&ViewTarget, &DynamicUniformIndex<ImageSpaceGrade>, &ImageSpaceGrade, &BlurPipelineIds, Option<&ViewPrepassTextures>)>,
+    view: ViewQuery<BlurView>,
     pipelines: Res<BlurPipelines>,
     cache: Res<PipelineCache>,
     uniforms: Res<ComponentUniforms<ImageSpaceGrade>>,
