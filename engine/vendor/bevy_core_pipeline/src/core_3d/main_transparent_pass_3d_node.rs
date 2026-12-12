@@ -128,9 +128,9 @@ pub fn main_transparent_pass_3d(
                 let name = if window.detailed {
                     let (_, first) = items.get_index(start).unwrap();
                     let mut name = format!(
-                        "legacy-run v={:?} r={}-of-{} items={}..{} calls={} instances={} first={:?} pipeline-{:?} draw-{}",
+                        "legacy-run v={:?} r={}-of-{} items={}..{} calls={} instances={} first={:?} main_bits={} pipeline-{:?} draw-{}",
                         view_entity, window.runs.start, runs.len(), start, end,
-                        run.calls, run.instances, first.entity.0, first.pipeline, first.draw_function.0,
+                        run.calls, run.instances, first.entity.1.id(), first.entity.1.id().to_bits(), first.pipeline, first.draw_function.0,
                     );
                     if let Some(descriptor) = cache.try_get_render_pipeline_descriptor(first.pipeline) {
                         if let Some(label) = descriptor.label.as_deref() {
