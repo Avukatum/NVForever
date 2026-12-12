@@ -171,10 +171,10 @@ fn comparison_sampler_and_unsupported_paths_remain_explicit() {
 }
 
 
-// Compile the real WESL soft_fade helper, not a second implementation. Isolate
-// it so GLSL texture/derivative checks cannot be satisfied by other PBR paths.
+// LR-001: compose the real Modern soft-fade function with and without its
+// compile-time opt-in. The Legacy material additionally bypasses this function.
 #[test]
-fn lr001_production_intersection_specializes_depth_and_derivatives() {
+fn lr001_production_fade_has_no_depth_or_near_math_without_opt_in() {
     let mut compiler = support::Compiler::with_ambient_occlusion_hook();
     let name = "nvf_assets/lr001_intersection_fixture.wesl";
     compiler.register(name, r#"
@@ -187,16 +187,11 @@ import nvf_assets::nif_material::soft_fade;
 }
 "#.to_string());
 
-    for (mode, variant, reads_depth, derivatives) in [
-        ("advanced", None, true, true),
-        ("simple", Some("NVF_LR001_SIMPLE_INTERSECTION"), true, false),
-        ("near-only", Some("NVF_LR001_NEAR_ONLY"), false, false),
+    for (mode, def, has_fade) in [
+        ("modern", "NVF_SOFT_FADE", true),
+        ("legacy", "NVF_LEGACY_NO_FADE", false),
     ] {
-        let mut defs = vec!["NVF_SOFT_FADE", "DEPTH_PREPASS", "VIEW_PROJECTION_PERSPECTIVE"];
-        if let Some(def) = variant {
-            defs.push(def);
-        }
-        let compiled = compiler.compile(name, &defs);
+        let compiled = compiler.compile(name, &[def, "DEPTH_PREPASS", "VIEW_PROJECTION_PERSPECTIVE"]);
         spv::write_vec(
             &compiled.module, &compiled.info, &spv::Options::default(),
             Some(&spv::PipelineOptions {
@@ -219,11 +214,10 @@ import nvf_assets::nif_material::soft_fade;
                 image_load: BoundsCheckPolicy::ReadZeroSkipWrite, ..Default::default()
             },
         ).expect("intersection desktop GLSL writer").write().expect("intersection desktop GLSL");
-        assert_eq!(source.contains("texelFetch("), reads_depth, "{mode}: {source}");
-        assert_eq!(source.contains("dFdx("), derivatives, "{mode}: {source}");
-        assert_eq!(source.contains("dFdy("), derivatives, "{mode}: {source}");
-        assert_eq!(!reflection.texture_mapping.is_empty(), reads_depth, "{mode}");
-        assert!(source.contains("smoothstep("), "{mode}: near fade is retained");
+        for operation in ["texelFetch(", "dFdx(", "dFdy(", "smoothstep(", "length("] {
+            assert_eq!(source.contains(operation), has_fade, "{mode}: {operation}: {source}");
+        }
+        assert_eq!(!reflection.texture_mapping.is_empty(), has_fade, "{mode}");
         assert!(!source.contains("sampler2DShadow"), "{mode}: {source}");
         validate_glsl(&source, &format!("lr001-{mode}"));
     }

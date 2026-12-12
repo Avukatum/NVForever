@@ -1275,69 +1275,56 @@ bitflags! {
         const CLEARCOAT_NORMAL_UV      = 0x100000;
         const SPECULAR_UV              = 0x200000;
         const SPECULAR_TINT_UV         = 0x400000;
-        // LR-001: startup-only experiment; distinct keys for the base material
-        // candidates. The NIF extension must still admit its own properties and view.
-        const NVF_LR001_SIMPLE           = 0x800000;
-        const NVF_LR001_NEAR_ONLY        = 0x1000000;
+        // LR-001: the extension still decides whether this ordinary unlit
+        // transparent base can take the Legacy path.
+        const NVF_LEGACY_UNLIT_TRANSPARENT = 0x800000;
         const DEPTH_BIAS               = 0xffffffff_00000000;
     }
 }
 
 const STANDARD_MATERIAL_KEY_DEPTH_BIAS_SHIFT: u64 = 32;
 
-/// LR-001's independent intersection experiment, not a graphics-quality setting.
-/// Fixed for the process so a cached material or pipeline cannot change modes.
+/// Independent of API, Look and Quality. Direct engine runs default to Modern;
+/// the Legacy Edition launcher selects Legacy. Fixed for the process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LegacyUnlitAdditiveMode {
+pub enum NvfRenderer {
     Modern,
-    Simple,
-    NearOnly,
+    Legacy,
 }
 
-impl LegacyUnlitAdditiveMode {
+impl NvfRenderer {
     pub fn from_name(name: &str) -> Self {
         match name {
-            "simple" => Self::Simple,
-            "near-only" => Self::NearOnly,
+            "legacy" => Self::Legacy,
             _ => Self::Modern,
         }
     }
 
     pub fn candidate_key(self, material: &StandardMaterial) -> StandardMaterialKey {
-        // Add and Premultiplied share a mesh-pipeline blend key. Only the base
-        // material knows which one it actually is, and whether it is unlit.
-        if !material.unlit
-            || material.alpha_mode != AlphaMode::Add
-            || material.normal_map_texture.is_some()
-            || material.depth_map.is_some()
-            || material.diffuse_transmission != 0.0
-            || material.specular_transmission != 0.0
-            || material.clearcoat != 0.0
-            || material.anisotropy_strength != 0.0
+        // The shared mesh blend key cannot distinguish unlit/lit and Add/Premultiplied.
+        // Leave genuine screen-space transmission on its existing path.
+        if self == Self::Legacy
+            && material.unlit
+            && matches!(material.alpha_mode, AlphaMode::Add | AlphaMode::Blend | AlphaMode::Premultiplied)
+            && material.specular_transmission == 0.0
         {
-            return StandardMaterialKey::empty();
-        }
-        match self {
-            Self::Modern => StandardMaterialKey::empty(),
-            Self::Simple => StandardMaterialKey::NVF_LR001_SIMPLE,
-            Self::NearOnly => StandardMaterialKey::NVF_LR001_NEAR_ONLY,
+            StandardMaterialKey::NVF_LEGACY_UNLIT_TRANSPARENT
+        } else {
+            StandardMaterialKey::empty()
         }
     }
 }
 
-pub fn legacy_unlit_additive_mode() -> LegacyUnlitAdditiveMode {
-    static MODE: std::sync::OnceLock<LegacyUnlitAdditiveMode> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| {
-        let name = std::env::var("NVF_LEGACY_UNLIT_ADDITIVE").unwrap_or_default();
-        LegacyUnlitAdditiveMode::from_name(&name)
-    })
+pub fn nvf_renderer() -> NvfRenderer {
+    static MODE: std::sync::OnceLock<NvfRenderer> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| NvfRenderer::from_name(&std::env::var("NVF_RENDERER").unwrap_or_default()))
 }
 
 impl From<&StandardMaterial> for StandardMaterialKey {
     fn from(material: &StandardMaterial) -> Self {
         let uses_screen_space_specular_transmission =
             material.uses_screen_space_specular_transmission();
-        let mut key = legacy_unlit_additive_mode().candidate_key(material);
+        let mut key = nvf_renderer().candidate_key(material);
         key.set(
             StandardMaterialKey::CULL_FRONT,
             material.cull_mode == Some(Face::Front),
@@ -1531,15 +1518,9 @@ impl Material for StandardMaterial {
     ) -> Result<(), SpecializedMeshPipelineError> {
         if let Some(fragment) = descriptor.fragment.as_mut() {
             let shader_defs = &mut fragment.shader_defs;
-            // These are candidate markers, not effect switches. NifSurface consumes
-            // them only for a supported main-pass pipeline; other materials ignore them.
-            for (flag, name) in [
-                (StandardMaterialKey::NVF_LR001_SIMPLE, "NVF_LR001_SIMPLE_CANDIDATE"),
-                (StandardMaterialKey::NVF_LR001_NEAR_ONLY, "NVF_LR001_NEAR_ONLY_CANDIDATE"),
-            ] {
-                if key.bind_group_data.contains(flag) {
-                    shader_defs.push(name.into());
-                }
+            // Candidate marker consumed by NifSurface; other shaders ignore it.
+            if key.bind_group_data.contains(StandardMaterialKey::NVF_LEGACY_UNLIT_TRANSPARENT) {
+                shader_defs.push("NVF_LEGACY_UNLIT_CANDIDATE".into());
             }
 
             for (flags, shader_def) in [

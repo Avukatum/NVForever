@@ -85,10 +85,10 @@ import bevy_pbr::{
     render::pbr_lighting::{EnvBRDFApprox, F_AB},
     render::mesh_view_bindings::{lights, view, globals, view_transmission_texture, view_transmission_sampler, fog},
     render::mesh_view_types::FOG_MODE_ATMOSPHERIC,
-    render::view_transformations::{position_ndc_to_world, depth_ndc_to_view_z},
 };
 @if(!PREPASS_PIPELINE && BLEND_MULTIPLY && DISTANCE_FOG && NVF_PHYSICAL_PBR) import bevy_pbr::render::pbr_functions::apply_fog;
-@if(!PREPASS_PIPELINE && DEPTH_PREPASS) import bevy_pbr::prepass::utils as prepass_utils;
+@if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) import bevy_pbr::prepass::utils as prepass_utils;
+@if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) import bevy_pbr::render::view_transformations::{position_ndc_to_world, depth_ndc_to_view_z};
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::mesh_functions::get_world_from_local;
 @if(!PREPASS_PIPELINE) import nvf_assets::first_person_depth;
 @if(!PREPASS_PIPELINE) import nvf_assets::tone_input::tony_inverse_each;
@@ -203,7 +203,7 @@ import nvf_assets::nif_surface_bindings::{NifSurface, nif_surface, standard_mate
 @if(!PREPASS_PIPELINE) fn frag_coord_to_uv(fc: vec2<f32>) -> vec2<f32> {
     return (fc - view.main_pass_viewport.xy) / view.main_pass_viewport.zw;
 }
-@if(!PREPASS_PIPELINE) fn frag_coord_to_ndc(fc: vec4<f32>) -> vec3<f32> {
+@if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) fn frag_coord_to_ndc(fc: vec4<f32>) -> vec3<f32> {
     let uv = frag_coord_to_uv(fc.xy);
     return vec3(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), fc.z);
 }
@@ -422,28 +422,25 @@ fn blend_colour_scale(a: f32) -> f32 {
 // The near-camera fade of soft shapes (game units from the eye): gone within the first,
 // whole from the second [design, #5500: short enough that a first-person muzzle flash,
 // some 40 to 60 units out, keeps all of itself].
-const NEAR_FADE_GONE: f32 = 8.0;
-const NEAR_FADE_FULL: f32 = 32.0;
+@if(NVF_SOFT_FADE && !PREPASS_PIPELINE) const NEAR_FADE_GONE: f32 = 8.0;
+@if(NVF_SOFT_FADE && !PREPASS_PIPELINE) const NEAR_FADE_FULL: f32 = 32.0;
 
 @if(!PREPASS_PIPELINE) fn soft_fade(frag_coord: vec4<f32>, world_pos: vec3<f32>, distance: f32) -> f32 {
     // A first-person shape's depth as it was before it was squeezed, so the fade is
     // measured against where it is (nif_material.rs "First-person depth").
-    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS && !NVF_LR001_NEAR_ONLY) let depth = first_person_depth::unsqueeze(prepass_utils::prepass_depth(frag_coord, 0u));
-    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS && !NVF_LR001_NEAR_ONLY && !NVF_LR001_SIMPLE_INTERSECTION) let scene = position_ndc_to_world(frag_coord_to_ndc(vec4(frag_coord.xy, max(depth, 1e-7), 1.0)));
-    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS && !NVF_LR001_NEAR_ONLY && !NVF_LR001_SIMPLE_INTERSECTION) let scene_n = cross(dpdx(scene), dpdy(scene));
-    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS && !NVF_LR001_NEAR_ONLY && !NVF_LR001_SIMPLE_INTERSECTION) let own_n = cross(dpdx(world_pos), dpdy(world_pos));
-    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS && !NVF_LR001_NEAR_ONLY && !NVF_LR001_SIMPLE_INTERSECTION) let lengths = length(scene_n) * length(own_n);
-    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS && !NVF_LR001_NEAR_ONLY && !NVF_LR001_SIMPLE_INTERSECTION) let along = select(0.0, abs(dot(scene_n, own_n)) / lengths, lengths > 1e-12);
-    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS && !NVF_LR001_NEAR_ONLY) let gap = depth_ndc_to_view_z(frag_coord.z) - depth_ndc_to_view_z(max(depth, 1e-7));
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) let depth = first_person_depth::unsqueeze(prepass_utils::prepass_depth(frag_coord, 0u));
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) let scene = position_ndc_to_world(frag_coord_to_ndc(vec4(frag_coord.xy, max(depth, 1e-7), 1.0)));
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) let scene_n = cross(dpdx(scene), dpdy(scene));
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) let own_n = cross(dpdx(world_pos), dpdy(world_pos));
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) let lengths = length(scene_n) * length(own_n);
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) let along = select(0.0, abs(dot(scene_n, own_n)) / lengths, lengths > 1e-12);
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) let gap = depth_ndc_to_view_z(frag_coord.z) - depth_ndc_to_view_z(max(depth, 1e-7));
     // Near the eye too (#5500): a beam the camera runs through fades out before the near
     // plane cuts it, gone within NEAR_FADE_GONE and whole from NEAR_FADE_FULL.
     @if(!PREPASS_PIPELINE && NVF_SOFT_FADE) let near = smoothstep(NEAR_FADE_GONE, NEAR_FADE_FULL, length(world_pos - view.world_position));
-    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS && !NVF_LR001_NEAR_ONLY && !NVF_LR001_SIMPLE_INTERSECTION) let fade = mix(saturate(gap / max(distance, 1e-3)), 1.0, smoothstep(0.85, 0.95, along));
-    // LR-001 simple: retain the depth gap, sky exception and near fade, but no
-    // reconstruction of world position or screen-space normal derivatives.
-    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS && !NVF_LR001_NEAR_ONLY && NVF_LR001_SIMPLE_INTERSECTION) let fade = saturate(gap / max(distance, 1e-3));
-    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS && !NVF_LR001_NEAR_ONLY) return select(select(fade * near, near, depth <= 0.0), 1.0, distance <= 0.0);
-    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && (!DEPTH_PREPASS || NVF_LR001_NEAR_ONLY)) return select(near, 1.0, distance <= 0.0);
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) let fade = mix(saturate(gap / max(distance, 1e-3)), 1.0, smoothstep(0.85, 0.95, along));
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) return select(select(fade * near, near, depth <= 0.0), 1.0, distance <= 0.0);
+    @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && !DEPTH_PREPASS) return select(near, 1.0, distance <= 0.0);
     // A shape without a soft distance (NifSurfaceKey::soft, #2868): the fade above is 1.
     @if(!PREPASS_PIPELINE && !NVF_SOFT_FADE) return 1.0;
 }
@@ -1205,7 +1202,10 @@ fn nif_fragment(
     }
     @if(!NVF_LEGACY_FAST_FALLOFF) let angle_falloff = falloff_opacity(abs(dot(normalize(pbr_input.world_normal), pbr_input.V)), surface.falloff);
     @if(PREPASS_PIPELINE) let falloff = angle_falloff;
-    @if(!PREPASS_PIPELINE) let falloff = angle_falloff * soft_fade(in.position, pbr_input.world_position.xyz, surface.soft.x);
+    // LR-001: authored angle opacity is independent of the two artificial fades.
+    // The Legacy specialization does not call soft_fade at all.
+    @if(!PREPASS_PIPELINE && NVF_LEGACY_NO_FADE) let falloff = angle_falloff;
+    @if(!PREPASS_PIPELINE && !NVF_LEGACY_NO_FADE) let falloff = angle_falloff * soft_fade(in.position, pbr_input.world_position.xyz, surface.soft.x);
     pbr_input.material.base_color.a *= falloff;
     if pbr_input.material.base_color.a < surface.alpha_cut {
         discard;

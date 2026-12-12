@@ -957,9 +957,6 @@ pub struct NifSurfaceKey {
     /// `specialize` adds `NVF_SOFT_FADE` to its main pass, the only pipelines that read the
     /// prepass depth for it (#2868: every other opaque and cut-out pixel paid for the read).
     pub soft: bool,
-    /// LR-001: the extension has no unsupported surface properties. The base
-    /// material and view are checked separately at specialization time.
-    pub legacy_soft_eligible: bool,
     /// The window shows HDR output ([`hdr_output`]) when the material was prepared: `specialize`
     /// adds `NVF_HDR`. A live switch makes [`respecialize_on_hdr_switch`] prepare every material again.
     pub hdr: bool,
@@ -976,10 +973,6 @@ impl From<&NifSurface> for NifSurfaceKey {
 impl NifSurfaceKey {
     /// The key for `surface` with the output's HDR state given.
     fn with_hdr(surface: &NifSurface, hdr: bool) -> Self {
-        Self::with_hdr_and_mode(surface, hdr, bevy::pbr::legacy_unlit_additive_mode())
-    }
-
-    fn with_hdr_and_mode(surface: &NifSurface, hdr: bool, mode: bevy::pbr::LegacyUnlitAdditiveMode) -> Self {
         NifSurfaceKey {
             decal: surface.decal,
             refract: surface.refract,
@@ -998,95 +991,9 @@ impl NifSurfaceKey {
             hair: surface.hair,
             outfit: surface.outfit_kind > 0.5,
             soft: surface.soft.x > 0.0,
-            legacy_soft_eligible: mode != bevy::pbr::LegacyUnlitAdditiveMode::Modern && legacy_soft_eligible(surface),
             hdr,
             shadow_both_sides: surface.shadow_both_sides,
         }
-    }
-}
-
-/// Deliberately narrow first increment: only ordinary world soft effects.
-fn legacy_soft_eligible(surface: &NifSurface) -> bool {
-    surface.soft.x.is_finite()
-        && surface.soft.x > 0.0
-        && !surface.refract
-        && !surface.decal
-        && !surface.depth_write
-        && !surface.first_person
-        && !surface.add_linear
-        && !surface.pipboy_screen
-        && !surface.shade_light
-        && !surface.hard_edges
-        && !surface.skin
-        && !surface.skin_body
-        && !surface.foliage
-        && !surface.eye
-        && !surface.hair
-        && surface.outfit_kind == 0.0
-        && surface.terrain_repeat == 0.0
-        && !surface.anti_tiling
-        && surface.metal_gain == 0.0
-        && !surface.height_overlay
-        && surface.legacy.is_none()
-        && surface.blended_cutout.is_none()
-        && surface.solid_core.is_none()
-        && surface.holes == NO_HOLES
-        && surface.holes_texture.is_none()
-        && surface.facegen_offset.is_none()
-        && surface.env == Vec4::ZERO
-        && surface.env_how == Vec4::ZERO
-        && surface.env_cube.is_none()
-        && surface.env_mask.is_none()
-}
-
-/// Select one compile-time intersection variant, retaining the existing material,
-/// vertex shader, draw order, blend/depth state and all other fragment math.
-fn legacy_soft_def(
-    descriptor: &mut RenderPipelineDescriptor,
-    surface: &NifSurfaceKey,
-    mesh_key: MeshPipelineKey,
-) -> Option<&'static str> {
-    let prepass = descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"));
-    let Some(fragment) = descriptor.fragment.as_mut() else { return None };
-    let simple = ShaderDefVal::from("NVF_LR001_SIMPLE_CANDIDATE");
-    let near = ShaderDefVal::from("NVF_LR001_NEAR_ONLY_CANDIDATE");
-    let simple_requested = fragment.shader_defs.contains(&simple);
-    let near_requested = fragment.shader_defs.contains(&near);
-    fragment.shader_defs.retain(|d| *d != simple && *d != near);
-    if prepass
-        || !surface.legacy_soft_eligible
-        || surface.hdr
-        || mesh_key.msaa_samples() != 1
-        || !mesh_key.contains(MeshPipelineKey::DEPTH_PREPASS)
-        || mesh_key.intersection(MeshPipelineKey::VIEW_PROJECTION_RESERVED_BITS) != MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE
-        || mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS) != MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA
-        || mesh_key.contains(MeshPipelineKey::OIT_ENABLED)
-        || fragment.shader_defs.contains(&ShaderDefVal::from("OIT_ENABLED"))
-    {
-        return None;
-    }
-    let def = match (simple_requested, near_requested) {
-        (true, false) => "NVF_LR001_SIMPLE_INTERSECTION",
-        (false, true) => "NVF_LR001_NEAR_ONLY",
-        _ => return None,
-    };
-    fragment.shader_defs.push(def.into());
-    Some(def)
-}
-
-fn report_legacy_soft_route(mode: bevy::pbr::LegacyUnlitAdditiveMode, selected: Option<&str>, soft: bool) {
-    use bevy::pbr::LegacyUnlitAdditiveMode;
-    if mode == LegacyUnlitAdditiveMode::Modern {
-        return;
-    }
-    static SELECTED: std::sync::Once = std::sync::Once::new();
-    static FALLBACK: std::sync::Once = std::sync::Once::new();
-    if let Some(def) = selected {
-        SELECTED.call_once(|| info!("LR-001 selected={def}; specialized unlit additive intersection"));
-        debug!("LR-001 pipeline selected={def}");
-    } else if soft {
-        FALLBACK.call_once(|| info!("LR-001 fallback=modern; unsupported material or view"));
-        debug!("LR-001 pipeline fallback=modern");
     }
 }
 
@@ -1099,6 +1006,46 @@ fn terrain_layer_def(descriptor: &mut RenderPipelineDescriptor) {
     }
     if let Some(fragment) = descriptor.fragment.as_mut() {
         fragment.shader_defs.push("TERRAIN_LAYER".into());
+    }
+}
+
+/// LR-001 Strict Vanilla: no artificial intersection or near-camera fade for
+/// ordinary unlit transparent NIF materials. The marker comes from the actual
+/// base-material key, not a model name, quality setting, API or mesh blend guess.
+/// Preserve specialized refracting, terrain and Pip-Boy paths. All other material
+/// and view semantics (including decal bias, first-person depth, MSAA and HDR) stay.
+fn specialize_surface_fade(descriptor: &mut RenderPipelineDescriptor, surface: &NifSurfaceKey) -> bool {
+    let prepass = descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"));
+    let Some(fragment) = descriptor.fragment.as_mut() else { return false };
+    let marker = ShaderDefVal::from("NVF_LEGACY_UNLIT_CANDIDATE");
+    let candidate = fragment.shader_defs.contains(&marker);
+    fragment.shader_defs.retain(|d| *d != marker);
+    if prepass {
+        return false;
+    }
+    let legacy = candidate
+        && !surface.refract
+        && !surface.terrain_layer
+        && !surface.pipboy_screen
+        && !surface.add_linear;
+    if legacy {
+        fragment.shader_defs.push("NVF_LEGACY_NO_FADE".into());
+    } else if surface.soft {
+        fragment.shader_defs.push("NVF_SOFT_FADE".into());
+    }
+    legacy
+}
+
+fn report_legacy_surface_fade(selected: bool, soft: bool) {
+    if bevy::pbr::nvf_renderer() != bevy::pbr::NvfRenderer::Legacy || !soft {
+        return;
+    }
+    static SELECTED: std::sync::Once = std::sync::Once::new();
+    static FALLBACK: std::sync::Once = std::sync::Once::new();
+    if selected {
+        SELECTED.call_once(|| info!("LR-001 renderer=Legacy shader=NVF_LEGACY_NO_FADE soft_intersection=off near_camera_fade=off authored_angle_falloff=retained"));
+    } else {
+        FALLBACK.call_once(|| info!("LR-001 renderer=Legacy fallback=Modern for other soft-fade material or pass"));
     }
 }
 
@@ -1134,13 +1081,10 @@ impl MaterialExtension for NifSurface {
                 fragment.shader_defs.push("NVF_HDR".into());
             }
         }
-        if key.bind_group_data.soft && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
-            if let Some(fragment) = descriptor.fragment.as_mut() {
-                fragment.shader_defs.push("NVF_SOFT_FADE".into());
-            }
+        let legacy = specialize_surface_fade(descriptor, &key.bind_group_data);
+        if !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
+            report_legacy_surface_fade(legacy, key.bind_group_data.soft);
         }
-        let selected = legacy_soft_def(descriptor, &key.bind_group_data, key.mesh_key);
-        report_legacy_soft_route(bevy::pbr::legacy_unlit_additive_mode(), selected, key.bind_group_data.soft);
         if key.bind_group_data.first_person {
             first_person_depth(descriptor, key.mesh_key);
         }
@@ -1550,12 +1494,12 @@ pub struct NifMaterialPlugin;
 
 impl Plugin for NifMaterialPlugin {
     fn build(&self, app: &mut App) {
-        let requested = std::env::var("NVF_LEGACY_UNLIT_ADDITIVE").unwrap_or_default();
-        let mode = bevy::pbr::legacy_unlit_additive_mode();
-        if !matches!(requested.as_str(), "" | "modern" | "simple" | "near-only") {
-            warn!("LR-001 unknown mode {requested:?}; using Modern");
+        let requested = std::env::var("NVF_RENDERER").unwrap_or_default();
+        let renderer = bevy::pbr::nvf_renderer();
+        if !matches!(requested.as_str(), "" | "modern" | "legacy") {
+            warn!("Unknown NVF_RENDERER={requested:?}; using Modern");
         }
-        info!("LR-001 requested={requested:?} startup_mode={mode:?}");
+        info!("LR-001 renderer={renderer:?}; ordinary unlit transparency uses Strict Vanilla no-fade only in Legacy");
         bevy::asset::embedded_asset!(app, "nif_material.wesl");
         // WESL modules named by their embedded path, so the other shaders import them as
         // `nvf_assets::<file>` (Bevy 0.20 takes the import path from it).
@@ -1772,84 +1716,68 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lr001_base_class_and_mode_keys_are_distinct() {
-        use bevy::pbr::{LegacyUnlitAdditiveMode as Mode, StandardMaterialKey as Key};
-        let base = StandardMaterial { unlit: true, alpha_mode: AlphaMode::Add, ..default() };
-        assert_eq!(Mode::from_name(""), Mode::Modern);
-        assert_eq!(Mode::from_name("invalid"), Mode::Modern);
-        assert_eq!(Mode::from_name("simple"), Mode::Simple);
-        assert_eq!(Mode::from_name("near-only"), Mode::NearOnly);
-        assert!(Mode::Modern.candidate_key(&base).is_empty());
-        assert_eq!(Mode::Simple.candidate_key(&base).bits(), Key::NVF_LR001_SIMPLE.bits());
-        assert_eq!(Mode::NearOnly.candidate_key(&base).bits(), Key::NVF_LR001_NEAR_ONLY.bits());
-        for excluded in [
-            StandardMaterial { unlit: false, ..base.clone() },
-            StandardMaterial { alpha_mode: AlphaMode::Blend, ..base.clone() },
-            StandardMaterial { alpha_mode: AlphaMode::Premultiplied, ..base.clone() },
-            StandardMaterial { alpha_mode: AlphaMode::Opaque, ..base.clone() },
-            StandardMaterial { normal_map_texture: Some(Handle::default()), ..base.clone() },
-            StandardMaterial { depth_map: Some(Handle::default()), ..base.clone() },
-            StandardMaterial { specular_transmission: 0.5, ..base.clone() },
-            StandardMaterial { clearcoat: 0.5, ..base.clone() },
-        ] {
-            assert!(Mode::Simple.candidate_key(&excluded).is_empty());
-            assert!(Mode::NearOnly.candidate_key(&excluded).is_empty());
+    fn lr001_renderer_classifies_actual_base_transparency() {
+        use bevy::pbr::{NvfRenderer as Renderer, StandardMaterialKey as Key};
+        assert_eq!(Renderer::from_name(""), Renderer::Modern);
+        assert_eq!(Renderer::from_name("invalid"), Renderer::Modern);
+        assert_eq!(Renderer::from_name("modern"), Renderer::Modern);
+        assert_eq!(Renderer::from_name("legacy"), Renderer::Legacy);
+        for alpha_mode in [AlphaMode::Add, AlphaMode::Blend, AlphaMode::Premultiplied] {
+            let base = StandardMaterial { unlit: true, alpha_mode, ..default() };
+            assert!(Renderer::Modern.candidate_key(&base).is_empty());
+            assert_eq!(Renderer::Legacy.candidate_key(&base).bits(), Key::NVF_LEGACY_UNLIT_TRANSPARENT.bits());
+            assert!(Renderer::Legacy.candidate_key(&StandardMaterial { unlit: false, ..base.clone() }).is_empty());
+            assert!(Renderer::Legacy.candidate_key(&StandardMaterial { specular_transmission: 0.5, ..base }).is_empty());
+        }
+        for alpha_mode in [AlphaMode::Opaque, AlphaMode::Mask(0.5), AlphaMode::Multiply] {
+            let base = StandardMaterial { unlit: true, alpha_mode, ..default() };
+            assert!(Renderer::Legacy.candidate_key(&base).is_empty());
         }
     }
 
     #[test]
-    fn lr001_only_supported_main_pass_gets_one_intersection_def() {
+    fn lr001_strict_vanilla_keeps_pipeline_state_and_special_fallbacks() {
         use bevy::render::render_resource::BlendState;
-        let surface = NifSurface { soft: Vec4::new(160.0, 0.0, 0.0, 0.0), ..default() };
-        use bevy::pbr::LegacyUnlitAdditiveMode as Mode;
-        let key = NifSurfaceKey::with_hdr_and_mode(&surface, false, Mode::Simple);
-        assert!(key.legacy_soft_eligible);
-        assert!(!NifSurfaceKey::with_hdr_and_mode(&surface, false, Mode::Modern).legacy_soft_eligible);
-        for excluded in [
-            NifSurface { soft: Vec4::ZERO, ..surface.clone() },
-            NifSurface { refract: true, ..surface.clone() },
-            NifSurface { decal: true, ..surface.clone() },
-            NifSurface { depth_write: true, ..surface.clone() },
-            NifSurface { first_person: true, ..surface.clone() },
-            NifSurface { add_linear: true, ..surface.clone() },
-            NifSurface { holes: Vec4::ZERO, ..surface.clone() },
-            NifSurface { env: Vec4::ONE, ..surface.clone() },
-        ] {
-            assert!(!NifSurfaceKey::with_hdr_and_mode(&excluded, false, Mode::Simple).legacy_soft_eligible);
-        }
-        let view = MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE | MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA;
-        for (marker, def) in [
-            ("NVF_LR001_SIMPLE_CANDIDATE", "NVF_LR001_SIMPLE_INTERSECTION"),
-            ("NVF_LR001_NEAR_ONLY_CANDIDATE", "NVF_LR001_NEAR_ONLY"),
-        ] {
-            let mut original = main_pipeline(1, Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING));
-            original.fragment.as_mut().unwrap().shader_defs.push("NVF_SOFT_FADE".into());
-            let mut candidate = original.clone();
-            candidate.fragment.as_mut().unwrap().shader_defs.push(marker.into());
-            assert_eq!(legacy_soft_def(&mut candidate, &key, view), Some(def));
-            assert_eq!(candidate.fragment.as_ref().unwrap().shader_defs, vec![ShaderDefVal::from("NVF_SOFT_FADE"), ShaderDefVal::from(def)]);
-            candidate.fragment.as_mut().unwrap().shader_defs.pop();
-            assert_eq!(candidate, original, "blend, depth, vertex and other state unchanged");
-            assert_eq!(legacy_soft_def(&mut candidate, &key, view), None, "no base marker");
-            for (k, v, prepass) in [
-                (NifSurfaceKey { hdr: true, ..key }, view, false),
-                (NifSurfaceKey { legacy_soft_eligible: false, ..key }, view, false),
-                (key, view - MeshPipelineKey::DEPTH_PREPASS, false),
-                (key, view | MeshPipelineKey::from_msaa_samples(4), false),
-                (key, view | MeshPipelineKey::OIT_ENABLED, false),
-                (key, view - MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA, false),
-                (key, view, true),
-            ] {
-                let mut d = original.clone();
-                if prepass {
-                    d.vertex.shader_defs.push("PREPASS_PIPELINE".into());
+        let surface = NifSurface { soft: Vec4::new(160.0, 0.0, 0.0, 0.0), falloff: Vec4::new(0.9, 0.2, 1.0, 0.0), ..default() };
+        for hdr in [false, true] {
+            for samples in [1, 4] {
+                for blend in [BlendState::PREMULTIPLIED_ALPHA_BLENDING, BlendState::ALPHA_BLENDING] {
+                    let key = NifSurfaceKey::with_hdr(&surface, hdr);
+                    let original = main_pipeline(samples, Some(blend));
+                    let mut modern = original.clone();
+                    assert!(!specialize_surface_fade(&mut modern, &key));
+                    assert_eq!(modern.fragment.as_ref().unwrap().shader_defs, vec![ShaderDefVal::from("NVF_SOFT_FADE")]);
+                    let mut legacy = original.clone();
+                    legacy.fragment.as_mut().unwrap().shader_defs.push("NVF_LEGACY_UNLIT_CANDIDATE".into());
+                    assert!(specialize_surface_fade(&mut legacy, &key));
+                    assert_eq!(legacy.fragment.as_ref().unwrap().shader_defs, vec![ShaderDefVal::from("NVF_LEGACY_NO_FADE")]);
+                    legacy.fragment.as_mut().unwrap().shader_defs.pop();
+                    assert_eq!(legacy, original, "depth, blend, vertex and targets unchanged");
                 }
-                let expected = d.clone();
-                d.fragment.as_mut().unwrap().shader_defs.push(marker.into());
-                assert_eq!(legacy_soft_def(&mut d, &k, v), None);
-                assert_eq!(d, expected);
             }
         }
+        let key = NifSurfaceKey::with_hdr(&surface, false);
+        for excluded in [
+            NifSurfaceKey { refract: true, ..key },
+            NifSurfaceKey { add_linear: true, ..key },
+            NifSurfaceKey { pipboy_screen: true, ..key },
+            NifSurfaceKey { terrain_layer: true, ..key },
+        ] {
+            let mut d = main_pipeline(1, None);
+            d.fragment.as_mut().unwrap().shader_defs.push("NVF_LEGACY_UNLIT_CANDIDATE".into());
+            assert!(!specialize_surface_fade(&mut d, &excluded));
+            assert_eq!(d.fragment.as_ref().unwrap().shader_defs, vec![ShaderDefVal::from("NVF_SOFT_FADE")]);
+        }
+        let mut prepass = prepass_pipeline(1);
+        prepass.fragment = main_pipeline(1, None).fragment;
+        let original = prepass.clone();
+        prepass.fragment.as_mut().unwrap().shader_defs.push("NVF_LEGACY_UNLIT_CANDIDATE".into());
+        assert!(!specialize_surface_fade(&mut prepass, &key));
+        assert_eq!(prepass, original);
+        // Existing depth-write/first-person/decal semantics must not force artificial fade.
+        let mut d = main_pipeline(1, None);
+        d.fragment.as_mut().unwrap().shader_defs.push("NVF_LEGACY_UNLIT_CANDIDATE".into());
+        assert!(specialize_surface_fade(&mut d, &NifSurfaceKey { depth_write: true, first_person: true, decal: true, ..key }));
     }
 
     #[test]
@@ -1981,7 +1909,7 @@ mod tests {
     #[test]
     fn only_opaque_single_sampled_world_skin_takes_the_skin_split() {
         use bevy::render::render_resource::BlendState;
-        let skin = NifSurfaceKey { decal: false, refract: false, hard_edges: false, shade_light: false, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, legacy_soft_eligible: false, hdr: false, shadow_both_sides: false };
+        let skin = NifSurfaceKey { decal: false, refract: false, hard_edges: false, shade_light: false, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false };
         let view = MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::NVF_SKIN_ALBEDO | MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE;
         let main = main_pipeline(1, None);
         assert!(skin_split_applies(true, &main, view, &skin, true), "a face in the world view");
@@ -2256,7 +2184,7 @@ mod tests {
         // Only the switches in `NifSurfaceKey` select the pipeline; the falloff and the
         // alpha cut are uniforms.
         let mut surface = NifSurface::default();
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: false, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, legacy_soft_eligible: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: false, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         assert_eq!(surface.alpha_cut, 0.0);
         assert_eq!(surface.emissive_rule, Vec4::ZERO);
         assert_eq!(NifSurfaceUniform::from(&surface).emissive_rule, Vec4::ZERO);
@@ -2266,19 +2194,19 @@ mod tests {
         assert_eq!(NifSurfaceUniform::from(&surface).emissive_rule, surface.emissive_rule);
         assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey::from(&NifSurface::default()));
         surface.decal = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, legacy_soft_eligible: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         surface.hard_edges = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, legacy_soft_eligible: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         surface.shade_light = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, legacy_soft_eligible: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         // The refraction strength is a uniform; whether the shape refracts is the pipeline's.
         surface.refraction = 0.1;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, legacy_soft_eligible: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         surface.refract = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: true, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, legacy_soft_eligible: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: true, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         // A FaceGen offset selects the tinting shader and also enables the skin key bit.
         surface.facegen_offset = Some(Handle::default());
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: true, hard_edges: true, shade_light: true, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, legacy_soft_eligible: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { decal: true, refract: true, hard_edges: true, shade_light: true, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         assert!(NifSurfaceKey::from(&NifSurface { skin: true, ..default() }).skin);
         assert!(NifSurfaceKey::from(&NifSurface { foliage: true, ..default() }).foliage);
         assert!(NifSurfaceKey::from(&NifSurface { eye: true, ..default() }).eye);
