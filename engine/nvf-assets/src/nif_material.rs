@@ -1217,6 +1217,7 @@ impl MaterialExtension for NifSurface {
         if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
             && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"))
             && blend == MeshPipelineKey::BLEND_OPAQUE
+            && !std::env::var("NVF_LEGACY_SKIP_ZERO_LIGHT").is_ok_and(|v| v == "0")
             && view_defs.is_empty() && physical_def.is_empty()
             && !(surface.first_person || surface.shade_light || surface.facegen || surface.skin
                 || surface.eye || surface.hair || surface.outfit || surface.foliage || surface.decal
@@ -1224,6 +1225,8 @@ impl MaterialExtension for NifSurface {
         {
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 fragment.shader_defs.push("NVF_LEGACY_SKIP_ZERO_LIGHT".into());
+                static REPORTED: std::sync::Once = std::sync::Once::new();
+                REPORTED.call_once(|| info!("LR-005: NVF_LEGACY_SKIP_ZERO_LIGHT selected for ordinary opaque NIF main passes"));
             }
         }
         if skin_split_applies(crate::authored::screen_sss_enabled(), descriptor, key.mesh_key, &key.bind_group_data, view_defs.is_empty()) {

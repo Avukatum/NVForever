@@ -662,6 +662,15 @@ mod tests {
     }
 
     #[test]
+    fn new_game_request_is_visible_before_the_intro_system_consumes_it() {
+        let mut intro = Intro::default();
+        assert!(!intro.new_game_pending());
+        intro.request_new_game();
+        assert!(intro.new_game_pending());
+        assert!(!intro.is_playing(), "the request precedes the first film frame");
+    }
+
+    #[test]
     fn scripted_films_queue_unless_the_intro_was_shown_or_the_run_is_unattended() {
         let mut intro = Intro { script_films: true, film: Some(FILM.into()), ..default() };
         assert!(intro.ask(film(FILM)), "the opening's call plays the intro film when the main menu did not");

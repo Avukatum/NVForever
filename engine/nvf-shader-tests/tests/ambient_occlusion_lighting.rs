@@ -149,6 +149,17 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
     }
     // LR-005: exercise the actual opaque fragment and production display-lighting hook
     // in the existing workflow test, including the unchanged Modern path.
+    fn continues(block: &naga::Block) -> usize {
+        block.iter().map(|statement| match statement {
+            naga::Statement::Continue => 1,
+            naga::Statement::Block(inner) => continues(inner),
+            naga::Statement::If { accept, reject, .. } => continues(accept) + continues(reject),
+            naga::Statement::Loop { body, continuing, .. } => continues(body) + continues(continuing),
+            naga::Statement::Switch { cases, .. } => cases.iter().map(|case| continues(&case.body)).sum(),
+            _ => 0,
+        }).sum()
+    }
+    let mut baseline = None;
     for legacy in [false, true] {
         let mut defs = vec!["VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG"];
         if legacy {
@@ -156,6 +167,14 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
         }
         let compiled = compiler.compile("nvf_assets/nif_material.wesl", &defs);
         assert!(has_fn(&compiled, "apply_pbr_lighting"), "{defs:?}");
+        let count: usize = compiled.module.functions.iter()
+            .filter(|(_, f)| f.name.as_deref().is_some_and(|n| n.contains("nvf_apply_pbr_lighting")))
+            .map(|(_, f)| continues(&f.body)).sum();
+        if legacy {
+            assert_eq!(count, baseline.expect("Modern compiled first") + 2, "one early-out for each local light loop");
+        } else {
+            baseline = Some(count);
+        }
         naga::back::spv::write_vec(
             &compiled.module,
             &compiled.info,
