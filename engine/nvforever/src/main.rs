@@ -315,6 +315,8 @@ use std::path::PathBuf;
 use terrain::{TerrainCache, TerrainSettings};
 use world::{game_to_bevy, Streamer, WorldData};
 
+mod legacy_language_plugins;
+
 const MASTERS: [&str; 10] = [
     "FalloutNV.esm",
     "DeadMoney.esm",
@@ -1567,6 +1569,11 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         args.plugins.retain(|p| p == MASTERS[0] || addons.contains(&p.as_str()));
         if addons.len() < MASTERS.len() - 1 {
             eprintln!("setup: playing without the add-ons not installed; masters: {}", args.plugins.join(", "));
+        }
+        if std::env::var("NVF_LEGACY_LANGUAGE_PLUGINS").is_ok_and(|v| v == "1") {
+            let languages = legacy_language_plugins::language_plugins(&args.plugins, |name| install.data_file(name).is_some());
+            eprintln!("setup: Legacy language plugins: {:?}", languages);
+            args.plugins.extend(languages);
         }
     }
     if let Some(exit) = benchmark.as_ref().and_then(|job| job.skip_if_missing_ttw(&args.plugins)) {

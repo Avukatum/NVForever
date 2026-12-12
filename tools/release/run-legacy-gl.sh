@@ -40,6 +40,10 @@ main() {
     export LIBGL_ALWAYS_SOFTWARE=0
     unset LIBGL_ALWAYS_INDIRECT GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE WGPU_ADAPTER_NAME
     export NVF_CODE_PAGE=1251 NVF_LANG_DIR="$here/lang" NVF_LEGACY_LANGUAGE=ru
+    export NVF_LEGACY_LANGUAGE_PLUGINS="${NVF_LEGACY_LANGUAGE_PLUGINS:-1}"
+    export NVF_LEGACY_TRANSPARENT_DETAIL="${NVF_LEGACY_TRANSPARENT_DETAIL:-1}"
+    export NVF_LEGACY_FAST_FALLOFF="${NVF_LEGACY_FAST_FALLOFF:-1}"
+    printf 'Legacy options: language_plugins=%s transparent_detail=%s fast_falloff=%s\n' "$NVF_LEGACY_LANGUAGE_PLUGINS" "$NVF_LEGACY_TRANSPARENT_DETAIL" "$NVF_LEGACY_FAST_FALLOFF"
     export NVF_PLAY_SCRIPT_FUNCTIONS="$here/schemas/script/functions.json"
     export RUST_BACKTRACE=full
     # Keep errors and warnings; full GLSL dumps are opt-in, not part of FPS measurement.
