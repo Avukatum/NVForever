@@ -51,8 +51,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bevy::diagnostic::DiagnosticsStore;
-use bevy::mesh::MeshAccessError;
 use bevy::ecs::system::SystemParam;
+use bevy::mesh::MeshAccessError;
 use bevy::prelude::*;
 use bevy::render::diagnostic::{DiagnosticsRecorder, LegacyTransparentMeasurements, RenderDiagnosticsPlugin, RenderDiagnosticsRecorded};
 use bevy::render::renderer::RenderDevice;
@@ -767,6 +767,8 @@ impl SplitInputs<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::Indices;
 
     #[test]
     fn gpu_frames_give_each_import_its_recording_time() {
