@@ -211,6 +211,18 @@ jobs:
           rustc --edition=2024 --test "$wrapper" -o "$RUNNER_TEMP/legacy_gpu_pass_tests" 2>&1 | tee legacy-diagnostics/gpu-pass-tests.txt
           "$RUNNER_TEMP/legacy_gpu_pass_tests" 2>&1 | tee -a legacy-diagnostics/gpu-pass-tests.txt
 
+      - name: Check Legacy rotating transparent windows if present
+        shell: bash
+        run: |
+          set -euo pipefail
+          module="$GITHUB_WORKSPACE/engine/vendor/bevy_core_pipeline/src/core_3d/legacy_transparent_windows.rs"
+          if [[ ! -f "$module" ]]; then
+            echo 'SKIP: historical source without rotating transparent window planner' | tee legacy-diagnostics/transparent-window-tests.txt
+            exit 0
+          fi
+          rustc --edition=2024 --test "$module" -o "$RUNNER_TEMP/legacy_transparent_window_tests" 2>&1 | tee legacy-diagnostics/transparent-window-tests.txt
+          "$RUNNER_TEMP/legacy_transparent_window_tests" 2>&1 | tee -a legacy-diagnostics/transparent-window-tests.txt
+
       - name: Check Legacy language overlays if present
         shell: bash
         run: |
