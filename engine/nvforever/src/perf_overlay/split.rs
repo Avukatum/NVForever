@@ -507,12 +507,12 @@ fn mesh_geometry_summary(mesh: &Mesh) -> String {
             .map(|count| count.to_string())
             .unwrap_or_else(|| "0".into()),
         Err(MeshAccessError::NotFound) => "unavailable:no_attributes".into(),
-        Err(MeshAccessError::ExtractedToRenderWorld) => "unavailable:extracted".into(),
+        Err(MeshAccessError::ExtractedToRenderWorld) => "unavailable:render_world_extracted".into(),
     };
     let indices = match mesh.try_indices_option() {
         Ok(Some(indices)) => indices.len().to_string(),
         Ok(None) | Err(MeshAccessError::NotFound) => "none".into(),
-        Err(MeshAccessError::ExtractedToRenderWorld) => "unavailable:extracted".into(),
+        Err(MeshAccessError::ExtractedToRenderWorld) => "unavailable:render_world_extracted".into(),
     };
     format!(
         "vertices={vertices} indices={indices} topology={:?}",
@@ -767,6 +767,8 @@ impl SplitInputs<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::asset::RenderAssetUsages;
+    use bevy::mesh::Indices;
     use bevy::asset::RenderAssetUsages;
     use bevy::mesh::Indices;
 
@@ -1051,7 +1053,7 @@ mod tests {
         ));
         assert_eq!(
             mesh_geometry_summary(&mesh),
-            "vertices=unavailable:extracted indices=unavailable:extracted topology=TriangleList"
+            "vertices=unavailable:render_world_extracted indices=unavailable:render_world_extracted topology=TriangleList"
         );
     }
 
@@ -1069,8 +1071,8 @@ mod tests {
             Some(12.5),
         );
 
-        assert!(details.contains("geometry=[vertices=unavailable:extracted"));
-        assert!(details.contains("indices=unavailable:extracted"));
+        assert!(details.contains("geometry=[vertices=unavailable:render_world_extracted"));
+        assert!(details.contains("indices=unavailable:render_world_extracted"));
         assert!(details.contains("material=[NifMaterial synthetic alpha=Blend]"));
         assert!(details.contains("aabb_center_half=Some"));
         assert!(details.contains("world_position=Some"));
