@@ -916,10 +916,16 @@ pub struct RenderDiagnosticsMutex(pub(crate) Arc<Mutex<Option<RenderDiagnostics>
 #[derive(Debug, Default, Clone, Copy, Resource)]
 pub struct RenderDiagnosticsRecorded(pub Option<(Instant, Instant)>);
 
+/// Latest imported E012 transparent spans. Their names describe transient
+/// draw groups; do not retain them indefinitely in DiagnosticsStore.
+#[derive(Debug, Default, Resource)]
+pub struct LegacyTransparentMeasurements(pub Vec<RenderDiagnostic>);
+
 pub fn sync_diagnostics(
     mutex: Res<RenderDiagnosticsMutex>,
     mut store: ResMut<DiagnosticsStore>,
     mut recorded: ResMut<RenderDiagnosticsRecorded>,
+    mut legacy_transparent: ResMut<LegacyTransparentMeasurements>,
 ) {
     let Some(diagnostics) = mutex.0.lock().ok().and_then(|mut v| v.take()) else {
         return;
@@ -929,7 +935,15 @@ pub fn sync_diagnostics(
     // NVForever recorded instant (`RenderDiagnosticsRecorded`).
     recorded.0 = diagnostics.1.map(|began| (time, began));
 
-    for diagnostic in &diagnostics.0 {
+    legacy_transparent.0.clear();
+    for diagnostic in diagnostics.0 {
+        let path = diagnostic.path.as_str();
+        if path.starts_with("render/main_transparent_pass_3d/legacy-") {
+            if path.ends_with("/elapsed_gpu") {
+                legacy_transparent.0.push(diagnostic);
+            }
+            continue;
+        }
         if store.get(&diagnostic.path).is_none() {
             store.add(Diagnostic::new(diagnostic.path.clone()).with_suffix(diagnostic.suffix));
         }
