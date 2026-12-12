@@ -976,6 +976,10 @@ impl From<&NifSurface> for NifSurfaceKey {
 impl NifSurfaceKey {
     /// The key for `surface` with the output's HDR state given.
     fn with_hdr(surface: &NifSurface, hdr: bool) -> Self {
+        Self::with_hdr_and_mode(surface, hdr, bevy::pbr::legacy_unlit_additive_mode())
+    }
+
+    fn with_hdr_and_mode(surface: &NifSurface, hdr: bool, mode: bevy::pbr::LegacyUnlitAdditiveMode) -> Self {
         NifSurfaceKey {
             decal: surface.decal,
             refract: surface.refract,
@@ -994,7 +998,7 @@ impl NifSurfaceKey {
             hair: surface.hair,
             outfit: surface.outfit_kind > 0.5,
             soft: surface.soft.x > 0.0,
-            legacy_soft_eligible: legacy_soft_eligible(surface),
+            legacy_soft_eligible: mode != bevy::pbr::LegacyUnlitAdditiveMode::Modern && legacy_soft_eligible(surface),
             hdr,
             shadow_both_sides: surface.shadow_both_sides,
         }
@@ -1056,6 +1060,7 @@ fn legacy_soft_def(
         || !mesh_key.contains(MeshPipelineKey::DEPTH_PREPASS)
         || mesh_key.intersection(MeshPipelineKey::VIEW_PROJECTION_RESERVED_BITS) != MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE
         || mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS) != MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA
+        || mesh_key.contains(MeshPipelineKey::OIT_ENABLED)
         || fragment.shader_defs.contains(&ShaderDefVal::from("OIT_ENABLED"))
     {
         return None;
@@ -1796,8 +1801,10 @@ mod tests {
     fn lr001_only_supported_main_pass_gets_one_intersection_def() {
         use bevy::render::render_resource::BlendState;
         let surface = NifSurface { soft: Vec4::new(160.0, 0.0, 0.0, 0.0), ..default() };
-        let key = NifSurfaceKey::with_hdr(&surface, false);
+        use bevy::pbr::LegacyUnlitAdditiveMode as Mode;
+        let key = NifSurfaceKey::with_hdr_and_mode(&surface, false, Mode::Simple);
         assert!(key.legacy_soft_eligible);
+        assert!(!NifSurfaceKey::with_hdr_and_mode(&surface, false, Mode::Modern).legacy_soft_eligible);
         for excluded in [
             NifSurface { soft: Vec4::ZERO, ..surface.clone() },
             NifSurface { refract: true, ..surface.clone() },
@@ -1808,7 +1815,7 @@ mod tests {
             NifSurface { holes: Vec4::ZERO, ..surface.clone() },
             NifSurface { env: Vec4::ONE, ..surface.clone() },
         ] {
-            assert!(!NifSurfaceKey::with_hdr(&excluded, false).legacy_soft_eligible);
+            assert!(!NifSurfaceKey::with_hdr_and_mode(&excluded, false, Mode::Simple).legacy_soft_eligible);
         }
         let view = MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE | MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA;
         for (marker, def) in [
@@ -1829,6 +1836,7 @@ mod tests {
                 (NifSurfaceKey { legacy_soft_eligible: false, ..key }, view, false),
                 (key, view - MeshPipelineKey::DEPTH_PREPASS, false),
                 (key, view | MeshPipelineKey::from_msaa_samples(4), false),
+                (key, view | MeshPipelineKey::OIT_ENABLED, false),
                 (key, view - MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA, false),
                 (key, view, true),
             ] {

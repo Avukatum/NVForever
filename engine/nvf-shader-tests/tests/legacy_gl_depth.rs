@@ -1,4 +1,6 @@
 //! GL-009: CPU shader compiler regression tests. No game data or GPU required.
+mod support;
+
 use naga::{
     back::{glsl, spv},
     proc::{BoundsCheckPolicies, BoundsCheckPolicy},
@@ -165,5 +167,64 @@ fn comparison_sampler_and_unsupported_paths_remain_explicit() {
             translate(wgsl, version, policy).is_err(),
             "unsupported binding/policy must not silently produce fake depth"
         );
+    }
+}
+
+
+// Compile the real WESL soft_fade helper, not a second implementation. Isolate
+// it so GLSL texture/derivative checks cannot be satisfied by other PBR paths.
+#[test]
+fn lr001_production_intersection_specializes_depth_and_derivatives() {
+    let mut compiler = support::Compiler::with_ambient_occlusion_hook();
+    let name = "nvf_assets/lr001_intersection_fixture.wesl";
+    compiler.register(name, r#"
+import nvf_assets::nif_material::soft_fade;
+@fragment fn fs(
+    @builtin(position) frag: vec4<f32>,
+    @location(0) world: vec3<f32>,
+) -> @location(0) vec4<f32> {
+    return vec4<f32>(soft_fade(frag, world, 160.0));
+}
+"#.to_string());
+
+    for (mode, variant, reads_depth, derivatives) in [
+        ("advanced", None, true, true),
+        ("simple", Some("NVF_LR001_SIMPLE_INTERSECTION"), true, false),
+        ("near-only", Some("NVF_LR001_NEAR_ONLY"), false, false),
+    ] {
+        let mut defs = vec!["NVF_SOFT_FADE", "DEPTH_PREPASS", "VIEW_PROJECTION_PERSPECTIVE"];
+        if let Some(def) = variant {
+            defs.push(def);
+        }
+        let compiled = compiler.compile(name, &defs);
+        spv::write_vec(
+            &compiled.module, &compiled.info, &spv::Options::default(),
+            Some(&spv::PipelineOptions {
+                shader_stage: ShaderStage::Fragment,
+                entry_point: "fs".into(),
+            }),
+        ).expect("intersection SPIR-V");
+        let mut source = String::new();
+        let options = glsl::Options {
+            version: glsl::Version::Desktop(450), ..Default::default()
+        };
+        let pipeline = glsl::PipelineOptions {
+            shader_stage: ShaderStage::Fragment,
+            entry_point: "fs".into(),
+            multiview: None,
+        };
+        let reflection = glsl::Writer::new(
+            &mut source, &compiled.module, &compiled.info, &options, &pipeline,
+            BoundsCheckPolicies {
+                image_load: BoundsCheckPolicy::ReadZeroSkipWrite, ..Default::default()
+            },
+        ).expect("intersection desktop GLSL writer").write().expect("intersection desktop GLSL");
+        assert_eq!(source.contains("texelFetch("), reads_depth, "{mode}: {source}");
+        assert_eq!(source.contains("dFdx("), derivatives, "{mode}: {source}");
+        assert_eq!(source.contains("dFdy("), derivatives, "{mode}: {source}");
+        assert_eq!(!reflection.texture_mapping.is_empty(), reads_depth, "{mode}");
+        assert!(source.contains("smoothstep("), "{mode}: near fade is retained");
+        assert!(!source.contains("sampler2DShadow"), "{mode}: {source}");
+        validate_glsl(&source, &format!("lr001-{mode}"));
     }
 }

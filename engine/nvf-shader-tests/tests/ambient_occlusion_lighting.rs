@@ -106,3 +106,36 @@ fn environment_map_with_reflection_gate_and_ambient_occlusion_compiles() {
         }
     }
 }
+
+
+// LR-001: compile the actual material fragment with the complete additive colour path.
+// This representative non-bindless, non-tonemapped fixture does not replace a runtime
+// driver check of E014's tonemapped shader or the visual test.
+#[test]
+fn legacy_unlit_additive_intersection_variants_compile_to_spirv() {
+    let mut compiler = Compiler::with_ambient_occlusion_hook();
+    for variant in [None, Some("NVF_LR001_SIMPLE_INTERSECTION"), Some("NVF_LR001_NEAR_ONLY")] {
+        let mut defs = vec![
+            "NVF_SOFT_FADE", "DEPTH_PREPASS", "VIEW_TRANSMISSION_TEXTURE",
+            "VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG",
+            "PREMULTIPLY_ALPHA", "BLEND_PREMULTIPLIED_ALPHA", "NVF_LEGACY_FAST_FALLOFF",
+        ];
+        if let Some(def) = variant {
+            defs.push(def);
+        }
+        let compiled = compiler.compile("nvf_assets/nif_material.wesl", &defs);
+        assert!(has_fn(&compiled, "soft_fade"));
+        assert!(has_fn(&compiled, "add_display"));
+        assert!(binds(&compiled, 24), "opaque transmission still required");
+        naga::back::spv::write_vec(
+            &compiled.module,
+            &compiled.info,
+            &naga::back::spv::Options::default(),
+            Some(&naga::back::spv::PipelineOptions {
+                shader_stage: naga::ShaderStage::Fragment,
+                entry_point: "fragment".into(),
+            }),
+        )
+        .expect("production additive fragment translates to SPIR-V");
+    }
+}
