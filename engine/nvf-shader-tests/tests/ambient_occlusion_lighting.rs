@@ -147,4 +147,23 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
             ).expect("production additive fragment translates to SPIR-V");
         }
     }
+    // LR-005: exercise the actual opaque fragment and production display-lighting hook
+    // in the existing workflow test, including the unchanged Modern path.
+    for legacy in [false, true] {
+        let mut defs = vec!["VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG"];
+        if legacy {
+            defs.push("NVF_LEGACY_SKIP_ZERO_LIGHT");
+        }
+        let compiled = compiler.compile("nvf_assets/nif_material.wesl", &defs);
+        assert!(has_fn(&compiled, "apply_pbr_lighting"), "{defs:?}");
+        naga::back::spv::write_vec(
+            &compiled.module,
+            &compiled.info,
+            &naga::back::spv::Options::default(),
+            Some(&naga::back::spv::PipelineOptions {
+                shader_stage: naga::ShaderStage::Fragment,
+                entry_point: "fragment".into(),
+            }),
+        ).expect("production opaque fragment translates to SPIR-V");
+    }
 }

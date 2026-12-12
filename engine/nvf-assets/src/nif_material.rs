@@ -1210,6 +1210,22 @@ impl MaterialExtension for NifSurface {
             }
         }
         specialize_legacy_unlit(descriptor, &key.bind_group_data, legacy, !view_defs.is_empty());
+        // LR-005: ordinary opaque NIF main passes only. Keep the shared path for
+        // Modern and specialized materials, including character and refraction.
+        let surface = &key.bind_group_data;
+        let blend = key.mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS);
+        if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
+            && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"))
+            && blend == MeshPipelineKey::BLEND_OPAQUE
+            && view_defs.is_empty() && physical_def.is_empty()
+            && !(surface.first_person || surface.shade_light || surface.facegen || surface.skin
+                || surface.eye || surface.hair || surface.outfit || surface.foliage || surface.decal
+                || surface.refract || surface.terrain_layer || surface.pipboy_screen || surface.add_linear)
+        {
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push("NVF_LEGACY_SKIP_ZERO_LIGHT".into());
+            }
+        }
         if skin_split_applies(crate::authored::screen_sss_enabled(), descriptor, key.mesh_key, &key.bind_group_data, view_defs.is_empty()) {
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 push_shader_def_once(&mut fragment.shader_defs, &ShaderDefVal::from(crate::authored::SKIN_SPLIT_DEF));

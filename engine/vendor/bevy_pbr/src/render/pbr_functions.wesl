@@ -522,6 +522,12 @@ fn apply_pbr_lighting(
             shadow = mix(shadows::nvf_shadow_floor(light_id), shadow, calculate_contact_shadow(in.world_position.xyz, in.frag_coord.xy, L, contact_shadow_steps));
         }
 
+        // LR-005: both the highlight and display diffuse contribution are zero here.
+        // Negative held-light weights are meaningful; the transmitted lobe is independent.
+        @if(NVF_LEGACY_SKIP_ZERO_LIGHT && !STANDARD_MATERIAL_DIFFUSE_TRANSMISSION && !NVF_PHYSICAL_PBR && !NVF_SKIN_SSS && !NVF_HAIR && !STANDARD_MATERIAL_CLEARCOAT)
+        if shadow == 0.0 {
+            continue;
+        }
         let light_contrib = lighting::point_light(light_id, &lighting_input, enable_diffuse, true);
         direct_light += light_contrib * shadow;
 
@@ -610,6 +616,12 @@ fn apply_pbr_lighting(
             shadow = mix(shadows::nvf_shadow_floor(light_id), shadow, calculate_contact_shadow(in.world_position.xyz, in.frag_coord.xy, L, contact_shadow_steps));
         }
 
+        // LR-005: both the highlight and display diffuse contribution are zero here.
+        // Negative held-light weights are meaningful; the transmitted lobe is independent.
+        @if(NVF_LEGACY_SKIP_ZERO_LIGHT && !STANDARD_MATERIAL_DIFFUSE_TRANSMISSION && !NVF_PHYSICAL_PBR && !NVF_SKIN_SSS && !NVF_HAIR && !STANDARD_MATERIAL_CLEARCOAT)
+        if shadow == 0.0 {
+            continue;
+        }
         let light_contrib = lighting::spot_light(light_id, &lighting_input, enable_diffuse);
         direct_light += light_contrib * shadow;
 
