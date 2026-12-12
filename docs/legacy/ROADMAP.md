@@ -20,7 +20,7 @@ P0 предшествует функциональным улучшениям. �
 
 | Этап | Результат / gate | Задачи |
 |---|---|---|
-| LR1 | Legacy Unlit Additive: E015 первый инкремент или причинный A/B; доказать ускорение и parity | LR-001, PERF-004/002 |
+| LR1 | Legacy Unlit Additive: E015 Strict Vanilla без обоих искусственных fade; затем vertex angle, dedicated shader и исключение PBR; принять по ускорению и original parity | LR-001, PERF-004/002 |
 | LR2 | Остальные Unlit: Opaque/Alpha/Multiply, дым, частицы, свечение; сохранить порядок и параметры | LR-002 |
 | LR3 | Color pipeline: аппаратный blend, SDR/HDR, ImageSpace и copies по потребности | LR-003 |
 | LR4 | Depth pipeline: depth test/write, выборочный prepass и readable depth по потребности | LR-004, GL-009/010 |
