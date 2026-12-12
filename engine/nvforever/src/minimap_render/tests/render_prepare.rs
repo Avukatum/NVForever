@@ -12,7 +12,7 @@ use bevy::render::{
     camera::{SortedCamera, SortedCameras},
     render_phase::ViewBinnedRenderPhases,
     render_resource::{BufferBindingType, BufferUsages, ShaderType},
-    renderer::{RenderDevice, RenderQueue},
+    renderer::{RenderAdapterInfo, RenderDevice, RenderQueue},
     sync_world::MainEntity,
     texture::TextureCache,
     view::{ExtractedView, RetainedViewEntity},
@@ -33,6 +33,12 @@ fn active_minimap_keeps_direct_sun_in_render_preparation_without_shadow_views() 
     let mut render = World::new();
     render.insert_resource(device.clone());
     render.insert_resource(queue.clone());
+    // Legacy GL shadow allocation consults the backend. This fixture uses
+    // Device::noop, not a physical GL or Vulkan adapter.
+    render.insert_resource(RenderAdapterInfo::new(wgpu::AdapterInfo::new(
+        wgpu::DeviceType::Cpu,
+        wgpu::Backend::Noop,
+    )));
     render.init_resource::<TextureCache>();
     render.insert_resource(GlobalClusterableObjectMeta::new(BufferBindingType::Uniform));
     let mut light_meta = LightMeta::default();
