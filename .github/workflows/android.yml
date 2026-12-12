@@ -11,12 +11,6 @@ on:
         options:
           - android-dev
           - release
-  pull_request:
-    paths:
-      - 'android/**'
-      - 'engine/nvf-android/**'
-      - 'tools/android/**'
-      - '.github/workflows/android.yml'
 
 permissions:
   contents: read

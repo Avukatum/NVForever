@@ -7,9 +7,8 @@ name: release
 # No game data is packaged: the archives hold our programs, the schemas they read and
 # the licence files only (CLAUDE.md charter), with THIRD-PARTY-LICENSES.txt listing the
 # notices of every package the programs are built from (tools/release/third_party_licenses.py).
+# Legacy fork: no automatic publishing on tags; explicit manual dispatch only.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:

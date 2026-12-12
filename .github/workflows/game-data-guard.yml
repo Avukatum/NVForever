@@ -6,7 +6,7 @@ name: game-data-guard
 # pull request cannot loosen them. It runs on every pull request, docs-only ones too.
 on:
   push:
-    branches: [main]
+    branches: [main, legacy-opengl]
   pull_request:
   workflow_dispatch:
 
@@ -90,3 +90,6 @@ jobs:
             echo "$big"
             exit 1
           fi
+
+      - name: Check workflow permissions and action pins
+        run: python3 tools/release/check_workflows.py

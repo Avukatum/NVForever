@@ -1,9 +1,22 @@
 name: Legacy OpenGL build
 
-# E008: raw-only depth GLSL translation, preserved effects, compiler regressions.
+# BUILD-OPT-001: one manual workflow for successive Legacy experiments (E008 onward).
 on:
   workflow_dispatch:
     inputs:
+      experiment:
+        description: 'Experiment identifier, e.g. E009'
+        type: string
+        required: true
+      source_sha:
+        description: 'Exact 40-character source commit SHA on legacy-opengl'
+        type: string
+        required: true
+      use_cache:
+        description: 'Restore/save Rust dependency build cache'
+        type: boolean
+        default: true
+        required: false
       keep_debug_info:
         description: 'Keep full debug line tables in the downloadable executable'
         type: boolean
@@ -21,7 +34,9 @@ env:
   CARGO_TERM_COLOR: never
   NVF_REPORTS: "0"
   LEGACY_BASE: 558acf9faadf0f5871709b6a565160ca96e4a5bc
-  LEGACY_SOURCE: 9f4d2be2d16055eb01da9c6a4e2ebbad6dee731d
+  LEGACY_SOURCE: ${{ inputs.source_sha }}
+  LEGACY_EXPERIMENT: ${{ inputs.experiment }}
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   build:
@@ -29,10 +44,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - name: Checkout the exact experiment base
+      - name: Validate manual inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$LEGACY_EXPERIMENT" =~ ^E[0-9]{3,}$ ]]
+          [[ "$LEGACY_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          echo "LEGACY_EXPERIMENT_LOWER=${LEGACY_EXPERIMENT,,}" >> "$GITHUB_ENV"
+
+      - name: Checkout the exact experiment source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.LEGACY_SOURCE }}
+          fetch-depth: 1
           persist-credentials: false
 
       - name: Verify source and record environment
@@ -42,7 +66,7 @@ jobs:
           mkdir -p legacy-diagnostics
           test "$(git rev-parse HEAD)" = "$LEGACY_SOURCE"
           {
-            echo "experiment=E008"
+            echo "experiment=$LEGACY_EXPERIMENT"
             echo "source_sha=$(git rev-parse HEAD)"
             echo "upstream_base=$LEGACY_BASE"
             echo "source_url=https://github.com/Avukatum/NVForever/tree/$LEGACY_SOURCE"
@@ -50,6 +74,8 @@ jobs:
             echo "workflow_url=https://github.com/Avukatum/NVForever/blob/$GITHUB_SHA/.github/workflows/legacy-build.yml"
             echo "run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "target=x86_64-unknown-linux-gnu"
+            echo "rust_toolchain=1.100.1"
+            echo "cache_requested=${{ inputs.use_cache }}"
             echo "artifact_format=tar.gz (raw, no ZIP wrapper)"
             echo "command=cargo build --release --locked -p nvforever --features wgpu/gles -j 4"
             uname -a
@@ -59,9 +85,86 @@ jobs:
             du -sh .git
           } | tee legacy-diagnostics/manifest.txt
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: No game files or built programs are tracked
+        run: |
+          found=$(git ls-files -- \
+            ':(icase)*.esm' ':(icase)*.esp' ':(icase)*.esl' ':(icase)*.bsa' \
+            ':(icase)*.nif' ':(icase)*.kf' ':(icase)*.dds' ':(icase)*.egm' \
+            ':(icase)*.egt' ':(icase)*.tri' ':(icase)*.lip' ':(icase)*.ogg' \
+            ':(icase)*.wav' ':(icase)*.mp3' ':(icase)*.fos' ':(icase)*.spt' \
+            ':(icase)*.bik' ':(icase)*.fnt' ':(icase)*.sdp' ':(icase)*.nam' \
+            ':(icase)*.exe' ':(icase)*.dll' ':(icase)*.bundle' \
+            'goldens/*' 'parity-lab/goldens/*' '*lab.local.json' '*baseline.json' \
+            ':(icase)*nvforever-*.png' ':(icase)*nvf-screenshot-*.png' 'pr-pictures/*')
+          if [ -n "$found" ]; then
+            echo "::error::These files must not be committed (game data, goldens, lab baselines, screenshots or binaries):"
+            echo "$found"
+            exit 1
+          fi
+      # LEGAL.md promises no screenshots or frames rendered from game data, and a texture
+      # taken out of an archive can be saved as any image type. Images are refused
+      # everywhere except the app's own icons and the vendored Bevy sources; add a new
+      # image of NVForever's own here by its path, in the pull request that adds it.
+      # Verified Apache-2.0 winit 0.30.13 crate demo art (examples/window.rs),
+      # retained exactly; two cursor crosses, a gradient and the winit mascot icon.
+      # Archive SHA256 a6755fa58a9f8350bd1e472d4c3fcc25f824ec358933bba33306d0b63df5978d.
+      # These four files use the existing vendor allowance; no new image exclusion.
+      # winit/examples/data/cross.png SHA256 4db9fec917c6cb3196872073e4168d28c4f3e0ad04c5c41865407088abf279e4
+      # winit/examples/data/cross2.png SHA256 fbeeb71e5d6f24898017739d088acefb522d85108a6f1f96183e60e6b4b1f6e6
+      # winit/examples/data/gradient.png SHA256 8f80c21867a59959b84f9ced19ff3aba7bf4e1cf0e2c24dea2c8465c8705c7ca
+      # winit/examples/data/icon.png SHA256 4340d72fb8b5d95a10e3b2c02230f1060dff0950a137bd1d830c63dbc020dd45
+      # The contributor's AI-generated Classic frame is project-owned art (see its README).
+      - name: Verify Classic dialogue artwork
+        run: echo '8c84a4dffd64c6ef85a560a355da5c11d08db9ece1af4f5f1519a428c4561b46  engine/nvf-play/assets/dialogue/classic.png' | sha256sum --check --strict
+      - name: No images outside the allow-list
+        run: |
+          found=$(git ls-files -- \
+            ':(icase)*.png' ':(icase)*.tga' ':(icase)*.bmp' ':(icase)*.jpg' \
+            ':(icase)*.jpeg' ':(icase)*.gif' ':(icase)*.webp' ':(icase)*.tif' \
+            ':(icase)*.tiff' ':(icase)*.hdr' ':(icase)*.exr' ':(icase)*.ico' \
+            ':(exclude)engine/nvforever/assets/icon.png' \
+            ':(exclude)engine/nvforever/assets/nvforever.ico' \
+            ':(exclude)engine/nvf-play/assets/dialogue/classic.png' \
+            ':(exclude)android/app/src/main/res/mipmap-mdpi/ic_launcher.png' \
+            ':(exclude)android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png' \
+            ':(exclude)android/app/src/main/res/mipmap-mdpi/ic_launcher_monochrome.png' \
+            ':(exclude)android/app/src/main/res/mipmap-hdpi/ic_launcher.png' \
+            ':(exclude)android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png' \
+            ':(exclude)android/app/src/main/res/mipmap-hdpi/ic_launcher_monochrome.png' \
+            ':(exclude)android/app/src/main/res/mipmap-xhdpi/ic_launcher.png' \
+            ':(exclude)android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png' \
+            ':(exclude)android/app/src/main/res/mipmap-xhdpi/ic_launcher_monochrome.png' \
+            ':(exclude)android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png' \
+            ':(exclude)android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png' \
+            ':(exclude)android/app/src/main/res/mipmap-xxhdpi/ic_launcher_monochrome.png' \
+            ':(exclude)android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png' \
+            ':(exclude)android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png' \
+            ':(exclude)android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_monochrome.png' \
+            ':(exclude)crates/nvf-launcher/assets/icon-64.png' \
+            ':(exclude)crates/nvf-launcher/assets/logo-256.png' \
+            ':(exclude)crates/nvf-launcher/assets/nvf-launcher.ico' \
+            ':(exclude)engine/vendor/*')
+          if [ -n "$found" ]; then
+            echo "::error::Images may be screenshots or textures from the game; only the allow-list in game-data-guard.yml is accepted:"
+            echo "$found"
+            exit 1
+          fi
+      - name: No file over 5 MB
+        run: |
+          big=$(git ls-files -z | xargs -0 -r stat -c '%s %n' | awk '$1 > 5*1024*1024')
+          if [ -n "$big" ]; then
+            echo "::error::Files over 5 MB (game-derived dumps or binaries?):"
+            echo "$big"
+            exit 1
+          fi
+
+      - name: Check workflow permissions and action pins
+        shell: bash
+        run: python3 tools/release/check_workflows.py
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable action revision; compiler version pinned below
         with:
-          toolchain: stable
+          toolchain: "1.100.1"
 
       - name: Install upstream Linux build dependencies
         shell: bash
@@ -70,6 +173,28 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev glslang-tools
           { rustc -Vv; cargo -V; df -h .; } | tee -a legacy-diagnostics/manifest.txt
+
+      - name: Restore Rust dependency cache
+        id: rust_cache
+        if: inputs.use_cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: engine -> target
+          shared-key: legacy-linux-x86_64-release-gles-vulkan-v1
+          cache-workspace-crates: "false"
+          cache-bin: "false"
+
+      - name: Record restored cache and resources
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.rust_cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          {
+            echo "cache_exact_hit=${CACHE_HIT:-false-or-disabled}"
+            df -h .
+            du -sh engine/target "$HOME/.cargo/registry" "$HOME/.cargo/git" 2>/dev/null || true
+          } | tee legacy-diagnostics/resources-after-cache.txt
 
       - name: Compare backend feature graphs
         working-directory: engine
@@ -92,14 +217,14 @@ jobs:
           mkdir -p "$fixture/schemas/fnv" "$fixture/schemas/nif" "$fixture/schemas/script" "$fixture/lang" "$fixture/game dir"
           touch "$fixture/schemas/script/functions.json" "$fixture/lang/ru.toml"
           install -m 755 tools/release/run-legacy-gl.sh "$fixture/run-legacy-gl.sh"
-          printf 'experiment=E008\n' > "$fixture/manifest.txt"
+          printf 'experiment=%s\n' "$LEGACY_EXPERIMENT" > "$fixture/manifest.txt"
           cat > "$fixture/nvforever-gl" <<'SH'
           #!/usr/bin/env bash
           set -euo pipefail
           [[ "$WGPU_BACKEND" == gl && "$WGPU_SETTINGS_PRIO" == functionality ]]
           [[ "$WGPU_FORCE_FALLBACK_ADAPTER" == 0 && "$NVF_LEGACY_REQUIRE_HARDWARE_GL" == 1 && "$LIBGL_ALWAYS_SOFTWARE" == 0 ]]
           [[ "$NVF_CODE_PAGE" == 1251 && "$NVF_LEGACY_LANGUAGE" == ru && "$NVF_REPORTS" == 0 ]]
-          [[ "$NVF_LANG_DIR" == "$PWD/lang" && "$NVFOREVER_HOME" == "$PWD/test-home-e008" ]]
+          [[ "$NVF_LANG_DIR" == "$PWD/lang" && "$NVFOREVER_HOME" == "$PWD/test-home-$LEGACY_EXPERIMENT_LOWER" ]]
           [[ "$*" == *"--graphics vanilla"* && "$*" == *"--quality low"* && "$*" == *"--size 1280x800"* && "$*" == *"--window windowed"* && "$*" == *"--fps"* ]]
           [[ "$*" == *"--msaa 1"* && "$*" == *"--upscaler off"* && "$*" == *"--frame-generation off"* ]]
           printf 'arg=%s\n' "$@"
@@ -119,7 +244,7 @@ jobs:
             test "$rc" = 42
           done
           shopt -s nullglob
-          logs=("$fixture/"nvforever-legacy-e008-*.log)
+          logs=("$fixture/"nvforever-legacy-"$LEGACY_EXPERIMENT_LOWER"-*.log)
           test "${#logs[@]}" = 2
           test ! -e "$fixture/obsolete-logs"
           for log in "${logs[@]}"; do
@@ -127,6 +252,17 @@ jobs:
             grep -Fx 'launcher-fixture-stderr' "$log"
             grep -Fx 'Exit code: 42 (tee: 0)' "$log"
             grep -Fx "Full log: $log" "$log"
+          done
+          # Reject malformed and ambiguous manifests without running the application.
+          for bad in 'experiment=../escape' 'experiment=E009/escape' 'experiment=E009'; do
+            printf '%s\n' "$bad" > "$fixture/manifest.txt"
+            if [[ "$bad" == experiment=E009 ]]; then printf '%s\n' 'experiment=E010' >> "$fixture/manifest.txt"; fi
+            if "$fixture/run-legacy-gl.sh" "$fixture/game dir"; then
+              echo 'Malformed manifest was accepted' >&2
+              exit 1
+            else
+              test "$?" = 2
+            fi
           done
           echo 'Launcher fixture PASS (not an engine, GPU, or game-data test)' | tee legacy-diagnostics/launcher-fixture.txt
           rm -rf "$fixture"
@@ -139,7 +275,8 @@ jobs:
         run: |
           set -euo pipefail
           glslangValidator --version | tee ../legacy-diagnostics/glslang-version.txt
-          cargo test --release --locked -p nvf-shader-tests --test legacy_gl_depth --features legacy-gl-depth -j 4 2>&1 | tee ../legacy-diagnostics/gl009-shader-tests.log
+          { time cargo test --release --locked -p nvf-shader-tests --test legacy_gl_depth --features legacy-gl-depth -j 4 --timings; } 2>&1 | tee ../legacy-diagnostics/gl009-shader-tests.log
+          cp target/cargo-timings/cargo-timing.html ../legacy-diagnostics/shader-timing.html
           git diff --exit-code -- Cargo.lock ../Cargo.lock
 
       - name: Build only nvforever with GLES and Vulkan
@@ -147,7 +284,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --release --locked -p nvforever --features wgpu/gles -j 4 2>&1 | tee ../legacy-diagnostics/build-gl.log
+          { time cargo build --release --locked -p nvforever --features wgpu/gles -j 4 --timings; } 2>&1 | tee ../legacy-diagnostics/build-gl.log
+          cp target/cargo-timings/cargo-timing.html ../legacy-diagnostics/build-timing.html
           git diff --exit-code -- Cargo.lock ../Cargo.lock
 
       - name: Inspect executable
@@ -224,10 +362,11 @@ jobs:
           PY
           cp legacy-diagnostics/manifest.txt legacy-package/
           (cd legacy-package && sha256sum nvforever-gl run-legacy-gl.sh > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
-          tar -C legacy-package -czf legacy-dist/nvforever-legacy-e008-linux-x86_64.tar.gz .
-          tar -tvzf legacy-dist/nvforever-legacy-e008-linux-x86_64.tar.gz > legacy-diagnostics/tar-list.txt
+          tar -C legacy-package -czf legacy-dist/nvforever-legacy-${LEGACY_EXPERIMENT_LOWER}-linux-x86_64.tar.gz .
+          tar -tvzf legacy-dist/nvforever-legacy-${LEGACY_EXPERIMENT_LOWER}-linux-x86_64.tar.gz > legacy-diagnostics/tar-list.txt
           grep -E '^-rwxr-xr-x .* \./run-legacy-gl\.sh$' legacy-diagnostics/tar-list.txt
           (cd legacy-dist && sha256sum *.tar.gz) | tee legacy-diagnostics/SHA256SUMS.txt
+          stat -c 'archive_bytes=%s' legacy-dist/*.tar.gz | tee legacy-diagnostics/archive-size.txt
 
       - name: Record final disk usage
         if: always()
@@ -240,14 +379,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: legacy-e008-diagnostics
+          name: legacy-${{ env.LEGACY_EXPERIMENT_LOWER }}-diagnostics
           path: legacy-diagnostics/
           retention-days: 7
 
       - name: Upload native Linux archive without ZIP wrapper
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: legacy-dist/nvforever-legacy-e008-linux-x86_64.tar.gz
+          path: legacy-dist/nvforever-legacy-${{ env.LEGACY_EXPERIMENT_LOWER }}-linux-x86_64.tar.gz
           archive: false
           if-no-files-found: error
           retention-days: 7
