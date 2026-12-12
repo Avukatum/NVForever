@@ -212,7 +212,7 @@ impl Prompt {
         // An owned item is stolen, not taken [hypothesis: the game's word; owner's
         // playtest list 2 of 2026-10-12].
         if t.crime && matches!(t.action, Action::Take { .. }) {
-            action = "Steal".into();
+            action = Action::Steal.label();
         }
         // An Activation Prompt (XATO) of the reference, else of its activator base, in
         // place of the action word; not over a lock or an inaccessible door
@@ -234,12 +234,12 @@ impl Prompt {
             BaseData::Item(i) => Some([weight_text(i.weight.map(|w| w * n as f32)), value_text(i.worth().map(|v| v.saturating_mul(n)))]),
             _ => None,
         });
-        let mut note = t.empty.then(|| EMPTY.to_string());
+        let mut note = t.empty.then(|| fnv_util::words::tr(EMPTY).to_string());
         // A co-op revive with nothing to revive with says so, greyed [design: as the game
         // shows a missing key].
         let grey = matches!(t.action, Action::Revive { with: None });
         if grey {
-            note = Some(NOTHING_TO_REVIVE_WITH.into());
+            note = Some(fnv_util::words::tr(NOTHING_TO_REVIVE_WITH).into());
         }
         Prompt { action, name, figures, crime: t.crime, key: String::new(), note, grey, second: None }
     }

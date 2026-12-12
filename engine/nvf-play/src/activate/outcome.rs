@@ -6,7 +6,7 @@
 
 use fnv_sim::world::{Activation, Outcome};
 use fnv_sim::FormId;
-use fnv_util::words::trf;
+use fnv_util::words::{fill, tr, trf};
 use fnv_world::WorldIndex;
 
 /// Lock level meaning "requires a key" [hypothesis, simulation.md §5].
@@ -102,37 +102,58 @@ impl Action {
     /// the engine's short functional phrases]. A lock's level is named as the editor's
     /// documentation names it ([`lock_text`]).
     pub fn label(&self) -> String {
+        self.label_with(tr)
+    }
+
+    // Keep the translator injectable for tests without changing the process-wide language.
+    fn label_with(&self, translate: impl Fn(&'static str) -> &'static str) -> String {
         match self {
-            Action::Take { .. } => "Take".into(),
-            Action::Open => "Open".into(),
-            Action::Close => "Close".into(),
-            Action::Travel { to: Some(to) } => format!("Open: {to}"),
-            Action::Travel { to: None } => "Open".into(),
-            Action::Unlock => "Unlock (key)".into(),
-            Action::Locked { level } => format!("Locked ({})", lock_text(*level)),
+            Action::Take { .. } => translate("Take").into(),
+            Action::Open => translate("Open").into(),
+            Action::Close => translate("Close").into(),
+            Action::Travel { to: Some(to) } => fill(translate("Open: {to}"), &[("to", to)]),
+            Action::Travel { to: None } => translate("Open").into(),
+            Action::Unlock => translate("Unlock (key)").into(),
+            Action::Locked { level } => {
+                let level = match *level {
+                    0 => translate("Very Easy").into(),
+                    25 => translate("Easy").into(),
+                    50 => translate("Average").into(),
+                    75 => translate("Hard").into(),
+                    100 => translate("Very Hard").into(),
+                    KEY_ONLY_LEVEL => translate("Requires Key").into(),
+                    n => fill(translate("level {level}"), &[("level", &n)]),
+                };
+                fill(translate("Locked ({level})"), &[("level", &level)])
+            },
             // Our words for the tweak's prompt.
-            Action::UsePassword => "Locked (Use Password)".into(),
-            Action::Talk => "Talk".into(),
+            Action::UsePassword => translate("Locked (Use Password)").into(),
+            Action::Talk => translate("Talk").into(),
             // [hypothesis: the original's word for picking a pocket]
-            Action::Steal => "Steal".into(),
-            Action::Search => "Search".into(),
-            Action::Activate => "Activate".into(),
+            Action::Steal => translate("Steal").into(),
+            Action::Search => {
+                // "Search" in the settings is a noun, not the action of looting a body.
+                let key = "Search (a body or container)";
+                let word = translate(key);
+                if word == key { "Search".into() } else { word.into() }
+            }
+            Action::Activate => translate("Activate").into(),
             // [hypothesis, hacking.md §8: the original's word for a terminal]
-            Action::Access => "Access".into(),
+            Action::Access => translate("Access").into(),
             // [hypothesis: the original's word; activators.md §9]
-            Action::Drink => "Drink".into(),
-            Action::Disarm => "Disarm".into(),
+            Action::Drink => translate("Drink").into(),
+            Action::Disarm => translate("Disarm").into(),
             Action::Name | Action::Hostile => String::new(),
             // [hypothesis: the flag's name, cells-refs.md §2]
-            Action::Inaccessible => "Inaccessible".into(),
+            Action::Inaccessible => translate("Inaccessible").into(),
             // [design: the game's own rollover with the verb]
-            Action::Revive { .. } => "Revive".into(),
+            Action::Revive { .. } => translate("Revive").into(),
             // [design: an interact prompt, as Talk is on NPCs]
-            Action::Player => "Interact".into(),
+            Action::Player => translate("Interact").into(),
             // [design: "Wait for <name>"]
-            Action::HostOnly { host } => trf("Wait for {host}", &[("host", host)]),
+            Action::HostOnly { host } => fill(translate("Wait for {host}"), &[("host", host)]),
             // Our word for the tweak's prompt.
-            Action::ReviveCompanion => "Revive".into(),
+            Action::ReviveCompanion => translate("Revive").into(),
         }
     }
 }
@@ -142,12 +163,16 @@ impl Action {
 /// owner's screenshots, docs/spec-notes/reticle.md §3; the words are [`Action::label`]'s]. A stack is named with its count; a door that leads
 /// elsewhere by where it leads, with the action "Open" [hypothesis, reticle.md §5].
 pub fn prompt(name: &str, action: &Action) -> (String, String) {
+    prompt_with(name, action, tr)
+}
+
+fn prompt_with(name: &str, action: &Action, translate: impl Fn(&'static str) -> &'static str) -> (String, String) {
     match action {
-        Action::Take { count } if *count > 1 => (action.label(), format!("{name} ({count})")),
-        Action::Travel { to: Some(to) } => ("Open".into(), to.clone()),
+        Action::Take { count } if *count > 1 => (action.label_with(translate), format!("{name} ({count})")),
+        Action::Travel { to: Some(to) } => (translate("Open").into(), to.clone()),
         // [design: "E) Revive <name> (Stimpak)"]
-        Action::Revive { with: Some(with) } => (action.label(), format!("{name} ({with})")),
-        _ => (action.label(), name.to_string()),
+        Action::Revive { with: Some(with) } => (action.label_with(translate), format!("{name} ({with})")),
+        _ => (action.label_with(translate), name.to_string()),
     }
 }
 
@@ -347,6 +372,32 @@ mod tests {
     fn a_scripted_activation_says_nothing() {
         let a = Activation { script: Some(FormId(7)), ..act(Outcome::Activated) };
         assert_eq!(run(&a), vec![]);
+    }
+
+    #[test]
+    fn russian_action_prompts_and_english_fallback() {
+        let table = fnv_util::words::Table::parse("ru", include_str!("../../../../lang/ru.toml")).expect("shipped Russian dictionary");
+        let ru = |key| fnv_util::words::tr_in(key, Some(&table));
+        let en = |key| fnv_util::words::tr_in(key, None);
+        let cases = [
+            (Action::Open, "Открыть", "Open"),
+            (Action::Close, "Закрыть", "Close"),
+            (Action::Take { count: 1 }, "Взять", "Take"),
+            (Action::Steal, "Украсть", "Steal"),
+            (Action::Search, "Обыскать", "Search"),
+            (Action::Name, "", ""),
+            (Action::Hostile, "", ""),
+            (Action::Travel { to: None }, "Открыть", "Open"),
+            (Action::Locked { level: 50 }, "Заперто (Средне)", "Locked (Average)"),
+        ];
+        for (action, russian, english) in cases {
+            assert_eq!(action.label_with(ru), russian);
+            assert_eq!(action.label_with(en), english);
+        }
+        let travel = Action::Travel { to: Some("Goodsprings".into()) };
+        assert_eq!(prompt_with("Door", &travel, ru), ("Открыть".into(), "Goodsprings".into()));
+        assert_eq!(prompt_with("Door", &travel, en), ("Open".into(), "Goodsprings".into()));
+        assert_eq!(prompt_with("Stimpak", &Action::Take { count: 3 }, ru), ("Взять".into(), "Stimpak (3)".into()));
     }
 
     #[test]
