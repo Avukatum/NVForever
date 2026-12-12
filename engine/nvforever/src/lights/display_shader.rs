@@ -1,5 +1,23 @@
 //! Production PBR source preparation shared by LightsPlugin and CPU shader checks.
 
+/// Bevy's Tony McMapface curve [observed: bevy_core_pipeline 0.20.1 `tonemapping.wesl`],
+/// the main view's tonemapper (every other view here has none).
+pub(crate) const BEVY_TONY: &str = "} @elif(TONEMAP_METHOD_TONY_MC_MAPFACE) {\n    color = sample_tony_mc_mapface_lut(color);";
+
+/// The original's display: its lit colour, a display value, is shown as it is and held to
+/// 1 per channel (world.md §8 "Light on surfaces in display values") [hypothesis, from the
+/// original's frames: the Dead Money lantern's wall clips to (255, 255, 255) and, under
+/// Dead Money's weather, to (255, 255, 101), saturated, where Tony McMapface turns bright
+/// light pale and never reaches white]. The tonemapping pass keeps running, and with it
+/// the eye adaptation's exposure (eye_adapt.rs), which Bevy applies in that pass.
+pub(crate) const GAME_CLIP: &str = "} @elif(TONEMAP_METHOD_TONY_MC_MAPFACE) {\n    color = min(color, vec3(1.0));";
+
+/// With HDR output (hdr.rs) the values above 1 stay: the image-space grade keeps them
+/// apart from its clipped picture and the HDR pass maps them between paper white and the
+/// screen's peak. Everything at or below 1 is the same as with [`GAME_CLIP`].
+pub(crate) const GAME_HDR: &str = "} @elif(TONEMAP_METHOD_TONY_MC_MAPFACE) {\n    color = max(color, vec3(0.0));";
+
+
 /// Bevy's attenuation: windowed inverse square [observed: bevy_pbr 0.20.1].
 pub(crate) const BEVY_ATTENUATION: &str = "return getRangeFalloff(distanceSquare, inverseRangeSquared) * 1.0 / max(distanceSquare, 0.0001);";
 

@@ -56,22 +56,7 @@ pub fn display_ambient(c: [f32; 3]) -> Color {
 /// functions (`bevy_core_pipeline::tonemapping`).
 const TONEMAPPING_SHARED: &str = "embedded://bevy_core_pipeline/tonemapping.wesl";
 
-/// Bevy's Tony McMapface curve [observed: bevy_core_pipeline 0.20.1 `tonemapping.wesl`],
-/// the main view's tonemapper (every other view here has none).
-const BEVY_TONY: &str = "} @elif(TONEMAP_METHOD_TONY_MC_MAPFACE) {\n    color = sample_tony_mc_mapface_lut(color);";
-
-/// The original's display: its lit colour, a display value, is shown as it is and held to
-/// 1 per channel (world.md §8 "Light on surfaces in display values") [hypothesis, from the
-/// original's frames: the Dead Money lantern's wall clips to (255, 255, 255) and, under
-/// Dead Money's weather, to (255, 255, 101), saturated, where Tony McMapface turns bright
-/// light pale and never reaches white]. The tonemapping pass keeps running, and with it
-/// the eye adaptation's exposure (eye_adapt.rs), which Bevy applies in that pass.
-const GAME_CLIP: &str = "} @elif(TONEMAP_METHOD_TONY_MC_MAPFACE) {\n    color = min(color, vec3(1.0));";
-
-/// With HDR output (hdr.rs) the values above 1 stay: the image-space grade keeps them
-/// apart from its clipped picture and the HDR pass maps them between paper white and the
-/// screen's peak. Everything at or below 1 is the same as with [`GAME_CLIP`].
-const GAME_HDR: &str = "} @elif(TONEMAP_METHOD_TONY_MC_MAPFACE) {\n    color = max(color, vec3(0.0));";
+use self::display_shader::{BEVY_TONY, GAME_CLIP, GAME_HDR};
 
 /// Set once the clip is in place (`NVF_TONEMAP=tony` keeps Bevy's curve, a test aid);
 /// sky.rs then leaves out its inverse of Tony McMapface.

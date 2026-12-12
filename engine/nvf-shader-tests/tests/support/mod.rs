@@ -68,7 +68,12 @@ impl Compiler {
         compiler.register("bevy_pbr/render/pbr_lighting.wesl", lighting);
         let root = engine.join("vendor/bevy_core_pipeline/src");
         for relative in ["tonemapping.wesl", "tonemapping/lut_bindings.wesl"] {
-            let source = fs::read_to_string(root.join(relative)).expect("production tonemapping shader");
+            let mut source = fs::read_to_string(root.join(relative)).expect("production tonemapping shader");
+            if relative == "tonemapping.wesl" {
+                use production_display_shader::{BEVY_TONY, GAME_CLIP};
+                assert_eq!(source.matches(BEVY_TONY).count(), 1, "production SDR display clip anchor");
+                source = source.replace(BEVY_TONY, GAME_CLIP);
+            }
             compiler.register(&format!("bevy_core_pipeline/{relative}"), source);
         }
         compiler
