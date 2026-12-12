@@ -25,3 +25,5 @@
 
 ## Шаблон следующего эксперимента
 Создать experiments/E<N>.md: дата, ID задач, цель/гипотеза, точные source SHA/workflow SHA, изменения/откат, Actions run/artifact, параметры, T0–T9 PASS/FAIL/UNTESTED по относящимся критериям, наблюдение/первая ошибка, вывод и следующий шаг. Не публиковать сырые логи. Обновить BACKLOG и STATUS; не переписывать все остальные файлы.
+
+- [E018](experiments/E018.md) — IN_PROGRESS: LOC-004 implemented, next optimization and hitch/transition fixes pending; new informal Wine baseline ~50 FPS room/20 FPS dips. Not ready to dispatch.
