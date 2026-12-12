@@ -26,4 +26,4 @@
 ## Шаблон следующего эксперимента
 Создать experiments/E<N>.md: дата, ID задач, цель/гипотеза, точные source SHA/workflow SHA, изменения/откат, Actions run/artifact, параметры, T0–T9 PASS/FAIL/UNTESTED по относящимся критериям, наблюдение/первая ошибка, вывод и следующий шаг. Не публиковать сырые логи. Обновить BACKLOG и STATUS; не переписывать все остальные файлы.
 
-- [E018](experiments/E018.md) — IN_PROGRESS: LOC-004 implemented, next optimization and hitch/transition fixes pending; new informal Wine baseline ~50 FPS room/20 FPS dips. Not ready to dispatch.
+- [E018](experiments/E018.md) — AWAITING_CI: partial candidate, new owner architecture strategy; LOC-004, LR-005 classical highlight/zero-weight, PLAY-002 narrow cover, PERF-009 initial preview/slow-look coalescing, DDS trace removal. Full independent pipeline and real prewarm remain open.

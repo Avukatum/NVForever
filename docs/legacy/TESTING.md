@@ -119,3 +119,11 @@ sha256sum -c SHA256SUMS.txt &&
 ./run-legacy-gl.sh "$PWD/../FalloutNV"
 ```
 Default Legacy, no extra env needed. One target run: New Game, skip intro if convenient, reach house; after warmup look at same area with rays for ~30–60 seconds; move camera slightly if possible to observe intersections, authored angle, fog, opacity/overlap; exit normally and attach full unique nvforever-legacy-e015-*.log saved alongside executable. Record obvious visual issues relative to original (hard contact lines can be normal vanilla, not automatically regression). Check log renderer=Legacy and selected no-fade, then per-draw flags on both E014 objects NVF_LEGACY_NO_FADE present / NVF_SOFT_FADE absent. Global DEPTH_PREPASS may still appear and is correct. Compare wall ~175–185ms, transparent ~148–158ms, opaque ~24–25ms, two conditional means/n and coverage, FPS; don't sum unmatched samples. No mandatory Modern/Wine repeat. If needed for diagnosis only, NVF_RENDERER=modern restores old behavior in same binary; no Simple/Near-only. T0–T9 E015 hardware/visual gates pending.
+
+
+## E018 — hardware test after CI/package PASS
+```bash
+grep -Fx 'source_sha=639692501630c6c54afd3b975d850ecf76f4408b' manifest.txt &&
+./run-legacy-gl.sh "$PWD/../FalloutNV"
+```
+Same Data path as usual (adjust if needed), 1280×800 windowed Vanilla Low ru. New Game, note film/room flash, doctor dialogue, reflectron stall, initial preview and sex/slider changes, normal exit after comparable steady views. Inspect highlights/normal/emissive/color/fog and Open/Take translations. Whole unique log, compare opaque/transparent/root wall and CPU separately. Optional only if needed A/B NVF_LEGACY_CLASSIC_LIGHT=0 (classic alone), NVF_LEGACY_SKIP_ZERO_LIGHT=0, NVF_LEGACY_CREATOR_COVER=0. No forced new Wine run. Subsequent coverage Goodsprings/exterior/interiors/Strip/combat/lights/water/particles/Pip-Boy/HDR/ImageSpace. Test compiled active shader definitions and actual path, not marker alone. T0–T9 not all passed by package.
