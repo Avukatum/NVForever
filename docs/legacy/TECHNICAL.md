@@ -1,5 +1,14 @@
 # Техническая архитектура и дорожная карта
 
+## АКТУАЛЬНО — BUILD-OPT-001 / E008 (2026-12-12)
+
+[наблюдение] E008 [run 48922427347](https://github.com/Avukatum/NVForever/actions/runs/48922427347) completed/success, исходники `9f4d2be2d16055eb01da9c6a4e2ebbad6dee731d`, workflow head `b63c5911f7b50a8752916118b5bb3e99e934fc3a`. Все шаги, включая GL-009 shader regression, прошли. 26m12s wall; shader test 1m40s; build 22m45s; target 7.9G; ELF 1500729048 bytes; rustc 1.100.1. Архив E008 отсутствует (владелец сообщил о случайном удалении; API показывает только diagnostics 16595775494). Аппаратного результата ещё нет.
+
+[код] Инфраструктурная ревизия `4597ee869faeea94d4922a53b3b8648ba7278fe1` на legacy-opengl: только launcher и workflow triggers, без изменений игрового движка. Универсальный workflow main `5fdf63d24cee33c5603bc2ba1d2c1d9eb3986779`. Обе game-data-guard проверки success: runs 48925152687 и 48925269281; тяжёлый upstream CI не запущен. Подробности, правила кэша и восстановление — [BUILD-OPT-001](BUILD-OPT-001.md).
+
+[план] Восстановить E008 новым ручным запуском [Legacy OpenGL build](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml), branch main, experiment=E008, source_sha=4597ee869faeea94d4922a53b3b8648ba7278fe1, use_cache=true, keep_debug_info=true. Это новая инфраструктурная ревизия E008, не E009; manifest должен содержать её фактический SHA. Первый запуск создаёт кэш; проверить run и post-cache, сохранить архив. После получения архивa — аппаратный E008 по TESTING.md. НЕ приступать к E009 до результата аппаратного теста. Старые записи ниже исторические; не требовать старых резервных веток и не редактировать YAML ради смены номера/SHA.
+
+
 ## E008 — GL-009 raw-only depth translation, реализация 2026-12-12
 
 [код] E008 подготовлена, CI и аппаратный тест ещё не выполнены. Контрольная ветка `legacy-e007` проверена на `b25740438f52c1ca6b6050238759dc29286479e5`; рабочая `legacy-opengl` — `9f4d2be2d16055eb01da9c6a4e2ebbad6dee731d`. Коммиты: GL-009 Naga/HAL `74e372a7423220815cef32d34c0a3a9f2b3c14c4`; shader regressions `98a83ddc1fcd758b606411fe7f70035296515949`; launcher `9f4d2be2d16055eb01da9c6a4e2ebbad6dee731d`. Workflow main `f0ee6ced99bae3afeb84f6157c793acfc24c32e3` закрепляет точный E008 source. [Ручная сборка](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml), main, keep_debug_info=true по умолчанию. Run ID появится после запуска владельцем; автоматический dispatch через подключённый GitHub недоступен.
