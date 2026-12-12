@@ -37,6 +37,7 @@ pub(super) struct PassWindow {
     root_sum: Stats,
     wall: Stats,
     rejected_wall: Stats,
+    rejected_pairs: u64,
     roots: BTreeMap<String, Stats>,
     nested: BTreeMap<String, Stats>,
 }
@@ -56,6 +57,10 @@ impl PassWindow {
         }
         let mut root_sum = None;
         for (path, ms) in values {
+            if path == "render/zz:invalid_timestamp_pairs" {
+                if ms.is_finite() && ms >= 0.0 { self.rejected_pairs = self.rejected_pairs.saturating_add(ms as u64); }
+                continue;
+            }
             if !ms.is_finite() || ms < 0.0 {
                 continue;
             }
@@ -113,9 +118,9 @@ impl PassWindow {
 
     pub(super) fn report(&self, seconds: f64) -> String {
         format!(
-            "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} rejected_gpu_wall={} | roots [{}] | nested (not added) [{}]",
+            "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} rejected_gpu_wall={} rejected_timestamp_pairs={} | roots [{}] | nested (not added) [{}]",
             self.imported, self.root_sum.n, self.lag.describe(), self.root_sum.describe(),
-            self.wall.describe(), self.rejected_wall.describe(), Self::ranked(&self.roots, 12), Self::ranked(&self.nested, 8),
+            self.wall.describe(), self.rejected_wall.describe(), self.rejected_pairs, Self::ranked(&self.roots, 12), Self::ranked(&self.nested, 8),
         )
     }
 }

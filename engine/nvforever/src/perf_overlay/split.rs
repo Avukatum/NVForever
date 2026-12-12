@@ -513,7 +513,7 @@ pub(super) fn log_gpu_passes(
             if let Some(store) = store.as_deref().filter(|_| clock.0.began().is_some_and(|b| began >= b)) {
                 let values = store.iter().filter_map(|d| {
                     let path = d.path().as_str();
-                    if !path.starts_with("render/") || !path.ends_with("/elapsed_gpu") {
+                    if !path.starts_with("render/") || (!path.ends_with("/elapsed_gpu") && path != "render/zz:invalid_timestamp_pairs") {
                         return None;
                     }
                     let m = d.measurements().find(|m| m.time == imported)?;

@@ -10,7 +10,7 @@ use bevy_log::info_span;
 use bevy_render::{
     camera::ExtractedCamera,
     diagnostic::RecordDiagnostics,
-    render_phase::ViewSortedRenderPhases,
+    render_phase::{DrawFunctions, ViewSortedRenderPhases},
     render_resource::{PipelineCache, RenderPassDescriptor, StoreOp},
     renderer::{RenderContext, ViewQuery},
     view::{ExtractedView, ViewDepthStencilTexture, ViewTarget},
@@ -99,6 +99,9 @@ pub fn main_transparent_pass_3d(
             && !std::env::var("NVF_PLAY_TEST_PROFILE_STATS").is_ok_and(|v| v.trim() == "1");
         let result = if detail {
             let items = &transparent_phase.items;
+            let draw_functions = world.resource::<DrawFunctions<Transparent3d>>();
+            let mut draw_functions = draw_functions.write();
+            draw_functions.prepare(world);
             let mut start = 0;
             let mut groups = 0;
             let mut result = Ok(());
@@ -121,10 +124,23 @@ pub fn main_transparent_pass_3d(
                         }
                         end += item.batch_range.len().max(1);
                     }
-                    format!("pipeline-{} draw-{:?}", first.pipeline.id(), first.draw_function)
+                    format!("pipeline-{:?} draw-{}", first.pipeline, first.draw_function.0)
                 };
                 let span = diagnostics.pass_span(&mut render_pass, name);
-                result = transparent_phase.render_range(&mut render_pass, world, view_entity, start..end.min(items.len()));
+                // The normal sorted phase prepares draw functions exactly once.
+                // Keep its identical batch iteration and error handling within each span.
+                let mut index = start;
+                while index < end.min(items.len()) {
+                    let (_, item) = items.get_index(index).unwrap();
+                    if item.batch_range.is_empty() {
+                        index += 1;
+                    } else {
+                        let draw = draw_functions.get_mut(item.draw_function).unwrap();
+                        result = draw.draw(world, &mut render_pass, view_entity, item);
+                        if result.is_err() { break; }
+                        index += item.batch_range.len();
+                    }
+                }
                 span.end(&mut render_pass);
                 if result.is_err() { break; }
                 start = end;
