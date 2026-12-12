@@ -32,3 +32,11 @@ path = "tests/reflection_gate.rs"
 [[test]]
 name = "sky"
 path = "tests/sky.rs"
+
+[features]
+legacy-gl-depth = ["naga/glsl-out"]
+
+[[test]]
+name = "legacy_gl_depth"
+path = "tests/legacy_gl_depth.rs"
+required-features = ["legacy-gl-depth"]
