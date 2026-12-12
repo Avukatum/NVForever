@@ -67,3 +67,18 @@ vulkaninfo --summary
 
 ## E013 — known hardware blocker (do not repeat unchanged)
 [наблюдение] E013 exact source `a8aaf06f3ffc26859acd0deb5a2adb3b72d1f3b0`, CI run 48986320215 PASS; hardware launch FAILs ~4.64s after intro skip when object diagnostics call `Mesh::count_vertices()` on a mesh already extracted to RenderWorld (panic at `perf_overlay/split.rs:541`). `Mesh::indices()` has the same unsafe contract. E013's default `NVF_LEGACY_GPU_PASSES=1` triggers the path. Do not ask the owner to rerun unchanged E013. Existing E013 binary can bypass the report with `NVF_LEGACY_GPU_PASSES=0`, but this is not a fix or new baseline. E012 remains last successful hardware baseline. E014 must pass a render-world-only mesh regression test and hardware New Game → opening → house → normal exit before it is considered usable. See [E013](experiments/E013.md).
+
+
+## E014 — безопасная объектная диагностика Mesh
+
+### CI и сборка
+- Полный `ci.yml` запускать на ветке `legacy-opengl`: он должен выполнить Rust tests и clippy для изменённого crate `nvforever`; три новых unit tests находятся в `perf_overlay::split::tests`.
+- Пакетную сборку запускать через `legacy-build.yml` с ветки `main`: `experiment=E014`, `source_sha` пустой (разрешить HEAD `legacy-opengl`), `use_cache=true`, `use_compiler_cache=true`, `keep_debug_info=true`.
+- До аппаратного запуска сверить manifest `source_sha=a977e1cf2cc72e20c95b1b5887711ea1025ba47a`, checksums и успешные CI jobs. Legacy build workflow сам по себе не запускает unit tests из `nvforever`; для них нужен `ci.yml`.
+
+### Аппаратная приёмка
+Обычный launcher без отключения диагностики: 1280×800, windowed, Vanilla Low, ru; `NVF_LEGACY_GPU_PASSES=1`, `NVF_LEGACY_TRANSPARENT_DETAIL=1`, `NVF_FPS_LOG=5`. Не использовать обход E013 `NVF_LEGACY_GPU_PASSES=0`.
+
+New Game → вступление → начальная сцена → дом доктора Митчелла. После перехода удерживать сопоставимый стабильный ракурс около 60 с; приложить полный уникальный лог. Проверить отсутствие panic, наличие `legacy transparent object:` записей при наличии подходящих горячих объектов (до 8 пар; одиночные calls/instances, mean ≥5 ms), идентификаторы mesh/material и геометрию либо явный статус `unavailable:render_world_extracted`. Даже при недоступной геометрии запись должна сохранять материал, AABB, world position и projected bounds. Отсутствие подходящих объектов в выборке фиксировать как отсутствие выборки, а не как доказательство корректной идентификации. Проверить штатный exit code 0.
+
+FPS/frametime сравнивать с E012 только после стабилизации в том же ракурсе и при тех же настройках; не делать выводов по короткому переходному периоду. Wine по-прежнему отложен.
