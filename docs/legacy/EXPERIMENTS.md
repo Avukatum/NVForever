@@ -18,6 +18,7 @@
 - [E013](experiments/E013.md)
 - [E014](experiments/E014.md)
 - [E015](experiments/E015.md)
+- [E016](experiments/E016.md)
 - [Общие исторические записи](experiments/context.md)
 - [Полный оригинал с исходным порядком](archive/2026-12-12-pre-reorg/EXPERIMENTS.md)
 
