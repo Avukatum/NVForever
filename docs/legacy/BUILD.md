@@ -1,5 +1,17 @@
 # Сборка без локального Rust: GitHub Actions
 
+## АКТУАЛЬНО — E008 workflow подготовлен (2026-12-12)
+
+[код] E008 подготовлена, CI и аппаратный тест ещё не выполнены. Контрольная ветка `legacy-e007` проверена на `b25740438f52c1ca6b6050238759dc29286479e5`; рабочая `legacy-opengl` — `9f4d2be2d16055eb01da9c6a4e2ebbad6dee731d`. Коммиты: GL-009 Naga/HAL `74e372a7423220815cef32d34c0a3a9f2b3c14c4`; shader regressions `98a83ddc1fcd758b606411fe7f70035296515949`; launcher `9f4d2be2d16055eb01da9c6a4e2ebbad6dee731d`. Workflow main `f0ee6ced99bae3afeb84f6157c793acfc24c32e3` закрепляет точный E008 source. [Ручная сборка](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml), main, keep_debug_info=true по умолчанию. Run ID появится после запуска владельцем; автоматический dispatch через подключённый GitHub недоступен.
+
+[код] Статическая проверка launcher: сохранён mode 100755, hash-object совпадает с Git blob 10b8dbbc8a0c5864a87413f23aa7d7f997151bfc; bash -n PASS, два запуска с заглушкой exit 42 PASS (два уникальных colocated logs, stdout/stderr, tee, фактический exit code, профиль и флаги, obsolete log dir не создаётся). Это не тест движка или GPU. Workflow pin/manifest/archive/dispatch/debug switch и fixture проверены структурно, не исполнены. Добавлен opt-in cargo test -p nvf-shader-tests --test legacy_gl_depth --features legacy-gl-depth с GLSL checked/unchecked 2D/array/MSAA, comparison-only, negative mixed/ES/Restrict, SPIR-V и glslangValidator в CI. Локально Rust не компилировался, glslang/shader tests ещё не запускались. Не выдавать их за PASS.
+
+[код] CI добавляет glslang-tools и NVF_LEGACY_GLSLANG=1 для нового shader test, оставляет cargo lock check, обе backend features, license checks, ldd, fixture, raw tar.gz, debug switch. Архив: `nvforever-legacy-e008-linux-x86_64.tar.gz`. Никаких локальных сборок Rust. Сохранить E007 как контрольную версию; при CI failure передать первый шаг/лог, не подменять source pin.
+
+---
+
+**Предыдущие записи ниже — исторические; актуальная информация E008 выше.**
+
 ## АКТУАЛЬНО — E007 CI completed/success, аппаратный тест FAIL
 
 [наблюдение] E007 CI [run 48874887139](https://github.com/Avukatum/NVForever/actions/runs/48874887139) completed/success, job 150300849592; все шаги (launcher fixture, GLES/Vulkan feature graphs, build, ldd, licenses/checksum, raw archive) success. Workflow head d58768302c7a7d475817e804300a8b14b3e4a022, source pin b25740438f52c1ca6b6050238759dc29286479e5. Архив [16570237577](https://github.com/Avukatum/NVForever/actions/runs/48874887139/artifacts/16570237577), 295659532 bytes, artifact digest sha256:3164e5a14d92b7caf7c7907c462f96e4828b32fe00c270484dcc54c3c780abe5. Diagnostics 16570137733. Не путать artifact digest с SHA256 внутреннего ELF. Ранее записанный локальный PASS без сохранённого подтверждения не считать установленным; CI fixture подтверждён независимо.

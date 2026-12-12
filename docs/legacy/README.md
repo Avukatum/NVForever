@@ -1,5 +1,15 @@
 # NVForever Legacy Edition
 
+## Текущая версия — E008 source ready, CI/hardware pending
+
+[код] E008 подготовлена, CI и аппаратный тест ещё не выполнены. Контрольная ветка `legacy-e007` проверена на `b25740438f52c1ca6b6050238759dc29286479e5`; рабочая `legacy-opengl` — `9f4d2be2d16055eb01da9c6a4e2ebbad6dee731d`. Коммиты: GL-009 Naga/HAL `74e372a7423220815cef32d34c0a3a9f2b3c14c4`; shader regressions `98a83ddc1fcd758b606411fe7f70035296515949`; launcher `9f4d2be2d16055eb01da9c6a4e2ebbad6dee731d`. Workflow main `f0ee6ced99bae3afeb84f6157c793acfc24c32e3` закрепляет точный E008 source. [Ручная сборка](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml), main, keep_debug_info=true по умолчанию. Run ID появится после запуска владельцем; автоматический dispatch через подключённый GitHub недоступен.
+
+GL-009: Naga/HAL direct raw-only depth fetch для desktop GL вместо отключения soft fade. Подробности — [TECHNICAL](TECHNICAL.md), [STATUS](STATUS.md), [HANDOFF](HANDOFF.md), [TESTING](TESTING.md). Старые записи ниже исторические. Не считать игру запущенной до hardware.
+
+---
+
+**Предыдущие записи ниже — исторические; актуальная информация E008 выше.**
+
 ## Текущая версия — E007: CI PASS, аппаратный New Game FAIL
 
 [наблюдение] E007 CI [run 48874887139](https://github.com/Avukatum/NVForever/actions/runs/48874887139) completed/success, job 150300849592; все шаги (launcher fixture, GLES/Vulkan feature graphs, build, ldd, licenses/checksum, raw archive) success. Workflow head d58768302c7a7d475817e804300a8b14b3e4a022, source pin b25740438f52c1ca6b6050238759dc29286479e5. Архив [16570237577](https://github.com/Avukatum/NVForever/actions/runs/48874887139/artifacts/16570237577), 295659532 bytes, artifact digest sha256:3164e5a14d92b7caf7c7907c462f96e4828b32fe00c270484dcc54c3c780abe5. Diagnostics 16570137733. Не путать artifact digest с SHA256 внутреннего ELF. Ранее записанный локальный PASS без сохранённого подтверждения не считать установленным; CI fixture подтверждён независимо.

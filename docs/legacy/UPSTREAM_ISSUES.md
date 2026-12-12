@@ -1,5 +1,13 @@
 # Реестр проблем для передачи разработчикам NVForever (upstream)
 
+## Дополнение 2026-12-12 — GL-009 / UP-007, известное ограничение Naga GLSL
+
+Категория: upstream limitation, кандидат к передаче (не отправлен). E007 hardware: Intel Iris Pro P5200, Mesa 26.2.4 GL 4.6, alpha blend pipeline fails on WGSL raw depth textureLoad. Vendor Naga 30.0.1 явно отвергает операцию; актуальный trunk сохраняет запрет. Существующие обсуждения [wgpu #7361](https://github.com/gfx-rs/wgpu/issues/7361), [Bevy #21300](https://github.com/bevyengine/bevy/issues/21300), [wgpu #10878](https://github.com/gfx-rs/wgpu/issues/10878), [PR #11231](https://github.com/gfx-rs/wgpu/pull/11231) (merged NEAREST), [Bevy #23061](https://github.com/bevyengine/bevy/issues/23061). Не создавать дубликат и не отправлять ничего без поручения. E008 experimental patch 74e372a7423220815cef32d34c0a3a9f2b3c14c4, тест 98a83ddc1fcd758b606411fe7f70035296515949, CI/hardware pending; direct raw-only desktop D2/array/MSAA, mixed/ES/Restrict не реализованы. До передачи проверить реальный compiler/driver и минимальный reproducer, актуальное состояние существующих issues. UP-001–006 не закрыты.
+
+---
+
+**Предыдущие записи ниже — исторические; актуальная информация E008 выше.**
+
 Создан: 2026-12-11. Назначение: собирать обнаруженные при работе над Legacy Edition вероятные общие дефекты и ограничения оригинального NVForever, независимо от экспериментов E001–E004. Целевой репозиторий для будущих сообщений: [LootJunkieAzza/NVForever Issues](https://github.com/LootJunkieAzza/NVForever/issues).
 
 ## Правила

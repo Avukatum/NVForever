@@ -1,5 +1,23 @@
 # Нативные тесты и критерии приёмки
 
+## АКТУАЛЬНО — E008 проверка GL-009 (2026-12-12)
+
+[код] E008 подготовлена, CI и аппаратный тест ещё не выполнены. Контрольная ветка `legacy-e007` проверена на `b25740438f52c1ca6b6050238759dc29286479e5`; рабочая `legacy-opengl` — `9f4d2be2d16055eb01da9c6a4e2ebbad6dee731d`. Коммиты: GL-009 Naga/HAL `74e372a7423220815cef32d34c0a3a9f2b3c14c4`; shader regressions `98a83ddc1fcd758b606411fe7f70035296515949`; launcher `9f4d2be2d16055eb01da9c6a4e2ebbad6dee731d`. Workflow main `f0ee6ced99bae3afeb84f6157c793acfc24c32e3` закрепляет точный E008 source. [Ручная сборка](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml), main, keep_debug_info=true по умолчанию. Run ID появится после запуска владельцем; автоматический dispatch через подключённый GitHub недоступен.
+
+[код] Статическая проверка launcher: сохранён mode 100755, hash-object совпадает с Git blob 10b8dbbc8a0c5864a87413f23aa7d7f997151bfc; bash -n PASS, два запуска с заглушкой exit 42 PASS (два уникальных colocated logs, stdout/stderr, tee, фактический exit code, профиль и флаги, obsolete log dir не создаётся). Это не тест движка или GPU. Workflow pin/manifest/archive/dispatch/debug switch и fixture проверены структурно, не исполнены. Добавлен opt-in cargo test -p nvf-shader-tests --test legacy_gl_depth --features legacy-gl-depth с GLSL checked/unchecked 2D/array/MSAA, comparison-only, negative mixed/ES/Restrict, SPIR-V и glslangValidator в CI. Локально Rust не компилировался, glslang/shader tests ещё не запускались. Не выдавать их за PASS.
+
+[план] После CI success скачать только nvforever-legacy-e008-linux-x86_64.tar.gz (raw, без ZIP); распаковать отдельно от E007, перейти в каталог с executable/manifest. Проверить SHA256 и pin, затем:
+```bash
+grep -Fx 'source_sha=9f4d2be2d16055eb01da9c6a4e2ebbad6dee731d' manifest.txt
+sha256sum -c SHA256SUMS.txt
+./run-legacy-gl.sh "$PWD/../FalloutNV"
+```
+Если игра в другом месте — передать путь явно. Launcher сам проверяет manifest/checksums; отдельный test-home-e008, Low, 1280×800 windowed, hardware GL, ru/CP1251, MSAA 1, FPS; полный уникальный log рядом с executable. Не удалять E007. Наблюдать меню → New Game → вступление → 3D мир; при успехе проверить движение, камеру, прозрачность, дым/частицы, освещение/тени, позже воду (SSR, refract, intersections) без принудительного повышения качества. При вылете приложить полный log, точный exit, первую fatal error и стадию; при успехе также log и FPS. GL-009 PASS только после реального shader/pipeline creation и прохода прежней точки сбоя; визуальные эффекты отдельно. Vulkan runtime не повторять без согласования владельца.
+
+---
+
+**Предыдущие записи ниже — исторические; актуальная информация E008 выше.**
+
 ## АКТУАЛЬНО — E007 тест завершён, следующий E008
 
 [наблюдение] 2026-12-12 E007 hardware New Game FAIL, журнал владельца nvforever-legacy-e007-20261212-050959-WcMSfN.log (полный stdout/stderr; сырой журнал не публиковать). L1–8: E007 manifest/checksums OK, log рядом с executable, ru/CP1251, Low, 1280x800. L302–307: Intel Iris Pro P5200 IntegratedGpu / GL 4.6 Mesa 26.2.4, fragment/vertex 32, combined 160; GL-004 PASS для лимитов. L466–472 actual Low, ru; L562–563 1280x800; L597–598 GL-003/006 fallback; L661–663 GL-002 skip R32Float. GL-001 standard Bevy SSAO guard сохранён L383. Во всём журнале отсутствуют Conflicting samplers / multiple samplers и heuristics assumed D2/D2Array/CubeArray. GL-007/008/005 diagnostic PASS для этого запуска, визуальная корректность теней и массивов, Enhanced и Vulkan runtime всё ещё pending. Три сгенерированных фрагментных GLSL содержат sampler2DArrayShadow / samplerCubeArrayShadow (L6069–6073, 9239–9243, 11909–11913), это подтверждает выход за предыдущий sampler conflict, не доказывает правильное изображение. L5257–5263 New Game 02:10:20.018 UTC, 3D view on 02:10:20.028, intro starts 02:10:20.032. L14425–14451 первая фатальная ошибка 02:10:22.795: WGSL textureLoad from depth textures is not supported in GLSL, pbr_alpha_blend_mesh_pipeline; invalid pipeline in transparent pass, Queue::submit, штатный аварийный shutdown. Exit 1, tee 0 (конец файла). Не свидетельствует о сбое BIK decoder. FPS игрового мира не измерен. Пользователь видел около 1–2 секунд видео. Не повторять E007 без новой гипотезы.
