@@ -1,6 +1,6 @@
 # NVForever Legacy Edition — карта проекта
 
-Это форк нативного движка Fallout: New Vegas, эксперимент аппаратного OpenGL на Intel Haswell. Правила агента — [AGENTS.md](../../AGENTS.md). Данные Legacy ведутся в main, код — в legacy-opengl. Документы upstream вне этого каталога не являются реестром Legacy.
+Это форк нативного движка Fallout: New Vegas, проект совместимости аппаратного OpenGL на Intel Haswell и самостоятельного Legacy Renderer внутри Bevy/wgpu. Цель — оригинальная визуальная/функциональная parity и высокая производительность при сохранении Modern. Правила агента — [AGENTS.md](../../AGENTS.md). Данные Legacy ведутся в main, код — в legacy-opengl. Документы upstream вне этого каталога не являются реестром Legacy.
 
 ## Старт нового сеанса
 Прочитать [STATUS](STATUS.md) и [BACKLOG](BACKLOG.md), сверить GitHub. Только затем открывать нужный тематический документ. Большой промпт не нужен.
@@ -15,6 +15,7 @@
 | [TESTING](TESTING.md) | Команды и протокол аппаратной приёмки |
 | [TECHNICAL](TECHNICAL.md) | Реестр патчей, ограничения, обратимость |
 | [UPSTREAM_ISSUES](UPSTREAM_ISSUES.md) | Кандидаты для передачи upstream, состояние передачи |
+| [Legacy Renderer / ADR-008](decisions/0008-legacy-renderer.md) | Утверждённая архитектура, требования и техническое задание E015 |
 | [decisions](decisions/README.md) | ADR: почему выбрано решение |
 | [EXPERIMENTS](EXPERIMENTS.md) | Индекс журналов отдельных E |
 | [archive](archive/README.md) | История до реорганизации; не инструкция к действию |
