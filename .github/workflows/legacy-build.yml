@@ -18,6 +18,11 @@ on:
         type: boolean
         default: true
         required: false
+      use_compiler_cache:
+        description: 'Also use experimental sccache (disable to keep existing Rust cache only)'
+        type: boolean
+        default: true
+        required: false
       keep_debug_info:
         description: 'Keep full debug line tables in the downloadable executable'
         type: boolean
@@ -91,6 +96,7 @@ jobs:
             echo "target=x86_64-unknown-linux-gnu"
             echo "rust_toolchain=1.100.1"
             echo "cache_requested=${{ inputs.use_cache }}"
+            echo "compiler_cache_requested=${{ inputs.use_compiler_cache }}"
             echo "artifact_format=tar.gz (raw, no ZIP wrapper)"
             echo "command=cargo build --release --locked -p nvforever --features wgpu/gles -j 4"
             uname -a
@@ -211,6 +217,74 @@ jobs:
             du -sh engine/target "$HOME/.cargo/registry" "$HOME/.cargo/git" 2>/dev/null || true
           } | tee legacy-diagnostics/resources-after-cache.txt
 
+      # CI-004: keep the v1 Rust dependency cache unchanged. A separate bounded
+      # content-addressed compiler cache targets local/vendored recompilation.
+      - name: Install verified sccache compiler wrapper
+        id: compiler_cache_setup
+        if: inputs.use_cache && inputs.use_compiler_cache
+        continue-on-error: true
+        shell: bash
+        env:
+          SCCACHE_DIR: ${{ runner.temp }}/legacy-sccache
+          SCCACHE_CACHE_SIZE: "3G"
+          SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+        run: |
+          set -euo pipefail
+          version=v0.21.0
+          asset="sccache-${version}-x86_64-unknown-linux-musl"
+          archive="$RUNNER_TEMP/$asset.tar.gz"
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 120 \
+            "https://github.com/mozilla/sccache/releases/download/$version/$asset.tar.gz" -o "$archive"
+          echo "178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP" "$asset/sccache"
+          wrapper="$RUNNER_TEMP/$asset/sccache"
+          "$wrapper" --version | tee legacy-diagnostics/sccache-version.txt
+          mkdir -p "$SCCACHE_DIR"
+          echo "wrapper=$wrapper" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiler cache snapshot
+        id: compiler_cache_restore
+        if: steps.compiler_cache_setup.outputs.wrapper != ''
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/legacy-sccache
+          key: legacy-sccache-v1-linux-x64-rust-1.100.1-sccache-0.21.0-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            legacy-sccache-v1-linux-x64-rust-1.100.1-sccache-0.21.0-
+
+      - name: Start and verify compiler cache
+        id: compiler_cache
+        if: steps.compiler_cache_setup.outputs.wrapper != ''
+        continue-on-error: true
+        shell: bash
+        env:
+          SCCACHE_DIR: ${{ runner.temp }}/legacy-sccache
+          SCCACHE_CACHE_SIZE: "3G"
+          SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+          WRAPPER: ${{ steps.compiler_cache_setup.outputs.wrapper }}
+        run: |
+          set -euo pipefail
+          "$WRAPPER" --start-server
+          "$WRAPPER" "$(rustup which rustc)" -vV
+          "$WRAPPER" --zero-stats
+          echo "wrapper=$WRAPPER" >> "$GITHUB_OUTPUT"
+
+      - name: Record compiler cache mode
+        shell: bash
+        env:
+          WRAPPER: ${{ steps.compiler_cache.outputs.wrapper }}
+          MATCHED_KEY: ${{ steps.compiler_cache_restore.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$WRAPPER" ]]; then
+            echo "compiler_cache_active=true"
+          else
+            echo "compiler_cache_active=false"
+          fi | tee -a legacy-diagnostics/manifest.txt
+          printf 'compiler_cache_restored_key=%s\n' "${MATCHED_KEY:-none}" | tee -a legacy-diagnostics/manifest.txt
+          du -sh "$RUNNER_TEMP/legacy-sccache" 2>/dev/null || true
+
       - name: Compare backend feature graphs
         working-directory: engine
         shell: bash
@@ -287,6 +361,10 @@ jobs:
         shell: bash
         env:
           NVF_LEGACY_GLSLANG: "1"
+          RUSTC_WRAPPER: ${{ steps.compiler_cache.outputs.wrapper }}
+          SCCACHE_DIR: ${{ runner.temp }}/legacy-sccache
+          SCCACHE_CACHE_SIZE: "3G"
+          SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
         run: |
           set -euo pipefail
           glslangValidator --version | tee ../legacy-diagnostics/glslang-version.txt
@@ -297,6 +375,11 @@ jobs:
       - name: Build only nvforever with GLES and Vulkan
         working-directory: engine
         shell: bash
+        env:
+          RUSTC_WRAPPER: ${{ steps.compiler_cache.outputs.wrapper }}
+          SCCACHE_DIR: ${{ runner.temp }}/legacy-sccache
+          SCCACHE_CACHE_SIZE: "3G"
+          SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
         run: |
           set -euo pipefail
           { time cargo build --release --locked -p nvforever --features wgpu/gles -j 4 --timings; } 2>&1 | tee ../legacy-diagnostics/build-gl.log
@@ -390,6 +473,23 @@ jobs:
           mkdir -p legacy-diagnostics
           { df -h .; free -h; du -sh engine/target "$HOME/.cargo/registry" "$HOME/.cargo/git" 2>/dev/null || true; } | tee legacy-diagnostics/resources-final.txt
 
+      - name: Record compiler cache statistics
+        if: always() && steps.compiler_cache.outputs.wrapper != ''
+        continue-on-error: true
+        shell: bash
+        env:
+          WRAPPER: ${{ steps.compiler_cache.outputs.wrapper }}
+          SCCACHE_DIR: ${{ runner.temp }}/legacy-sccache
+          SCCACHE_CACHE_SIZE: "3G"
+          SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p legacy-diagnostics
+          "$WRAPPER" --show-stats | tee legacy-diagnostics/sccache-stats.txt
+          "$WRAPPER" --show-stats --stats-format json > legacy-diagnostics/sccache-stats.json
+          du -sh "$SCCACHE_DIR" | tee legacy-diagnostics/sccache-disk.txt
+          "$WRAPPER" --stop-server
+
       - name: Upload diagnostics even on failure
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -405,3 +505,11 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 7
+
+      - name: Save compiler cache snapshot after successful packaging
+        if: success() && steps.compiler_cache.outputs.wrapper != '' && steps.compiler_cache_restore.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/legacy-sccache
+          key: ${{ steps.compiler_cache_restore.outputs.cache-primary-key }}
