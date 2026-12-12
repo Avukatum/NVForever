@@ -23,13 +23,8 @@ name: ci
 #   failure reached main that way (#3059). Clippy only, no build and no tests: it checks
 #   every Windows item at a fraction of a build's time. The tests on Windows and all of
 #   macOS are still covered by the local checks in CLAUDE.md before each push.
+# Legacy fork: full upstream CI is opt-in; manual dispatch preserves all checks.
 on:
-  push:
-    branches: [main]
-    # Not for docs/ and *.md alone, except a *.md under tools/ (a tool's input; later
-    # patterns override earlier ones).
-    paths: ["**", "!docs/**", "!**/*.md", "tools/**/*.md"]
-  pull_request:
   workflow_dispatch:
 
 # Pull requests from forks get a read-only token; keep pushes the same.

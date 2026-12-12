@@ -1,12 +1,20 @@
 #!/usr/bin/env bash
-# NVForever Legacy E008: native hardware OpenGL diagnostic launcher.
+# NVForever Legacy: native hardware OpenGL diagnostic launcher.
 # Usage: ./run-legacy-gl.sh [game installation or Data directory]
 set -uo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 2
+# Read exactly one canonical experiment identifier before constructing paths.
+mapfile -t experiments < <(grep -E '^experiment=' "$here/manifest.txt" 2>/dev/null)
+if (( ${#experiments[@]} != 1 )) || [[ ! "${experiments[0]}" =~ ^experiment=E[0-9]{3,}$ ]]; then
+    echo 'Invalid or missing experiment in manifest.' >&2
+    exit 2
+fi
+experiment="${experiments[0]#experiment=}"
+experiment_lower="${experiment,,}"
 # Always store the complete diagnostic log alongside the unpacked executable.
 # mktemp creates a unique file even for simultaneous runs in the same second.
-log="$(mktemp --suffix=.log "$here/nvforever-legacy-e008-$(date +%Y%m%d-%H%M%S)-XXXXXX")" || exit 2
+log="$(mktemp --suffix=.log "$here/nvforever-legacy-$experiment_lower-$(date +%Y%m%d-%H%M%S)-XXXXXX")" || exit 2
 
 main() {
     if (( $# > 1 )); then
@@ -16,14 +24,14 @@ main() {
     local game
     game="$(realpath -e -- "${1:-$here/../FalloutNV}")" || return 2
     cd -- "$here" || return 2
-    printf 'Legacy E008 hardware GL; log: %s\n' "$log"
+    printf 'Legacy %s hardware GL; log: %s\n' "$experiment" "$log"
     if [[ ! -x ./nvforever-gl || ! -d "$game" || ! -d schemas/fnv || ! -d schemas/nif || ! -f schemas/script/functions.json || ! -f lang/ru.toml ]]; then
         echo 'Missing binary, game directory, schemas, or Russian translation.' >&2
         return 2
     fi
-    grep -Fx 'experiment=E008' manifest.txt || return 2
+    grep -Fx "experiment=$experiment" manifest.txt || return 2
     sha256sum -c SHA256SUMS.txt || return 2
-    export NVFOREVER_HOME="$here/test-home-e008"
+    export NVFOREVER_HOME="$here/test-home-$experiment_lower"
     mkdir -p -- "$NVFOREVER_HOME" || return 2
     export NVF_REPORTS=0 WGPU_BACKEND=gl WGPU_SETTINGS_PRIO=functionality
     export WGPU_FORCE_FALLBACK_ADAPTER=0 NVF_LEGACY_REQUIRE_HARDWARE_GL=1
