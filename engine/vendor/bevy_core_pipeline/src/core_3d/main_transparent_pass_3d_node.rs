@@ -141,7 +141,7 @@ pub fn main_transparent_pass_3d(
                             name.push_str(&format!(" depth_write={:?} depth_compare={:?}", depth.depth_write_enabled, depth.depth_compare));
                         }
                         if let Some(fragment) = &descriptor.fragment {
-                            for flag in ["BLEND_MULTIPLY", "BLEND_PREMULTIPLIED_ALPHA", "ALPHA_TO_COVERAGE", "NVF_SOFT_FADE", "NVF_LEGACY_NO_FADE", "ADD_LINEAR", "NVF_HAIR", "FIRST_PERSON_DEPTH", "REFRACT", "TERRAIN_LAYER", "DISTANCE_FOG", "DEPTH_PREPASS", "TONEMAP_IN_SHADER", "NVF_PHYSICAL_PBR", "NVF_LEGACY_FAST_FALLOFF"] {
+                            for flag in ["BLEND_MULTIPLY", "BLEND_PREMULTIPLIED_ALPHA", "ALPHA_TO_COVERAGE", "NVF_SOFT_FADE", "NVF_LEGACY_NO_FADE", "NVF_LEGACY_STATIC_UNLIT", "ADD_LINEAR", "NVF_HAIR", "FIRST_PERSON_DEPTH", "REFRACT", "TERRAIN_LAYER", "DISTANCE_FOG", "DEPTH_PREPASS", "TONEMAP_IN_SHADER", "NVF_PHYSICAL_PBR", "NVF_LEGACY_FAST_FALLOFF"] {
                                 if fragment.shader_defs.contains(&ShaderDefVal::from(flag)) {
                                     name.push(' ');
                                     name.push_str(flag);
