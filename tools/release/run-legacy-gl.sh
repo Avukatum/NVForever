@@ -43,6 +43,8 @@ main() {
     export NVF_LEGACY_LANGUAGE_PLUGINS="${NVF_LEGACY_LANGUAGE_PLUGINS:-1}"
     export NVF_LEGACY_TRANSPARENT_DETAIL="${NVF_LEGACY_TRANSPARENT_DETAIL:-1}"
     export NVF_LEGACY_FAST_FALLOFF="${NVF_LEGACY_FAST_FALLOFF:-1}"
+    export NVF_LEGACY_UNLIT_ADDITIVE="${NVF_LEGACY_UNLIT_ADDITIVE:-modern}"
+    printf 'LR-001 requested: %s\n' "$NVF_LEGACY_UNLIT_ADDITIVE"
     printf 'Legacy options: language_plugins=%s transparent_detail=%s fast_falloff=%s\n' "$NVF_LEGACY_LANGUAGE_PLUGINS" "$NVF_LEGACY_TRANSPARENT_DETAIL" "$NVF_LEGACY_FAST_FALLOFF"
     export NVF_PLAY_SCRIPT_FUNCTIONS="$here/schemas/script/functions.json"
     export RUST_BACKTRACE=full
