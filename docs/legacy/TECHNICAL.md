@@ -32,3 +32,6 @@ E005 CLI `--quality low` использует штатный preset после s
 
 ## E012 — диагностика прозрачного прохода
 [код] Ротация подробных batch-aligned групп, до 11 подробных + до 2 укрупнённых интервалов/view; dynamic GPU measurements только для последнего импорта, отдельный coverage/partition report. В штатном пути нет изменений отрисовки. Guard NVF_LEGACY_TRANSPARENT_DETAIL=0 возвращает normal SortedRenderPhase::render; NVF_LEGACY_FAST_FALLOFF=0 отдельно возвращает E010 shader math. Обычный Vulkan не включает launcher opt-ins. [ADR-007](decisions/0007-transparent-coverage.md), [E012](experiments/E012.md). CI/runtime pending.
+
+## E013 — идентификация дорогих прозрачных вызовов
+[код] PhaseItem.entity.1.id() — main entity; CPU mesh queues intentionally use PLACEHOLDER in entity.0. view_bits from retained_view_entity.main_entity. Process-local entity bits in diagnostic paths only. Hot ranking by valid conditional means >=5ms, one draw/instance, max 8 entity/camera pairs; current read-only object metadata at periodic report, no new GPU queries, no change to rendering. GPU timings/metadata asynchronous; projected AABB estimate cannot measure overdraw. Guard NVF_LEGACY_TRANSPARENT_DETAIL=0 or NVF_LEGACY_GPU_PASSES=0; revert E013 commits if needed. [E013](experiments/E013.md).
