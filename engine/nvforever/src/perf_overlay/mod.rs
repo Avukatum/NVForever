@@ -139,8 +139,12 @@ impl Overlay {
 }
 
 /// Opt-in Legacy diagnostic rows, without changing ordinary defaults or frame pacing.
-fn legacy_detail() -> bool {
-    std::env::var("NVF_LEGACY_PERF_DETAIL").is_ok_and(|v| v == "1")
+fn legacy_detail() -> Option<bool> {
+    match std::env::var("NVF_LEGACY_PERF_DETAIL").ok().as_deref() {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    }
 }
 
 /// The overlay: shown from the start by `--fps` (the first field); the second, the
@@ -155,7 +159,11 @@ impl Plugin for PerfOverlayPlugin {
         app.insert_resource(FpsCounter { show: self.0, ..default() }).init_resource::<Overlay>().add_systems(Update, (switch, split::note_gpu_frame, sample, draw).chain());
         // The GPU timestamps are a plugin, added now or not at all: from the INI as the
         // settings will apply it (`split::timestamps_at_start`).
-        split::build(app, (self.0 && legacy_detail()) || split::timestamps_at_start(self.0, self.1.as_ref()));
+        let timestamps = match legacy_detail() {
+            Some(on) if self.0 => on,
+            _ => split::timestamps_at_start(self.0, self.1.as_ref()),
+        };
+        split::build(app, timestamps);
     }
 
     fn finish(&self, app: &mut App) {
@@ -167,9 +175,11 @@ impl Plugin for PerfOverlayPlugin {
 /// showing's reading; a hidden overlay stops the sampler, a hidden split row its spans.
 fn switch(mut counter: ResMut<FpsCounter>, mut overlay: ResMut<Overlay>, clock: Res<split::SplitClock>, benchmark: Option<Res<crate::benchmark::Runtime>>, mut was: Local<Option<bool>>, mut split_was: Local<bool>) {
     // First Update follows stored settings in PostStartup. Leave subsequent UI switches alone.
-    if was.is_none() && counter.show && legacy_detail() {
-        counter.rows.split = true;
-        counter.rows.loaded = true;
+    if was.is_none() && counter.show {
+        if let Some(on) = legacy_detail() {
+            counter.rows.split = on;
+            counter.rows.loaded = on;
+        }
     }
     if !counter.is_changed() {
         return;
