@@ -162,6 +162,26 @@ impl PassWindow {
         format!("{} of {} view/count combinations: {}", lines.len(), views.len(), lines.join(", "))
     }
 
+    /// Rank expensive single-call/single-instance runs by their conditional mean,
+    /// retaining one entry per main entity. Multi-instance batches cannot identify
+    /// individual contributors from a single timing, so do not attribute them.
+    pub(super) fn hot_entities(&self) -> Vec<(u64, f64, usize)> {
+        let mut candidates: Vec<_> = self.transparent_runs.iter().filter_map(|(name, stats)| {
+            let field = |key: &str| name.split_whitespace().find_map(|s| s.strip_prefix(key));
+            if field("calls=") != Some("1") || field("instances=") != Some("1") {
+                return None;
+            }
+            let bits = field("main_bits=")?.parse::<u64>().ok()?;
+            let mean = stats.mean()?;
+            (mean >= 5.0).then_some((bits, mean, stats.n))
+        }).collect();
+        candidates.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)).then_with(|| b.2.cmp(&a.2)));
+        let mut seen = BTreeSet::new();
+        candidates.retain(|(bits, _, _)| seen.insert(*bits));
+        candidates.truncate(8);
+        candidates
+    }
+
     pub(super) fn report(&self, seconds: f64) -> String {
         format!(
             "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} rejected_gpu_wall={} rejected_timestamp_pairs={} | roots [{}] | nested (not added) [{}] | transparent matched_parent={} partition_sum={} | transparent coverage [{}] | transparent detailed (not added) [{}] | transparent coarse (not added) [{}]",
@@ -176,6 +196,19 @@ impl PassWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hot_entities_are_ranked_deduplicated_and_single_instance_only() {
+        let mut w = PassWindow::default();
+        w.note_frame(200.0, [
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=0-of-5 calls=1 instances=1 main_bits=17/elapsed_gpu", 60.0),
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=1-of-5 calls=1 instances=1 main_bits=18/elapsed_gpu", 83.0),
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=2-of-5 calls=1 instances=1 main_bits=17/elapsed_gpu", 52.0),
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=3-of-5 calls=1 instances=2 main_bits=19/elapsed_gpu", 90.0),
+            ("render/main_transparent_pass_3d/legacy-run v=5v1 r=4-of-5 calls=1 instances=1 main_bits=20/elapsed_gpu", 1.0),
+        ]);
+        assert_eq!(w.hot_entities(), vec![(18, 83.0, 1), (17, 60.0, 1)]);
+    }
 
     #[test]
     fn roots_are_summed_per_frame_and_children_and_wall_are_separate() {
