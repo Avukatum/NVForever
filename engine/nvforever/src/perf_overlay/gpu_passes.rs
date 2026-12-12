@@ -74,7 +74,14 @@ impl PassWindow {
                 *root_sum.get_or_insert(0.0) += ms;
                 &mut self.roots
             };
-            group.entry(name.to_owned()).or_default().add(ms);
+            // Reuse the path's allocation for each subsequent measured frame.
+            if let Some(stats) = group.get_mut(name) {
+                stats.add(ms);
+            } else {
+                let mut stats = Stats::default();
+                stats.add(ms);
+                group.insert(name.to_owned(), stats);
+            }
         }
         if let Some(total) = root_sum {
             self.root_sum.add(total);
@@ -97,7 +104,7 @@ impl PassWindow {
 
     pub(super) fn report(&self, seconds: f64) -> String {
         format!(
-            "import_window={seconds:.2}s imported={} root_frames={} readback_lag={} measured_root_sum={} frame_gpu_wall={} | roots [{}] | nested (not added) [{}]",
+            "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} | roots [{}] | nested (not added) [{}]",
             self.imported, self.root_sum.n, self.lag.describe(), self.root_sum.describe(),
             self.wall.describe(), Self::ranked(&self.roots, 12), Self::ranked(&self.nested, 8),
         )

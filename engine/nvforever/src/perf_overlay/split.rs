@@ -493,10 +493,6 @@ pub(super) fn log_gpu_passes(
     time: Res<Time<Real>>,
     mut state: Local<PassLog>,
 ) {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ENABLED.get_or_init(|| std::env::var("NVF_LEGACY_GPU_PASSES").is_ok_and(|v| v == "1")) {
-        return;
-    }
     let Some(every) = super::log_every() else { return };
     if !counter.show || !counter.rows.split || !clock.0.is_on() {
         if state.generation.is_some() {
