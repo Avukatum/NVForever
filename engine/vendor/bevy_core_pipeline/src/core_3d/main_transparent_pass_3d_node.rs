@@ -96,9 +96,8 @@ pub fn main_transparent_pass_3d(
         // Nested pass statistics queries are not legal, so leave that mode untouched.
         let detail = diagnostics.is_some()
             && std::env::var("NVF_LEGACY_TRANSPARENT_DETAIL").is_ok_and(|v| v == "1")
-            && !std::env::var("NVF_PLAY_TEST_PROFILE_STATS").is_ok_and(|v| v == "1");
+            && !std::env::var("NVF_PLAY_TEST_PROFILE_STATS").is_ok_and(|v| v.trim() == "1");
         let result = if detail {
-            let cache = world.resource::<PipelineCache>();
             let items = &transparent_phase.items;
             let mut start = 0;
             let mut groups = 0;
@@ -122,9 +121,7 @@ pub fn main_transparent_pass_3d(
                         }
                         end += item.batch_range.len().max(1);
                     }
-                    let descriptor = cache.get_render_pipeline_descriptor(first.pipeline);
-                    let label = descriptor.label.as_deref().unwrap_or("unnamed").replace('/', "_");
-                    format!("{label} {:?} {:?}", first.pipeline, first.draw_function)
+                    format!("pipeline-{} draw-{:?}", first.pipeline.id(), first.draw_function)
                 };
                 let span = diagnostics.pass_span(&mut render_pass, name);
                 result = transparent_phase.render_range(&mut render_pass, world, view_entity, start..end.min(items.len()));

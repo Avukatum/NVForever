@@ -1166,6 +1166,14 @@ const NOTE_LINES: usize = 3;
 /// A row's own note keeps to this many of the note's lines, the last of [`NOTE_LINES`] left
 /// for what it stands for or a choice's reason [design: #2377].
 const NOTE_ROW_LINES: usize = 2;
+// Russian prose needs more vertical room. Preserve the final reason line and
+// reserve the space before laying out rows, links and the scrollbar.
+fn note_line_budget(language: &str) -> (usize, usize) {
+    if language == "ru" { (5, 4) } else { (NOTE_LINES, NOTE_ROW_LINES) }
+}
+fn note_capacity() -> usize {
+    note_line_budget(fnv_util::words::language()).0
+}
 /// The rows a stand-in's note names before "and N more" ([`note_of`]) [design: #2377].
 const STAND_IN_NAMES: usize = 3;
 /// The room between the window's last line and the note: the note stands apart from the rows
@@ -1850,7 +1858,11 @@ struct Window {
 /// ([`PauseView::lines`], [`Drawn::lines`]) to everything that draws, scrolls or points at
 /// the window, so a later layout can make it depend on the view.
 fn window_lines() -> usize {
-    let room = note_bottom() - OPTIONS_TOP - NOTE_GAP - NOTE_LINES as f32 * NOTE_STEP - LINKS_GAP - ITEM;
+    window_lines_for(note_capacity())
+}
+
+fn window_lines_for(note_lines: usize) -> usize {
+    let room = note_bottom() - OPTIONS_TOP - NOTE_GAP - note_lines as f32 * NOTE_STEP - LINKS_GAP - ITEM;
     ((room / OPTION_ROW).floor().max(1.0)) as usize
 }
 
@@ -2386,7 +2398,7 @@ fn settings_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, l
     let note_top = top + shown * OPTION_ROW + NOTE_GAP;
     let appearance_row = selected.and_then(|id| match id { RowId::Setting(i) => list.get(i), _ => None })
         .is_some_and(|s| crate::dialogue_touch::appearance::is_row(s.key));
-    let preview_height = (note_bottom() - note_top).clamp(0.0, NOTE_STEP * NOTE_LINES as f32);
+    let preview_height = (note_bottom() - note_top).clamp(0.0, NOTE_STEP * note_capacity() as f32);
     // Keep the actual note, rail, scrollbar and all action rows available. This
     // passive sample lives only beside the note, above Report/Back/version.
     let preview_width = 200.0;
@@ -2408,7 +2420,7 @@ fn settings_page(root: &mut ChildSpawnerCommands, d: &Drawn, look: &PauseLook, l
     // 2026-11-15, the fifth build]; PgUp and PgDn (LB and RB) go from title to title on the
     // search too.
     if entries.iter().any(|e| e.titles()) {
-        heading_links(root, f, lb, glyphs, note_top + NOTE_LINES as f32 * NOTE_STEP + LINKS_GAP);
+        heading_links(root, f, lb, glyphs, note_top + note_capacity() as f32 * NOTE_STEP + LINKS_GAP);
     }
     // The open dropdown over the rows under its own (over those above near the bottom).
     let Some((o, names)) = d.dropdown.and_then(|o| Some((o, d.list(o.row)?.0))) else { return };
@@ -2838,7 +2850,10 @@ fn note_width(lb: ListBox) -> f32 {
 /// How many of a note's `lines` are drawn from `top`: at most [`NOTE_LINES`], and only those
 /// above [`note_bottom`].
 fn note_fit(lines: usize, top: f32) -> usize {
-    lines.min(NOTE_LINES).min(((note_bottom() - top) / NOTE_STEP).max(0.0) as usize)
+    note_fit_for(lines, top, note_capacity())
+}
+fn note_fit_for(lines: usize, top: f32, capacity: usize) -> usize {
+    lines.min(capacity).min(((note_bottom() - top) / NOTE_STEP).max(0.0) as usize)
 }
 
 /// The rail's width: its widest line's, translated ([`rail_column`]).
@@ -6116,14 +6131,14 @@ fn check_page_text(world: &mut World, f: &Faces) {
         let lines = f.small.font.lines(note, Some(note_width(lb)));
         let widest = lines.iter().map(|l| l.width).fold(0.0, f32::max);
         let reason = crate::settings::note_over_budget(note)
-            .or_else(|| (lines.len() > NOTE_ROW_LINES).then(|| format!("{} lines at the page's width", lines.len())))
+            .or_else(|| (lines.len() > note_line_budget(fnv_util::words::language()).1).then(|| format!("{} lines at the page's width", lines.len())))
             .or_else(|| (widest > note_width(lb)).then(|| format!("a word {widest:.0} units wide, wider than the page's {:.0}", note_width(lb))));
         if let Some(reason) = reason {
             bad += 1;
             warn!("settings: note of `{}` over the budget: {reason}", s.key);
         }
     }
-    info!("settings: {} notes checked, {bad} over the budget ({} characters, two lines)", list.len(), crate::settings::NOTE_BUDGET);
+    info!("settings: {} notes checked, {bad} over the budget ({} characters, {} lines)", list.len(), crate::settings::NOTE_BUDGET, note_line_budget(fnv_util::words::language()).1);
 }
 
 /// The settings list's place, logged when it changes (a new window size, a translated rail):
@@ -6581,15 +6596,27 @@ mod tests {
         // second test; the heading links under the note another, the fifth build) and a note
         // of three lines and the links fit above the view's bottom margin, and one more line
         // would not (#2377, the menu overhaul).
-        let lines = window_lines();
+        let lines = window_lines_for(NOTE_LINES);
         assert_eq!(lines, 11);
         let note_top = OPTIONS_TOP + lines as f32 * OPTION_ROW + NOTE_GAP;
         let below = NOTE_LINES as f32 * NOTE_STEP + LINKS_GAP + ITEM;
-        assert_eq!(note_fit(2, note_top), 2);
-        assert_eq!(note_fit(30, note_top), NOTE_LINES);
-        assert_eq!(note_fit(30, OPTIONS_TOP + NOTE_GAP), NOTE_LINES, "a short list's note is no longer either");
+        assert_eq!(note_fit_for(2, note_top, NOTE_LINES), 2);
+        assert_eq!(note_fit_for(30, note_top, NOTE_LINES), NOTE_LINES);
+        assert_eq!(note_fit_for(30, OPTIONS_TOP + NOTE_GAP, NOTE_LINES), NOTE_LINES, "a short list's note is no longer either");
         assert!(note_top + below <= note_bottom() && note_bottom() < 960.0);
         assert!(note_top + OPTION_ROW + below > note_bottom(), "a 12th line would leave no room for the note and the links");
+    }
+
+    #[test]
+    fn russian_notes_reserve_four_lines_and_a_reason() {
+        let (capacity, own) = note_line_budget("ru");
+        assert_eq!((capacity, own), (5, 4));
+        let rows = window_lines_for(capacity);
+        let top = OPTIONS_TOP + rows as f32 * OPTION_ROW + NOTE_GAP;
+        assert!(rows < window_lines_for(NOTE_LINES));
+        assert_eq!(note_fit_for(capacity, top, capacity), capacity);
+        assert!(top + capacity as f32 * NOTE_STEP + LINKS_GAP + ITEM <= note_bottom());
+        assert_eq!(note_line_budget("en"), (NOTE_LINES, NOTE_ROW_LINES));
     }
 
     /// The systems that read or write the world aids' clock (directly or through
