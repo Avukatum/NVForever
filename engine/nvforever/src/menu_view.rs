@@ -15,10 +15,13 @@
 //! so the menu holds them all [design]. Cameras that were already off (the Pip-Boy's, the
 //! terminal's) are left as they are.
 //!
-//! Log: `main menu: 3D view off (<n> cameras)` and `main menu: 3D view on again (<n> cameras)`.
+//! Legacy GL also holds the view under the opaque New Game intro (not scripted films).
+//! `NVF_LEGACY_INTRO_3D=1` restores the old intro path for A/B tests.
+//! Log: `main menu: 3D view off`, `intro: 3D view off`, `main menu: 3D view on again`.
 
 use bevy::prelude::*;
 use bevy::ui::IsDefaultUiCamera;
+use bevy::render::renderer::RenderAdapterInfo;
 
 /// The 2D camera that draws the interface while the main menu is open.
 #[derive(Component)]
@@ -33,6 +36,27 @@ pub fn holds_view(menu: Option<&nvf_play::main_menu::MainMenu>) -> bool {
     menu.is_some_and(|m| m.open)
 }
 
+/// Legacy GL only: the New Game film has an opaque fullscreen UI root.
+// Scripted films keep their original path; they can be requested during play.
+fn intro_cover(gl: bool, playing: bool, scripted: bool, keep_3d: bool) -> bool {
+    gl && playing && !scripted && !keep_3d
+}
+
+fn holds_covered_view(
+    menu: Option<&nvf_play::main_menu::MainMenu>,
+    intro: Option<&nvf_play::intro::Intro>,
+    adapter: Option<&RenderAdapterInfo>,
+) -> bool {
+    holds_view(menu) || intro.is_some_and(|film| {
+        intro_cover(
+            adapter.is_some_and(|a| a.backend == wgpu::Backend::Gl),
+            film.is_playing(),
+            film.playing_script_film(),
+            std::env::var("NVF_LEGACY_INTRO_3D").is_ok_and(|v| v == "1"),
+        )
+    })
+}
+
 /// The 3D cameras of the window (not the menu's interface camera).
 type WorldCameras<'w, 's> = Query<'w, 's, (Entity, &'static mut Camera, Has<MenuHeld>), (With<Camera3d>, Without<MenuUiCamera>)>;
 /// The 3D cameras the menu switched off.
@@ -42,10 +66,12 @@ type HeldCameras<'w, 's> = Query<'w, 's, (Entity, &'static mut Camera), (With<Me
 fn hold(
     mut commands: Commands,
     menu: Option<Res<nvf_play::main_menu::MainMenu>>,
+    intro: Option<Res<nvf_play::intro::Intro>>,
+    adapter: Option<Res<RenderAdapterInfo>>,
     mut cameras: WorldCameras,
     ui: Query<(), With<MenuUiCamera>>,
 ) {
-    if !holds_view(menu.as_deref()) {
+    if !holds_covered_view(menu.as_deref(), intro.as_deref(), adapter.as_deref()) {
         return;
     }
     if ui.is_empty() {
@@ -63,7 +89,11 @@ fn hold(
         }
     }
     if n > 0 {
-        info!("main menu: 3D view off ({n} cameras)");
+        if holds_view(menu.as_deref()) {
+            info!("main menu: 3D view off ({n} cameras)");
+        } else {
+            info!("intro: 3D view off ({n} cameras)");
+        }
     }
 }
 
@@ -74,10 +104,12 @@ fn hold(
 fn release(
     mut commands: Commands,
     menu: Option<Res<nvf_play::main_menu::MainMenu>>,
+    intro: Option<Res<nvf_play::intro::Intro>>,
+    adapter: Option<Res<RenderAdapterInfo>>,
     mut cameras: HeldCameras,
     ui: Query<Entity, With<MenuUiCamera>>,
 ) {
-    if holds_view(menu.as_deref()) || ui.is_empty() {
+    if holds_covered_view(menu.as_deref(), intro.as_deref(), adapter.as_deref()) || ui.is_empty() {
         return;
     }
     for e in &ui {
@@ -89,7 +121,7 @@ fn release(
         commands.entity(e).remove::<MenuHeld>();
         n += 1;
     }
-    info!("main menu: 3D view on again ({n} cameras)");
+    info!("main menu: 3D view on again ({n} cameras)"); // also covers the legacy intro release
 }
 
 pub struct MenuViewPlugin;
@@ -134,6 +166,15 @@ mod tests {
         assert!(app.world().get::<Camera>(world_cam).unwrap().is_active, "on again at the start of the next frame");
         assert!(!app.world().get::<Camera>(off_cam).unwrap().is_active, "a camera that was off stays off");
         assert_eq!(ui.iter(app.world()).count(), 0, "the interface camera is gone");
+    }
+
+    #[test]
+    fn only_legacy_gl_new_game_intro_holds_the_view() {
+        assert!(intro_cover(true, true, false, false));
+        assert!(!intro_cover(false, true, false, false));
+        assert!(!intro_cover(true, false, false, false));
+        assert!(!intro_cover(true, true, true, false));
+        assert!(!intro_cover(true, true, false, true));
     }
 
     #[test]

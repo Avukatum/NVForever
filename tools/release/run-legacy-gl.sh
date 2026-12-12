@@ -31,6 +31,8 @@ main() {
     fi
     grep -Fx "experiment=$experiment" manifest.txt || return 2
     sha256sum -c SHA256SUMS.txt || return 2
+    # Older mock fixtures have no source fields; real packages do.
+    grep -E '^(source_sha|source_selection)=' manifest.txt || true
     export NVFOREVER_HOME="$here/test-home-$experiment_lower"
     mkdir -p -- "$NVFOREVER_HOME" || return 2
     export NVF_REPORTS=0 WGPU_BACKEND=gl WGPU_SETTINGS_PRIO=functionality
@@ -40,7 +42,13 @@ main() {
     export NVF_CODE_PAGE=1251 NVF_LANG_DIR="$here/lang" NVF_LEGACY_LANGUAGE=ru
     export NVF_PLAY_SCRIPT_FUNCTIONS="$here/schemas/script/functions.json"
     export RUST_BACKTRACE=full
-    export RUST_LOG='info,bevy_render=debug,wgpu_core=debug,wgpu_hal=debug'
+    # Keep errors and warnings; full GLSL dumps are opt-in, not part of FPS measurement.
+    export RUST_LOG="${RUST_LOG:-info,wgpu_core=warn,wgpu_hal=warn}"
+    export NVF_FPS_LOG="${NVF_FPS_LOG:-5}"
+    export NVF_LEGACY_PERF_DETAIL="${NVF_LEGACY_PERF_DETAIL:-1}"
+    export NVF_LEGACY_INTRO_3D="${NVF_LEGACY_INTRO_3D:-0}"
+    printf 'Diagnostics: RUST_LOG=%s NVF_FPS_LOG=%s NVF_LEGACY_PERF_DETAIL=%s NVF_LEGACY_INTRO_3D=%s\n' \
+        "$RUST_LOG" "$NVF_FPS_LOG" "$NVF_LEGACY_PERF_DETAIL" "$NVF_LEGACY_INTRO_3D"
     printf 'Game: %s\nProfile: %s\nBackend=gl, quality=low, 1280x800 windowed, ru, FPS on\n' "$game" "$NVFOREVER_HOME"
     exec ./nvforever-gl --play --menu \
         --esm-schema "$here/schemas/fnv" --nif-schema "$here/schemas/nif" \
