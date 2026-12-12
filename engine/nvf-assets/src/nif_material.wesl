@@ -817,6 +817,36 @@ fn fragment(
     return nif_fragment(in, is_front);
 }
 
+// Shared unlit colour rule: preserve texture/emissive and HDR/SDR semantics.
+@if(!PREPASS_PIPELINE) fn unlit_surface_colour(base: vec4<f32>, emissive: vec3<f32>, flags: u32, emissive_rule_y: f32) -> vec4<f32> {
+    var colour = base;
+    // An unlit shape with a non-black emissive colour is drawn at its emissive light:
+    // surface colour × emissive colour (a display colour, nif_spawn.rs
+    // `shape_emissive`) × emissive multiplier, so a warm colour tints a white glow
+    // texture (Dead Money's lantern glow) and neon authored at multiplier 25
+    // (Gomorrah's tubes) burns far brighter than white and glows in an HDR view, as in
+    // the original's frames. A black emissive colour leaves the surface colour
+    // [hypothesis from the original's frames, nif.md §6 "Emissive colour of unlit
+    // shapes"]. Without the light glow (tonemapped in the shader) it is never
+    // brighter than the surface colour.
+    @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY) let unlit_e = emissive;
+    @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY) if any(unlit_e > vec3(0.0)) {
+        @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && TONEMAP_IN_SHADER) colour = vec4(min(unlit_e, colour.rgb), colour.a);
+        // Opaque solid emitters burn as hot sources; authored cut-out signs (emissive_rule.y)
+        // keep their texture on the plain path [hypothesis, nif.md §6 "Unlit shapes that
+        // are pictures, and cut-out signs"];
+        // glows and beams that blend or add over the frame stay soft (hot_light), or a
+        // lamp's glow card burns into a hard disc on the wall behind it.
+        @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !TONEMAP_IN_SHADER) let unlit_blend = flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
+        @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !TONEMAP_IN_SHADER) if emissive_rule_y > 0.0 || unlit_blend == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ADD || unlit_blend == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND || unlit_blend == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_PREMULTIPLIED {
+            colour = vec4(unlit_e, colour.a);
+        } else {
+            colour = vec4(hot_light(vec3(0.0), unlit_e), colour.a);
+        }
+    }
+    return colour;
+}
+
 fn nif_fragment(
     in: VertexOutput,
     is_front: bool,
@@ -1326,9 +1356,10 @@ fn nif_fragment(
     // Bevy's pbr_input_from_standard_material fills the emissive light in only for lit
     // materials, so an unlit shape's stays black: it is read from the material here
     // (without the glow map, which unlit effect shapes do not use).
-    if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u {
+    @if(!NVF_LEGACY_STATIC_UNLIT) if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u {
         pbr_input.material.emissive = standard_material(in.instance_index).emissive;
     }
+    @if(NVF_LEGACY_STATIC_UNLIT) pbr_input.material.emissive = standard_material(in.instance_index).emissive;
     // The image space's Emissive Mult; not on additive shapes (light beams, glow cards):
     // the Strip's night adapter raises it to 4 (×2.67 over the Mojave's), and the
     // original's Strip lamp beams stay a faint haze under it where ours, scaled in
@@ -1353,7 +1384,7 @@ fn nif_fragment(
 
     @if(PREPASS_PIPELINE) let out = deferred_output(in, pbr_input);
     @if(!PREPASS_PIPELINE) var out: FragmentOutput;
-    @if(!PREPASS_PIPELINE) if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
+    @if(!PREPASS_PIPELINE && !NVF_LEGACY_STATIC_UNLIT) if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
         // Hot light source (hot_light): the emitted light is added after the lighting.
         @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY) let hot_e = pbr_input.material.emissive.rgb;
         @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY) pbr_input.material.emissive = vec4(vec3(0.0), pbr_input.material.emissive.a);
@@ -1465,32 +1496,9 @@ fn nif_fragment(
             out.color = vec4(out.color.rgb + reflection, out.color.a);
         }
     } else {
-        out.color = pbr_input.material.base_color;
-        // An unlit shape with a non-black emissive colour is drawn at its emissive light:
-        // surface colour × emissive colour (a display colour, nif_spawn.rs
-        // `shape_emissive`) × emissive multiplier, so a warm colour tints a white glow
-        // texture (Dead Money's lantern glow) and neon authored at multiplier 25
-        // (Gomorrah's tubes) burns far brighter than white and glows in an HDR view, as in
-        // the original's frames. A black emissive colour leaves the surface colour
-        // [hypothesis from the original's frames, nif.md §6 "Emissive colour of unlit
-        // shapes"]. Without the light glow (tonemapped in the shader) it is never
-        // brighter than the surface colour.
-        @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY) let unlit_e = pbr_input.material.emissive.rgb;
-        @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY) if any(unlit_e > vec3(0.0)) {
-            @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && TONEMAP_IN_SHADER) out.color = vec4(min(unlit_e, out.color.rgb), out.color.a);
-            // Opaque solid emitters burn as hot sources; authored cut-out signs (emissive_rule.y)
-            // keep their texture on the plain path [hypothesis, nif.md §6 "Unlit shapes that
-            // are pictures, and cut-out signs"];
-            // glows and beams that blend or add over the frame stay soft (hot_light), or a
-            // lamp's glow card burns into a hard disc on the wall behind it.
-            @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !TONEMAP_IN_SHADER) let unlit_blend = pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
-            @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !TONEMAP_IN_SHADER) if surface.emissive_rule.y > 0.0 || unlit_blend == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ADD || unlit_blend == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND || unlit_blend == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_PREMULTIPLIED {
-                out.color = vec4(unlit_e, out.color.a);
-            } else {
-                out.color = vec4(hot_light(vec3(0.0), unlit_e), out.color.a);
-            }
-        }
+        out.color = unlit_surface_colour(pbr_input.material.base_color, pbr_input.material.emissive.rgb, pbr_input.material.flags, surface.emissive_rule.y);
     }
+    @if(!PREPASS_PIPELINE && NVF_LEGACY_STATIC_UNLIT) out.color = unlit_surface_colour(pbr_input.material.base_color, pbr_input.material.emissive.rgb, pbr_input.material.flags, surface.emissive_rule.y);
     @if(!PREPASS_PIPELINE) out.color = vec4(mix(out.color.rgb, surface.holes_edge.rgb, holes_band), out.color.a);
     // Physical lighting: a blended unlit colour is scaled before the fog and tonemapping
     // (the original-look order scales it after them, below).

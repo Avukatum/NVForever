@@ -1036,6 +1036,20 @@ fn specialize_surface_fade(descriptor: &mut RenderPipelineDescriptor, surface: &
     legacy
 }
 
+/// LR-001 E016: specialize only the known unlit ordinary surface. Keep
+/// authored debug and specialized character/first-person paths on the shared shader.
+fn specialize_legacy_unlit(descriptor: &mut RenderPipelineDescriptor, surface: &NifSurfaceKey, legacy: bool, debug_view: bool) {
+    if !legacy || debug_view || surface.first_person || surface.shade_light || surface.facegen
+        || surface.skin || surface.eye || surface.hair || surface.outfit || surface.foliage
+        || surface.anti_tiling || surface.decal
+    {
+        return;
+    }
+    if let Some(fragment) = descriptor.fragment.as_mut() {
+        fragment.shader_defs.push("NVF_LEGACY_STATIC_UNLIT".into());
+    }
+}
+
 fn report_legacy_surface_fade(selected: bool, soft: bool) {
     if bevy::pbr::nvf_renderer() != bevy::pbr::NvfRenderer::Legacy || !soft {
         return;
@@ -1195,6 +1209,7 @@ impl MaterialExtension for NifSurface {
                 fragment.shader_defs.extend(view_defs.iter().chain(metallic_def).chain(mask_def).chain(reflect_def).chain(metal_def).chain(physical_def).chain(sss_def).chain(outfit_def).map(|d| ShaderDefVal::from(*d)));
             }
         }
+        specialize_legacy_unlit(descriptor, &key.bind_group_data, legacy, !view_defs.is_empty());
         if skin_split_applies(crate::authored::screen_sss_enabled(), descriptor, key.mesh_key, &key.bind_group_data, view_defs.is_empty()) {
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 push_shader_def_once(&mut fragment.shader_defs, &ShaderDefVal::from(crate::authored::SKIN_SPLIT_DEF));
@@ -1778,6 +1793,31 @@ mod tests {
         let mut d = main_pipeline(1, None);
         d.fragment.as_mut().unwrap().shader_defs.push("NVF_LEGACY_UNLIT_CANDIDATE".into());
         assert!(specialize_surface_fade(&mut d, &NifSurfaceKey { depth_write: true, first_person: true, decal: true, ..key }));
+    }
+
+    #[test]
+    fn lr001_static_unlit_is_only_for_ordinary_legacy_surfaces() {
+        let key = NifSurfaceKey::with_hdr(&NifSurface::default(), false);
+        let original = main_pipeline(1, None);
+        let marker = ShaderDefVal::from("NVF_LEGACY_STATIC_UNLIT");
+        let mut selected = original.clone();
+        specialize_legacy_unlit(&mut selected, &key, true, false);
+        assert!(selected.fragment.as_ref().unwrap().shader_defs.contains(&marker));
+        selected.fragment.as_mut().unwrap().shader_defs.pop();
+        assert_eq!(selected, original);
+        for (surface, legacy, debug) in [
+            (key, false, false),
+            (key, true, true),
+            (NifSurfaceKey { first_person: true, ..key }, true, false),
+            (NifSurfaceKey { shade_light: true, ..key }, true, false),
+            (NifSurfaceKey { skin: true, ..key }, true, false),
+            (NifSurfaceKey { eye: true, ..key }, true, false),
+            (NifSurfaceKey { decal: true, ..key }, true, false),
+        ] {
+            let mut pipeline = original.clone();
+            specialize_legacy_unlit(&mut pipeline, &surface, legacy, debug);
+            assert_eq!(pipeline, original);
+        }
     }
 
     #[test]

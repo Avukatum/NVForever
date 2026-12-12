@@ -124,7 +124,12 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
             if hdr {
                 defs.push("NVF_HDR");
             }
+            if legacy {
+                defs.push("NVF_LEGACY_STATIC_UNLIT");
+            }
             let compiled = compiler.compile("nvf_assets/nif_material.wesl", &defs);
+            assert_eq!(has_fn(&compiled, "apply_pbr_lighting"), !legacy, "{defs:?}");
+            assert!(has_fn(&compiled, "unlit_surface_colour"));
             assert!(has_fn(&compiled, "falloff_opacity"));
             assert!(has_fn(&compiled, "add_display"));
             assert!(binds(&compiled, 24), "opaque transmission still required");

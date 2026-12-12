@@ -738,6 +738,8 @@ fn blend_interface(descriptor: &mut RenderPipelineDescriptor, layout: HeightLayo
     descriptor.vertex.shader_defs.push("NIF_SURFACE_BLEND".into());
     let prepass = descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"));
     if let Some(fragment) = descriptor.fragment.as_mut() {
+        // The mixed terrain surface keeps the general material path.
+        fragment.shader_defs.retain(|d| *d != ShaderDefVal::from("NVF_LEGACY_STATIC_UNLIT"));
         fragment.shader_defs.push("NIF_SURFACE_BLEND".into());
         if !prepass {
             fragment.shader_defs.push("MESH_TERRAIN_BLEND".into());

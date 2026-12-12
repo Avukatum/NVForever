@@ -232,6 +232,9 @@ pbr_input.material.uv_transform = uv_transform;
     pbr_input.material.alpha_cutoff = alpha_cutoff;
 
     // NOTE: Unlit bit not set means == 0 is true, so the true case is if lit
+    // LR-001: the Legacy NIF specialization knows this material is unlit.
+    // Keep the shared base-colour, UV, parallax, alpha and view/normal setup.
+    @if(!NVF_LEGACY_STATIC_UNLIT)
     if ((flags & pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u) {
 @if(BINDLESS) {
         pbr_input.material.ior = pbr_bindings::material_array[material_indices[slot].material].ior;
