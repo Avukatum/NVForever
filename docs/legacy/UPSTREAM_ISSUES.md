@@ -109,3 +109,7 @@
 
 ### UP-006 — explicit D2Array view disagrees with GLES HAL inferred target
 [наблюдение] E006 три D2 vs D2Array messages; их causal relationship с crash не доказана. [код] E007 [848125e3c5aa9a09ab5a43bad5f825f4a41dc5df](https://github.com/Avukatum/NVForever/commit/848125e3c5aa9a09ab5a43bad5f825f4a41dc5df): explicit D2Array dummy и directional/spot allocation используют padding, учитывают GL cube heuristic. HAL target inferred из layer count, view descriptor приходит позднее; GL-005 отдельно. Возможный upstream wgpu issue, известные ссылки в HAL #1614/#1574 требуют проверки; не заявлять дубликат или статус без проверки. Не доказана воспроизводимость stock binary/current upstream. UP-001–004 остаются открыты. Никаких upstream issues/комментариев не создано.
+
+## E007 аппаратный результат (2026-12-12)
+
+[наблюдение] UP-005/006: прежние ошибки не повторились в E007; PCSS fallback и padding не считать полноценным upstream исправлением. GL-009 raw-depth GLSL в alpha blend — родственный GL-006/001 кандидат Naga/wgpu, пока не отдельный подтверждённый upstream bug; soft_fade call graph и другие consumers требуют проверки. Не публиковать issues, UP-001–006 остаются открыты.

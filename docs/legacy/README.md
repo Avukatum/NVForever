@@ -1,5 +1,15 @@
 # NVForever Legacy Edition
 
+## Текущая версия — E007: CI PASS, аппаратный New Game FAIL
+
+[наблюдение] E007 CI [run 48874887139](https://github.com/Avukatum/NVForever/actions/runs/48874887139) completed/success, job 150300849592; все шаги (launcher fixture, GLES/Vulkan feature graphs, build, ldd, licenses/checksum, raw archive) success. Workflow head d58768302c7a7d475817e804300a8b14b3e4a022, source pin b25740438f52c1ca6b6050238759dc29286479e5. Архив [16570237577](https://github.com/Avukatum/NVForever/actions/runs/48874887139/artifacts/16570237577), 295659532 bytes, artifact digest sha256:3164e5a14d92b7caf7c7907c462f96e4828b32fe00c270484dcc54c3c780abe5. Diagnostics 16570137733. Не путать artifact digest с SHA256 внутреннего ELF. Ранее записанный локальный PASS без сохранённого подтверждения не считать установленным; CI fixture подтверждён независимо.
+
+Следующий блокер GL-009 (raw depth в прозрачном PBR), см. [STATUS.md](STATUS.md), [TECHNICAL.md](TECHNICAL.md), [HANDOFF.md](HANDOFF.md). E008 ещё не реализована.
+
+---
+
+**Ниже — исторические записи до аппаратного теста E007; текущий статус указан выше.**
+
 ## Текущая версия — E007
 
 [код] E007 source [b25740438f52c1ca6b6050238759dc29286479e5](https://github.com/Avukatum/NVForever/tree/b25740438f52c1ca6b6050238759dc29286479e5), ветка `legacy-opengl`. Контрольная `legacy-e006` закреплена на `2b333e128b5a38767c70984f29dbe76c6df21ddc`; E004/E005 не изменены. Main workflow commit `71c41d21ca773b49997e376d092de850a9a9fbbf` закрепляет точный E007 SHA. [Ручная сборка](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml) — branch main, keep_debug_info=true по умолчанию. **E007 подготовлена к CI; сборка не запущена, Rust/WESL runtime и GPU ещё не проверены.** E006 CI success, но New Game FAIL; не повторять E006 вслепую.

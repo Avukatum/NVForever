@@ -1,5 +1,15 @@
 # Нативные тесты и критерии приёмки
 
+## АКТУАЛЬНО — E007 тест завершён, следующий E008
+
+[наблюдение] 2026-12-12 E007 hardware New Game FAIL, журнал владельца nvforever-legacy-e007-20261212-050959-WcMSfN.log (полный stdout/stderr; сырой журнал не публиковать). L1–8: E007 manifest/checksums OK, log рядом с executable, ru/CP1251, Low, 1280x800. L302–307: Intel Iris Pro P5200 IntegratedGpu / GL 4.6 Mesa 26.2.4, fragment/vertex 32, combined 160; GL-004 PASS для лимитов. L466–472 actual Low, ru; L562–563 1280x800; L597–598 GL-003/006 fallback; L661–663 GL-002 skip R32Float. GL-001 standard Bevy SSAO guard сохранён L383. Во всём журнале отсутствуют Conflicting samplers / multiple samplers и heuristics assumed D2/D2Array/CubeArray. GL-007/008/005 diagnostic PASS для этого запуска, визуальная корректность теней и массивов, Enhanced и Vulkan runtime всё ещё pending. Три сгенерированных фрагментных GLSL содержат sampler2DArrayShadow / samplerCubeArrayShadow (L6069–6073, 9239–9243, 11909–11913), это подтверждает выход за предыдущий sampler conflict, не доказывает правильное изображение. L5257–5263 New Game 02:10:20.018 UTC, 3D view on 02:10:20.028, intro starts 02:10:20.032. L14425–14451 первая фатальная ошибка 02:10:22.795: WGSL textureLoad from depth textures is not supported in GLSL, pbr_alpha_blend_mesh_pipeline; invalid pipeline in transparent pass, Queue::submit, штатный аварийный shutdown. Exit 1, tee 0 (конец файла). Не свидетельствует о сбое BIK decoder. FPS игрового мира не измерен. Пользователь видел около 1–2 секунд видео. Не повторять E007 без новой гипотезы.
+
+[план] Следующий чат: прочитать AGENTS.md, CLAUDE.md, STATUS/TECHNICAL/EXPERIMENTS/HANDOFF/BUILD/TESTING/UPSTREAM_ISSUES. Создать E007 control branch до правок, исследовать GL-009 и смежные consumers raw depth, вносить обратимые коммиты в legacy-opengl. E008 launcher сохранить все параметры E007, новый профиль, уникальный log рядом с бинарником. Workflow pin точного source E008 только после патчей, manual CI, raw tar.gz; локальный Rust не компилировать. Первый тест E008: menu → New Game → intro → видимая 3D, отсутствие GL-009 и регрессий GL-001–008; проверить прозрачность/частицы/воду, затем сохранения и FPS. Не повторять E007 и не отключать функции вслепую.
+
+---
+
+**Ниже — исторические записи до аппаратного теста E007; текущий статус указан выше.**
+
 ## АКТУАЛЬНО — E007: тест после CI
 
 [код] E007 source [b25740438f52c1ca6b6050238759dc29286479e5](https://github.com/Avukatum/NVForever/tree/b25740438f52c1ca6b6050238759dc29286479e5), ветка `legacy-opengl`. Контрольная `legacy-e006` закреплена на `2b333e128b5a38767c70984f29dbe76c6df21ddc`; E004/E005 не изменены. Main workflow commit `71c41d21ca773b49997e376d092de850a9a9fbbf` закрепляет точный E007 SHA. [Ручная сборка](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml) — branch main, keep_debug_info=true по умолчанию. **E007 подготовлена к CI; сборка не запущена, Rust/WESL runtime и GPU ещё не проверены.** E006 CI success, но New Game FAIL; не повторять E006 вслепую.
