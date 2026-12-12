@@ -161,6 +161,8 @@ pub struct Intro {
     film: Option<String>,
     /// The intro film has been shown (played or skipped) in this run.
     intro_shown: bool,
+    // PLAY-002 temporary trace: at most twelve snapshots after the real New Game film.
+    handoff_trace_frames: u8,
     /// Scripted films are played (not in an unattended run without `NVF_PLAY_TEST_FILMS`).
     script_films: bool,
 }
@@ -168,6 +170,11 @@ pub struct Intro {
 impl Intro {
     pub fn frame_ready(&self) -> bool {
         self.playing.as_ref().is_some_and(|p| p.frame_uploaded)
+    }
+
+    /// Remaining temporary PLAY-002 main-world snapshots (zero outside a traced handoff).
+    pub fn handoff_trace_frames(&self) -> u8 {
+        self.handoff_trace_frames
     }
 
     pub fn is_playing(&self) -> bool {
@@ -288,7 +295,30 @@ impl Plugin for IntroPlugin {
             .add_message::<PlayIntro>()
             .add_audio_source::<IntroSound>()
             .add_systems(Update, (take_films, start, play).chain().in_set(PlaySet::Ui));
+        if std::env::var("NVF_LEGACY_INTRO_TRACE").is_ok_and(|v| v == "1") {
+            app.add_systems(Last, trace_intro_handoff);
+        }
     }
+}
+
+// PLAY-002: snapshots are after Update/PostUpdate, not a claim about presented frames.
+fn trace_intro_handoff(
+    mut intro: ResMut<Intro>,
+    real: Res<Time<Real>>,
+    state: Res<State<PlayState>>,
+    paused: Res<Paused>,
+    script: Option<Res<crate::script::ScriptState>>,
+    cameras: Query<(&Camera, &Transform, &GlobalTransform), With<crate::PlayerCamera>>,
+) {
+    if intro.handoff_trace_frames == 0 {
+        return;
+    }
+    let frame = 12 - intro.handoff_trace_frames;
+    intro.handoff_trace_frames -= 1;
+    let camera = cameras.single().ok().map(|(c, t, g)| (c.is_active, t.translation, t.rotation, g.translation()));
+    let runtime = script.as_deref().and_then(|s| s.rt.as_ref());
+    let script_view_ready = runtime.is_some_and(|rt| rt.game.ui.camera.view.is_some());
+    info!("PLAY-002 handoff snapshot: frame_offset={frame} t={:.3}s state={:?} paused={} script_ready={} script_camera_view={} camera(active,local_pos,local_rot,global_pos)={camera:?}", real.elapsed_secs_f64(), state.get(), paused.0, runtime.is_some(), script_view_ready);
 }
 
 /// Whether the held game holds the world's sounds (`crate::ambient`, `crate::radio`):
@@ -583,7 +613,13 @@ fn play(
     let film = intro.playing.take().map(|p| p.film);
     match film {
         Some(Film::Script(_)) => resume_game(&mut paused, &mut next),
-        _ => begin_game(&mut paused, &mut next),
+        _ => {
+            if std::env::var("NVF_LEGACY_INTRO_TRACE").is_ok_and(|v| v == "1") {
+                intro.handoff_trace_frames = 12;
+                info!("PLAY-002 film root despawn queued: t={now:.3}s skipped={skipped}; request Playing after Scripts, before Sync");
+            }
+            begin_game(&mut paused, &mut next);
+        }
     }
 }
 

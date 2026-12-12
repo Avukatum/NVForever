@@ -122,6 +122,9 @@ fn release(
         n += 1;
     }
     info!("main menu: 3D view on again ({n} cameras)"); // also covers the legacy intro release
+    if let Some(film) = intro.as_deref().filter(|film| film.handoff_trace_frames() > 0) {
+        info!("PLAY-002 camera release: First, handoff_frames_remaining={}, restored={n}", film.handoff_trace_frames());
+    }
 }
 
 pub struct MenuViewPlugin;
