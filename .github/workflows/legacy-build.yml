@@ -211,6 +211,18 @@ jobs:
           rustc --edition=2024 --test "$wrapper" -o "$RUNNER_TEMP/legacy_gpu_pass_tests" 2>&1 | tee legacy-diagnostics/gpu-pass-tests.txt
           "$RUNNER_TEMP/legacy_gpu_pass_tests" 2>&1 | tee -a legacy-diagnostics/gpu-pass-tests.txt
 
+      - name: Check Legacy language overlays if present
+        shell: bash
+        run: |
+          set -euo pipefail
+          module="$GITHUB_WORKSPACE/engine/nvforever/src/legacy_language_plugins.rs"
+          if [[ ! -f "$module" ]]; then
+            echo 'SKIP: historical source without language overlay module' | tee legacy-diagnostics/language-plugin-tests.txt
+            exit 0
+          fi
+          rustc --edition=2024 --test "$module" -o "$RUNNER_TEMP/legacy_language_tests" 2>&1 | tee legacy-diagnostics/language-plugin-tests.txt
+          "$RUNNER_TEMP/legacy_language_tests" 2>&1 | tee -a legacy-diagnostics/language-plugin-tests.txt
+
       - name: Restore Rust dependency cache
         id: rust_cache
         if: inputs.use_cache
