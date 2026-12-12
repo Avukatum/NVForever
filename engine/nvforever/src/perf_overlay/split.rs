@@ -473,6 +473,120 @@ pub(super) fn note_gpu_frame(clock: Res<SplitClock>, recorded: Option<Res<Render
     }
 }
 
+/// E013: inspect only expensive single-instance entities from the last import
+/// window. GPU results arrive asynchronously: the lookups below describe the
+/// *current* main world, not a reconstruction of the recorded GPU frame.
+#[derive(SystemParam)]
+pub(super) struct TransparentObjects<'w, 's> {
+    shapes: Query<'w, 's, (
+        Option<&'static Mesh3d>,
+        Option<&'static MeshMaterial3d<nvf_assets::NifMaterial>>,
+        Option<&'static MeshMaterial3d<StandardMaterial>>,
+        Option<&'static GlobalTransform>,
+        Option<&'static bevy::camera::primitives::Aabb>,
+    )>,
+    ancestry: Query<'w, 's, (Option<&'static Name>, Option<&'static nvf_play::RefVisual>, Option<&'static ChildOf>)>,
+    cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform)>,
+    meshes: Option<Res<'w, Assets<Mesh>>>,
+    nif_materials: Option<Res<'w, Assets<nvf_assets::NifMaterial>>>,
+    standard_materials: Option<Res<'w, Assets<StandardMaterial>>>,
+    images: Option<Res<'w, Assets<Image>>>,
+    world: Option<Res<'w, crate::world::WorldData>>,
+}
+
+impl TransparentObjects<'_, '_> {
+    fn texture(&self, handle: Option<&Handle<Image>>) -> String {
+        let Some(handle) = handle else { return "none".into() };
+        match self.images.as_ref().and_then(|images| images.get(handle)) {
+            Some(image) => format!("{:?} {:?} {:?}", handle.id(), image.texture_descriptor.size, image.texture_descriptor.format),
+            None => format!("{:?} unavailable", handle.id()),
+        }
+    }
+
+    fn standard(&self, m: &StandardMaterial) -> String {
+        format!("alpha={:?} unlit={} depth_bias={} base_texture=[{}] normal_texture=[{}]",
+            m.alpha_mode, m.unlit, m.depth_bias,
+            self.texture(m.base_color_texture.as_ref()), self.texture(m.normal_map_texture.as_ref()))
+    }
+
+    fn report(&self, bits: u64, view_bits: u64, mean: f64, n: usize) {
+        let Some(entity) = Entity::try_from_bits(bits) else {
+            info!("legacy transparent object: main_bits={bits} invalid entity");
+            return;
+        };
+        let Ok((mesh, nif, standard, transform, aabb)) = self.shapes.get(entity) else {
+            info!("legacy transparent object: main_bits={bits} entity={entity:?} view_bits={view_bits} gpu_mean={mean:.2}ms n={n} current=despawned_or_unavailable");
+            return;
+        };
+        let mut current = entity;
+        let mut names = Vec::new();
+        let mut reference = None;
+        for _ in 0..12 {
+            let Ok((name, visual, parent)) = self.ancestry.get(current) else { break };
+            if let Some(name) = name { names.push(name.as_str()); }
+            if reference.is_none() { reference = visual.map(|v| v.0); }
+            let Some(parent) = parent else { break };
+            current = parent.parent();
+        }
+        // This is the placed reference's base model, not necessarily the actual
+        // NIF of an actor part, override, generated effect or LOD.
+        let base = reference.zip(self.world.as_ref()).and_then(|(r, world)| {
+            let p = world.index.placement(world.lo, world.schema, r)?;
+            p.base.and_then(|b| fnv_world::placed::base_object(world.lo, world.schema, b))
+        });
+        let base_id = base.as_ref().map(|b| b.form_id);
+        let base_model = base.as_ref().and_then(|b| b.world_model_path());
+        let geometry = mesh.map(|mesh| {
+            let counts = self.meshes.as_ref().and_then(|meshes| meshes.get(&mesh.0))
+                .map(|m| (m.count_vertices(), m.indices().map(|i| i.len()), m.primitive_topology()));
+            format!("asset={:?} counts_vertices_indices_topology={counts:?}", mesh.0.id())
+        }).unwrap_or_else(|| "unavailable".into());
+        let material = if let Some(nif) = nif {
+            let asset = nif.0.id();
+            match self.nif_materials.as_ref().and_then(|materials| materials.get(&nif.0)) {
+                Some(m) => format!("NifMaterial {asset:?} {} soft={:?} falloff={:?} alpha_cut={} add_whole={} add_linear={} refract={} decal={} depth_write={} emissive_rule={:?}",
+                    self.standard(&m.base), m.extension.soft, m.extension.falloff, m.extension.alpha_cut,
+                    m.extension.add_whole, m.extension.add_linear, m.extension.refract, m.extension.decal,
+                    m.extension.depth_write, m.extension.emissive_rule),
+                None => format!("NifMaterial {asset:?} unavailable"),
+            }
+        } else if let Some(standard) = standard {
+            let asset = standard.0.id();
+            match self.standard_materials.as_ref().and_then(|materials| materials.get(&standard.0)) {
+                Some(m) => format!("StandardMaterial {asset:?} {}", self.standard(m)),
+                None => format!("StandardMaterial {asset:?} unavailable"),
+            }
+        } else { "other_or_unavailable".into() };
+        // Approximate screen rectangle of the current bounding box; not a
+        // fragment count. Reject incomplete/near-plane-clipped projections.
+        let projected_percent = (|| {
+            let view = Entity::try_from_bits(view_bits)?;
+            let (camera, camera_transform) = self.cameras.get(view).ok()?;
+            let transform = transform?;
+            let aabb = aabb?;
+            let center = Vec3::from(aabb.center);
+            let half = Vec3::from(aabb.half_extents);
+            let mut min = Vec2::splat(f32::INFINITY);
+            let mut max = Vec2::splat(f32::NEG_INFINITY);
+            for x in [-1.0, 1.0] {
+                for y in [-1.0, 1.0] {
+                    for z in [-1.0, 1.0] {
+                        let point = transform.transform_point(center + half * Vec3::new(x, y, z));
+                        let ndc = camera.world_to_ndc(camera_transform, point)?;
+                        if !ndc.is_finite() || !(0.0..=1.0).contains(&ndc.z) { return None; }
+                        min = min.min(ndc.truncate());
+                        max = max.max(ndc.truncate());
+                    }
+                }
+            }
+            let size = (max.min(Vec2::ONE) - min.max(-Vec2::ONE)).max(Vec2::ZERO);
+            Some(size.x * size.y * 25.0)
+        })();
+        info!("legacy transparent object: main_bits={bits} entity={entity:?} view_bits={view_bits} gpu_mean={mean:.2}ms n={n} current_snapshot names={names:?} reference={reference:?} base_id={base_id:?} base_model={base_model:?} geometry=[{geometry}] material=[{material}] aabb_center_half={:?} world_position={:?} projected_bbox_percent={projected_percent:?}",
+            aabb.map(|a| (a.center, a.half_extents)), transform.map(|t| t.translation()));
+    }
+}
+
 /// Legacy periodic GPU report, using only existing imported diagnostics. The interval
 /// is in import time, not GPU recording time: asynchronous readback may arrive late.
 #[derive(Default)]
@@ -493,6 +607,7 @@ pub(super) fn log_gpu_passes(
     legacy_transparent: Option<Res<LegacyTransparentMeasurements>>,
     time: Res<Time<Real>>,
     mut state: Local<PassLog>,
+    objects: TransparentObjects,
 ) {
     let Some(every) = super::log_every() else { return };
     if !counter.show || !counter.rows.split || !clock.0.is_on() {
@@ -531,6 +646,9 @@ pub(super) fn log_gpu_passes(
     let since = state.since.unwrap_or(now);
     if now - since >= every {
         info!("legacy gpu passes: {}", state.window.report(now - since));
+        for (bits, view, mean, n) in state.window.hot_entities() {
+            objects.report(bits, view, mean, n);
+        }
         state.window = PassWindow::default();
         state.since = Some(now);
     }
