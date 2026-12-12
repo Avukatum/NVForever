@@ -51,6 +51,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bevy::diagnostic::DiagnosticsStore;
+use bevy::mesh::MeshAccessError;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::diagnostic::{DiagnosticsRecorder, LegacyTransparentMeasurements, RenderDiagnosticsPlugin, RenderDiagnosticsRecorded};
@@ -494,6 +495,45 @@ pub(super) struct TransparentObjects<'w, 's> {
     world: Option<Res<'w, crate::world::WorldData>>,
 }
 
+/// Read only what remains in MainWorld. Bevy 0.20.1 moves the vertex and index
+/// payload out of meshes whose asset_usage is RENDER_WORLD; the fallible accessors
+/// distinguish that state from absent geometry. Topology is scalar metadata and
+/// remains available after extraction.
+fn mesh_geometry_summary(mesh: &Mesh) -> String {
+    let vertices = match mesh.try_attributes() {
+        Ok(attributes) => attributes
+            .map(|(_, values)| values.len())
+            .min()
+            .map(|count| count.to_string())
+            .unwrap_or_else(|| "0".into()),
+        Err(MeshAccessError::NotFound) => "unavailable:no_attributes".into(),
+        Err(MeshAccessError::ExtractedToRenderWorld) => "unavailable:extracted".into(),
+    };
+    let indices = match mesh.try_indices_option() {
+        Ok(Some(indices)) => indices.len().to_string(),
+        Ok(None) | Err(MeshAccessError::NotFound) => "none".into(),
+        Err(MeshAccessError::ExtractedToRenderWorld) => "unavailable:extracted".into(),
+    };
+    format!(
+        "vertices={vertices} indices={indices} topology={:?}",
+        mesh.primitive_topology()
+    )
+}
+
+/// The part of an object snapshot after geometry lookup. Keeping formatting separate
+/// makes it explicit that unavailable CPU geometry must not suppress material/AABB data.
+fn object_report_details(
+    geometry: &str,
+    material: &str,
+    aabb: Option<(bevy::math::Vec3A, bevy::math::Vec3A)>,
+    world_position: Option<Vec3>,
+    projected_percent: Option<f32>,
+) -> String {
+    format!(
+        "geometry=[{geometry}] material=[{material}] aabb_center_half={aabb:?} world_position={world_position:?} projected_bbox_percent={projected_percent:?}"
+    )
+}
+
 impl TransparentObjects<'_, '_> {
     fn texture(&self, handle: Option<&Handle<Image>>) -> String {
         let Some(handle) = handle else { return "none".into() };
@@ -537,9 +577,10 @@ impl TransparentObjects<'_, '_> {
         let base_id = base.as_ref().map(|b| b.form_id);
         let base_model = base.as_ref().and_then(|b| b.world_model_path());
         let geometry = mesh.map(|mesh| {
-            let counts = self.meshes.as_ref().and_then(|meshes| meshes.get(&mesh.0))
-                .map(|m| (m.count_vertices(), m.indices().map(|i| i.len()), m.primitive_topology()));
-            format!("asset={:?} counts_vertices_indices_topology={counts:?}", mesh.0.id())
+            let summary = self.meshes.as_ref().and_then(|meshes| meshes.get(&mesh.0))
+                .map(mesh_geometry_summary)
+                .unwrap_or_else(|| "unavailable".into());
+            format!("asset={:?} {summary}", mesh.0.id())
         }).unwrap_or_else(|| "unavailable".into());
         let material = if let Some(nif) = nif {
             let asset = nif.0.id();
@@ -582,8 +623,14 @@ impl TransparentObjects<'_, '_> {
             let size = (max.min(Vec2::ONE) - min.max(-Vec2::ONE)).max(Vec2::ZERO);
             Some(size.x * size.y * 25.0)
         })();
-        info!("legacy transparent object: main_bits={bits} entity={entity:?} view_bits={view_bits} gpu_mean={mean:.2}ms n={n} current_snapshot names={names:?} reference={reference:?} base_id={base_id:?} base_model={base_model:?} geometry=[{geometry}] material=[{material}] aabb_center_half={:?} world_position={:?} projected_bbox_percent={projected_percent:?}",
-            aabb.map(|a| (a.center, a.half_extents)), transform.map(|t| t.translation()));
+        let details = object_report_details(
+            &geometry,
+            &material,
+            aabb.map(|a| (a.center, a.half_extents)),
+            transform.map(|t| t.translation()),
+            projected_percent,
+        );
+        info!("legacy transparent object: main_bits={bits} entity={entity:?} view_bits={view_bits} gpu_mean={mean:.2}ms n={n} current_snapshot names={names:?} reference={reference:?} base_id={base_id:?} base_model={base_model:?} {details}");
     }
 }
 
@@ -942,5 +989,89 @@ mod tests {
         let added = crate::graphics::add_render_diagnostics(&mut tracy);
         tracy.insert_resource(OverlayAddedDiagnostics(added));
         assert!(!gates_recorder(&tracy));
+    }
+
+    fn geometry_test_mesh(asset_usage: RenderAssetUsages) -> Mesh {
+        Mesh::new(PrimitiveTopology::TriangleList, asset_usage)
+            .with_inserted_attribute(
+                Mesh::ATTRIBUTE_POSITION,
+                vec![
+                    [0.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [1.0, 1.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                ],
+            )
+            .with_inserted_indices(Indices::U32(vec![0, 1, 2, 2, 3, 0]))
+    }
+
+    #[test]
+    fn mesh_geometry_summary_counts_available_cpu_geometry() {
+        let mesh = geometry_test_mesh(
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        );
+
+        assert_eq!(
+            mesh_geometry_summary(&mesh),
+            "vertices=4 indices=6 topology=TriangleList"
+        );
+    }
+
+    #[test]
+    fn mesh_geometry_summary_handles_mesh_after_actual_render_world_extraction() {
+        let mut mesh = geometry_test_mesh(RenderAssetUsages::RENDER_WORLD);
+
+        // This is the same public extraction operation called by Bevy 0.20.1's
+        // RenderMesh::take_gpu_data for RENDER_WORLD-only assets.
+        let render_mesh = mesh.take_gpu_data().expect("mesh extraction");
+
+        let render_vertices = render_mesh
+            .try_attributes()
+            .expect("render-world copy retains vertex payload")
+            .map(|(_, values)| values.len())
+            .min();
+        let render_indices = render_mesh
+            .try_indices_option()
+            .expect("render-world copy retains index payload")
+            .map(|indices| indices.len());
+        assert_eq!(render_vertices, Some(4));
+        assert_eq!(render_indices, Some(6));
+
+        // Calling the production diagnostic helper on the extracted MainWorld asset
+        // must return explicit unavailability, never panic.
+        assert!(matches!(
+            mesh.try_attributes(),
+            Err(MeshAccessError::ExtractedToRenderWorld)
+        ));
+        assert!(matches!(
+            mesh.try_indices_option(),
+            Err(MeshAccessError::ExtractedToRenderWorld)
+        ));
+        assert_eq!(
+            mesh_geometry_summary(&mesh),
+            "vertices=unavailable:extracted indices=unavailable:extracted topology=TriangleList"
+        );
+    }
+
+    #[test]
+    fn extracted_geometry_does_not_suppress_material_or_object_snapshot_details() {
+        let mut mesh = geometry_test_mesh(RenderAssetUsages::RENDER_WORLD);
+        let _render_mesh = mesh.take_gpu_data().expect("mesh extraction");
+        let geometry = mesh_geometry_summary(&mesh);
+
+        let details = object_report_details(
+            &geometry,
+            "NifMaterial synthetic alpha=Blend",
+            Some((bevy::math::Vec3A::ZERO, bevy::math::Vec3A::new(1.0, 1.0, 1.0))),
+            Some(Vec3::new(1.0, 2.0, 3.0)),
+            Some(12.5),
+        );
+
+        assert!(details.contains("geometry=[vertices=unavailable:extracted"));
+        assert!(details.contains("indices=unavailable:extracted"));
+        assert!(details.contains("material=[NifMaterial synthetic alpha=Blend]"));
+        assert!(details.contains("aabb_center_half=Some"));
+        assert!(details.contains("world_position=Some"));
+        assert!(details.contains("projected_bbox_percent=Some(12.5)"));
     }
 }
