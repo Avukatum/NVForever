@@ -195,6 +195,22 @@ jobs:
           sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev glslang-tools
           { rustc -Vv; cargo -V; df -h .; } | tee -a legacy-diagnostics/manifest.txt
 
+      # Pure aggregation test: no Cargo dependencies and no extra full engine build.
+      # Historical source SHAs (before E010) have no module and are explicitly skipped.
+      - name: Check Legacy GPU pass aggregation if present
+        shell: bash
+        run: |
+          set -euo pipefail
+          module="$GITHUB_WORKSPACE/engine/nvforever/src/perf_overlay/gpu_passes.rs"
+          if [[ ! -f "$module" ]]; then
+            echo 'SKIP: historical source without GPU pass aggregation module' | tee legacy-diagnostics/gpu-pass-tests.txt
+            exit 0
+          fi
+          wrapper="$RUNNER_TEMP/legacy_gpu_pass_tests.rs"
+          printf '#[path = "%s"]\nmod gpu_passes;\n' "$module" > "$wrapper"
+          rustc --edition=2024 --test "$wrapper" -o "$RUNNER_TEMP/legacy_gpu_pass_tests" 2>&1 | tee legacy-diagnostics/gpu-pass-tests.txt
+          "$RUNNER_TEMP/legacy_gpu_pass_tests" 2>&1 | tee -a legacy-diagnostics/gpu-pass-tests.txt
+
       - name: Restore Rust dependency cache
         id: rust_cache
         if: inputs.use_cache

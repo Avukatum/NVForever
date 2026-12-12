@@ -7,3 +7,4 @@
 - [ADR-003 — raw depth translation](0003-raw-depth.md)
 
 - [ADR-004 — Legacy performance measurement and covered intro](0004-legacy-perf.md)
+- [ADR-005 — измерение отдельных GPU-проходов](0005-gpu-pass-telemetry.md)
