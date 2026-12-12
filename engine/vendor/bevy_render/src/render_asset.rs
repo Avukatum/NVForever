@@ -397,7 +397,11 @@ pub fn prepare_assets<A: RenderAsset>(
     param: StaticSystemParam<<A as RenderAsset>::Param>,
     bpf: Res<RenderAssetBytesPerFrameLimiter>,
 ) {
+    // PERF-009: wall time spent preparing/uploading assets, not GPU completion.
+    static CREATOR_TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let began = (*CREATOR_TRACE.get_or_init(|| std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1"))).then(std::time::Instant::now);
     let mut wrote_asset_count = 0;
+    let mut trace_bytes = 0usize;
 
     let mut param = param.into_inner();
     let queued_assets = core::mem::take(&mut prepare_next_frame.assets);
@@ -426,6 +430,7 @@ pub fn prepare_assets<A: RenderAsset>(
             Ok(prepared_asset) => {
                 render_assets.insert(id, prepared_asset);
                 bpf.write_bytes(write_bytes);
+                if began.is_some() { trace_bytes = trace_bytes.saturating_add(write_bytes); }
                 wrote_asset_count += 1;
             }
             Err(PrepareAssetError::RetryNextUpdate(extracted_asset)) => {
@@ -465,6 +470,7 @@ pub fn prepare_assets<A: RenderAsset>(
             Ok(prepared_asset) => {
                 render_assets.insert(id, prepared_asset);
                 bpf.write_bytes(write_bytes);
+                if began.is_some() { trace_bytes = trace_bytes.saturating_add(write_bytes); }
                 wrote_asset_count += 1;
             }
             Err(PrepareAssetError::RetryNextUpdate(extracted_asset)) => {
@@ -479,6 +485,12 @@ pub fn prepare_assets<A: RenderAsset>(
         }
     }
 
+    if let Some(began) = began {
+        let ms = began.elapsed().as_secs_f64() * 1000.0;
+        if ms >= 20.0 {
+            bevy_log::info!("PERF-009 render asset prepare: type={} wall_ms={ms:.2} wrote={} bytes={} deferred={}", core::any::type_name::<A>(), wrote_asset_count, trace_bytes, prepare_next_frame.assets.len());
+        }
+    }
     if bpf.exhausted() && !prepare_next_frame.assets.is_empty() {
         debug!(
             "{} write budget exhausted with {} assets remaining (wrote {})",

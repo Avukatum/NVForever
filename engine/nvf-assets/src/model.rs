@@ -1594,7 +1594,15 @@ impl ModelCtx<'_> {
 /// thread ([`Stores`]) or on a worker thread ([`Deferred`]).
 /// A panic while preparing is that model's failure, not the game's (guard.rs).
 fn prepare_into(sink: &mut impl ModelSink, path: &str, keep_cpu: bool, first_person: bool, swaps: &[AltTexture]) -> Result<PreparedModel, String> {
-    crate::guard::guarded(|| prepare_unguarded(sink, path, keep_cpu, first_person, swaps, false, None))
+    let began = (std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1")).then(std::time::Instant::now);
+    let result = crate::guard::guarded(|| prepare_unguarded(sink, path, keep_cpu, first_person, swaps, false, None));
+    if let Some(began) = began {
+        let ms = began.elapsed().as_secs_f64() * 1000.0;
+        if ms >= 20.0 {
+            bevy::log::info!("PERF-009 model prepare: path={path} cpu_wall_ms={ms:.2} ok={}", result.is_ok());
+        }
+    }
+    result
 }
 
 fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, keep_cpu: bool, first_person: bool, swaps: &[AltTexture], attachments: bool, external: Option<&Clip>) -> Result<PreparedModel, String> {

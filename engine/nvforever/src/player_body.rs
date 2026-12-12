@@ -2327,6 +2327,12 @@ fn ensure_body(
         } else if force_body {
             debug!("player body: rebuilt for ReloadEquippedModels ({equip_mask:#x})");
         }
+        // PERF-009: measure only actual rebuilds, not the steady-state system.
+        let creator_trace = std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1");
+        let rebuild_began = creator_trace.then(std::time::Instant::now);
+        if creator_trace {
+            info!("PERF-009 player rebuild begin: t={:.3}s look_changed={look_changed} look_due={look_due} forced={force_body} has_old={}", real.elapsed_secs_f64(), state.body.is_some());
+        }
         let old = state.body.take();
         if let Some(old) = &old {
             commands.entity(old.third.root).despawn();
@@ -2335,7 +2341,11 @@ fn ensure_body(
             }
         }
         let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };
-        match build(&mut commands, world_root, &world, &mut ctx, &worn, look.as_ref()) {
+        let built = build(&mut commands, world_root, &world, &mut ctx, &worn, look.as_ref());
+        if let Some(began) = rebuild_began {
+            info!("PERF-009 player rebuild prepared: t={:.3}s cpu_wall_ms={:.2} ok={} (deferred entity commands, GPU not measured)", real.elapsed_secs_f64(), began.elapsed().as_secs_f64() * 1000.0, built.is_ok());
+        }
+        match built {
             Ok(mut b) => {
                 // The new body goes on with the old one's clips and pose: no T-pose while
                 // its clips would fade in [owner 2026-10-17: "a few frames where the model

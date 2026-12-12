@@ -182,6 +182,7 @@ impl FaceGenCache {
     /// vertex count. Without one: a shape with an `.egm` of its own ([`shape_sibling`])
     /// of exactly its vertex count.
     pub fn morph(&mut self, ctx: &mut ActorCtx, part: &PreparedPart, model: &str, fg: &FaceGen) -> Vec<Option<Handle<Mesh>>> {
+        let trace_began = (std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1")).then(std::time::Instant::now);
         let mut out = vec![None; part.shapes.len()];
         let whole = self.egm(&ctx.models.data, &sibling(model, "egm"));
         for (i, s) in part.shapes.iter().enumerate() {
@@ -204,6 +205,12 @@ impl FaceGenCache {
             out[i] = Some(ctx.models.meshes.add(mesh));
             self.morphed_shapes += 1;
         }
+        if let Some(began) = trace_began {
+            let ms = began.elapsed().as_secs_f64() * 1000.0;
+            if ms >= 10.0 {
+                info!("PERF-009 FaceGen morph: model={model} cpu_wall_ms={ms:.2} shapes={}", part.shapes.len());
+            }
+        }
         out
     }
 
@@ -214,7 +221,11 @@ impl FaceGenCache {
             .or_insert_with(|| {
                 let start = std::time::Instant::now();
                 let egt = read_egt(data, path);
-                *time += start.elapsed();
+                let elapsed = start.elapsed();
+                *time += elapsed;
+                if elapsed.as_millis() >= 10 && std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1") {
+                    info!("PERF-009 FaceGen EGT read/parse: path={path} cpu_wall_ms={:.2}", elapsed.as_secs_f64() * 1000.0);
+                }
                 egt
             })
             .clone()
@@ -250,7 +261,11 @@ impl FaceGenCache {
         let file = self.egt(&ctx.models.data, &key.egt)?;
         let start = std::time::Instant::now();
         let image = make_offset(&file, fgts);
-        self.offset_time += start.elapsed();
+        let elapsed = start.elapsed();
+        self.offset_time += elapsed;
+        if elapsed.as_millis() >= 10 && std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1") {
+            info!("PERF-009 FaceGen offset: path={} cpu_wall_ms={:.2}", key.egt, elapsed.as_secs_f64() * 1000.0);
+        }
         let image = match image {
             Ok(i) => i,
             Err(e) => {

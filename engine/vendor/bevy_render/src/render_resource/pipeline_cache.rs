@@ -95,7 +95,12 @@ pub(crate) mod nvf_timing {
                 naga,
                 ms(self.shaders, done),
             ]);
-            if !enabled() {
+            // PERF-009: reuse the existing spans, but report only slow pipelines
+            // unless the original upstream all-pipeline aid was explicitly enabled.
+            static CREATOR_TRACE: OnceLock<bool> = OnceLock::new();
+            let slow_trace = *CREATOR_TRACE.get_or_init(|| std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1"))
+                && ms(Some(self.spawned), done) >= 20.0;
+            if !enabled() && !slow_trace {
                 return;
             }
             bevy_log::info!(

@@ -54,6 +54,8 @@ main() {
     export NVF_LEGACY_PERF_DETAIL="${NVF_LEGACY_PERF_DETAIL:-1}"
     export NVF_LEGACY_GPU_PASSES="${NVF_LEGACY_GPU_PASSES:-1}"
     export NVF_LEGACY_INTRO_3D="${NVF_LEGACY_INTRO_3D:-0}"
+    export NVF_LEGACY_CREATOR_TRACE="${NVF_LEGACY_CREATOR_TRACE:-1}"
+    printf 'PERF-009 trace=%s\n' "$NVF_LEGACY_CREATOR_TRACE"
     printf 'Diagnostics: RUST_LOG=%s NVF_FPS_LOG=%s NVF_LEGACY_PERF_DETAIL=%s NVF_LEGACY_INTRO_3D=%s NVF_LEGACY_GPU_PASSES=%s\n' \
         "$RUST_LOG" "$NVF_FPS_LOG" "$NVF_LEGACY_PERF_DETAIL" "$NVF_LEGACY_INTRO_3D" "$NVF_LEGACY_GPU_PASSES"
     printf 'Game: %s\nProfile: %s\nBackend=gl, quality=low, 1280x800 windowed, ru, FPS on\n' "$game" "$NVFOREVER_HOME"

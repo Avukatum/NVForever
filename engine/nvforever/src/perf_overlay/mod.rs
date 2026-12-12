@@ -169,11 +169,33 @@ impl Plugin for PerfOverlayPlugin {
             _ => split::timestamps_at_start(self.0, self.1.as_ref()),
         };
         split::build(app, timestamps);
+        if std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1") {
+            app.add_systems(Last, creator_hitch_trace);
+        }
     }
 
     fn finish(&self, app: &mut App) {
         split::finish(app);
     }
+}
+
+// PERF-009: report the main-world frame interval and concurrent completed pipeline
+// deltas on hitches only. Pipeline sums across threads are not exclusive frame time.
+fn creator_hitch_trace(
+    real: Res<Time<Real>>,
+    mut previous: Local<Option<bevy::render::render_resource::NvfPipelineTime>>,
+    mut frame: Local<u64>,
+) {
+    *frame += 1;
+    let now = bevy::render::render_resource::nvf_pipeline_time();
+    if let Some(before) = previous.as_ref() {
+        let dt = real.delta_secs_f64() * 1000.0;
+        if dt >= 100.0 {
+            let d = now.since(before);
+            info!("PERF-009 frame interval: frame={} t={:.3}s wall_ms={dt:.2} pipelines={} queued_ms={:.2} lock_ms={:.2} compose_ms={:.2} naga_ms={:.2} create_ms={:.2}", *frame, real.elapsed_secs_f64(), d.pipelines, d.queued_ms, d.lock_ms, d.compose_ms, d.naga_ms, d.create_ms);
+        }
+    }
+    *previous = Some(now);
 }
 
 /// A change of the switches: a new showing starts from the waiting text, not the last
