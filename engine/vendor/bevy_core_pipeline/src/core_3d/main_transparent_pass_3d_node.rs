@@ -5,6 +5,7 @@ use crate::{
 use bevy_camera::{MainPassResolutionOverride, Viewport};
 use bevy_ecs::prelude::*;
 use bevy_log::error;
+use bevy_shader::ShaderDefVal;
 #[cfg(feature = "trace")]
 use bevy_log::info_span;
 use bevy_render::{
@@ -99,6 +100,7 @@ pub fn main_transparent_pass_3d(
             && !std::env::var("NVF_PLAY_TEST_PROFILE_STATS").is_ok_and(|v| v.trim() == "1");
         let result = if detail {
             let items = &transparent_phase.items;
+            let cache = world.resource::<PipelineCache>();
             let draw_functions = world.resource::<DrawFunctions<Transparent3d>>();
             let mut draw_functions = draw_functions.write();
             draw_functions.prepare(world);
@@ -124,7 +126,22 @@ pub fn main_transparent_pass_3d(
                         }
                         end += item.batch_range.len().max(1);
                     }
-                    format!("pipeline-{:?} draw-{}", first.pipeline, first.draw_function.0)
+                    let mut name = format!("pipeline-{:?} draw-{}", first.pipeline, first.draw_function.0);
+                    if let Some(descriptor) = cache.try_get_render_pipeline_descriptor(first.pipeline) {
+                        if let Some(label) = descriptor.label.as_deref() {
+                            name.push(' ');
+                            name.push_str(&label.replace('/', "_"));
+                        }
+                        if let Some(fragment) = &descriptor.fragment {
+                            for flag in ["BLEND_MULTIPLY", "BLEND_PREMULTIPLIED_ALPHA", "ALPHA_TO_COVERAGE", "NVF_SOFT_FADE", "ADD_LINEAR", "NVF_HAIR", "FIRST_PERSON_DEPTH", "REFRACT", "TERRAIN_LAYER", "DISTANCE_FOG"] {
+                                if fragment.shader_defs.contains(&ShaderDefVal::from(flag)) {
+                                    name.push(' ');
+                                    name.push_str(flag);
+                                }
+                            }
+                        }
+                    }
+                    name
                 };
                 let span = diagnostics.pass_span(&mut render_pass, name);
                 // The normal sorted phase prepares draw functions exactly once.

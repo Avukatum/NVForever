@@ -624,6 +624,15 @@ impl PipelineCache {
         }
     }
 
+    /// Non-panicking lookup for diagnostics; queued and mesh pipelines are not descriptors
+    /// of this kind. Unlike get_render_pipeline_descriptor this may be called before processing.
+    pub fn try_get_render_pipeline_descriptor(&self, id: CachedRenderPipelineId) -> Option<&RenderPipelineDescriptor> {
+        match &self.pipelines.get(id.id())?.descriptor {
+            PipelineDescriptor::RenderPipelineDescriptor(descriptor) => Some(descriptor),
+            _ => None,
+        }
+    }
+
     /// Get the compute pipeline descriptor a cached render pipeline was inserted from.
     ///
     /// See [`PipelineCache::queue_compute_pipeline()`].
