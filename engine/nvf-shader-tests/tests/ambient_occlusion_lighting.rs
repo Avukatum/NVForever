@@ -187,7 +187,9 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
     }
     // The independently selected classical direct-light path must compose in the actual
     // NIF shader, including ordinary alpha-test and the observed in-shader tonemap path.
-    for extra in [vec![], vec!["MAY_DISCARD"], vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_NONE"]] {
+    // Use the display-colour lighting patch too, not the unpatched Bevy attenuation.
+    let mut compiler = Compiler::with_legacy_display_lighting();
+    for extra in [vec![], vec!["MAY_DISCARD"], vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_LINEAR"], vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_REINHARD"]] {
         let mut defs = vec!["VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG", "NVF_LEGACY_CLASSIC_LIGHT"];
         defs.extend(extra);
         let compiled = compiler.compile("nvf_assets/nif_material.wesl", &defs);

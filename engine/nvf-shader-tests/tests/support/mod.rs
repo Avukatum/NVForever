@@ -56,6 +56,24 @@ impl Compiler {
         Self::build(&[], true, false, false, false)
     }
 
+    /// Legacy's direct lighting with production display attenuation and light-colour patches.
+    /// Include the real core tonemapping library for the SDR shader variants.
+    pub fn with_legacy_display_lighting() -> Self {
+        let mut compiler = Self::with_ambient_occlusion_hook();
+        let engine = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let lighting = fs::read_to_string(engine.join("vendor/bevy_pbr/src/render/pbr_lighting.wesl"))
+            .expect("production lighting shader");
+        let lighting = production_display_shader::lighting_patched(&lighting, false)
+            .expect("production display lighting anchors");
+        compiler.register("bevy_pbr/render/pbr_lighting.wesl", lighting);
+        let root = engine.join("vendor/bevy_core_pipeline/src");
+        for relative in ["tonemapping.wesl", "tonemapping/lut_bindings.wesl"] {
+            let source = fs::read_to_string(root.join(relative)).expect("production tonemapping shader");
+            compiler.register(&format!("bevy_core_pipeline/{relative}"), source);
+        }
+        compiler
+    }
+
     /// As [`Self::with_ambient_occlusion_hook`], with the reflection gate after the hook.
     pub fn with_reflection_gate() -> Self {
         Self::build(&[], true, true, false, false)
@@ -252,6 +270,11 @@ impl Compiler {
                 })
                 .map(ShaderDefVal::from),
         );
+        if extra.contains(&"TONEMAP_IN_SHADER") {
+            // Real mesh-view layout: see bevy_pbr render/mesh_view_bindings.rs.
+            definitions.push(ShaderDefVal::UInt("TONEMAPPING_LUT_TEXTURE_BINDING_INDEX".into(), 18));
+            definitions.push(ShaderDefVal::UInt("TONEMAPPING_LUT_SAMPLER_BINDING_INDEX".into(), 19));
+        }
         definitions.extend([
             ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
             ShaderDefVal::UInt("MAX_CASCADES_PER_LIGHT".into(), 4),

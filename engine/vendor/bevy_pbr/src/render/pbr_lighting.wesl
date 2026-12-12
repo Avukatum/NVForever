@@ -638,7 +638,7 @@ fn specular_fix_remap(a: f32) -> f32 {
 // The diffuse term is already accumulated in display space by nvf_apply_pbr_lighting.
 // Recover the authored Blinn exponent from nif_spawn::gloss_roughness (r^4=2/(n+2)).
 // Peak normalization is an engineering starting point, not measured original parity.
-@if(NVF_LEGACY_CLASSIC_LIGHT && !NVF_PHYSICAL_PBR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY && !STANDARD_MATERIAL_DIFFUSE_TRANSMISSION && !STANDARD_MATERIAL_SPECULAR_TRANSMISSION && !LIGHT_TEXTURES && !ATMOSPHERE)
+@if(NVF_LEGACY_CLASSIC_LIGHT && !NVF_PHYSICAL_PBR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY && !STANDARD_MATERIAL_DIFFUSE_TRANSMISSION && !STANDARD_MATERIAL_SPECULAR_TRANSMISSION)
 fn nvf_legacy_classic_highlight(input: ptr<function, LightingInput>, L: vec3<f32>, colour: vec3<f32>, attenuation: f32) -> vec3<f32> {
     let F0 = mix((*input).F0_dielectric, (*input).F0_metallic, (*input).metallic);
     let N = (*input).layers[LAYER_BASE].N;
@@ -676,9 +676,17 @@ fn point_light(
     let L = normalize(light_to_frag);
     let distance_square = dot(light_to_frag, light_to_frag);
     let rangeAttenuation = getDistanceAttenuation(distance_square, (*light).color_inverse_square_range.w);
-    @if(NVF_LEGACY_CLASSIC_LIGHT && !NVF_PHYSICAL_PBR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY && !STANDARD_MATERIAL_DIFFUSE_TRANSMISSION && !STANDARD_MATERIAL_SPECULAR_TRANSMISSION && !LIGHT_TEXTURES && !ATMOSPHERE)
-    if view_bindings::lights.ambient_color.a < 0.0 && (*light).position_radius.w == 0.0 {
-        return nvf_legacy_classic_highlight(input, L, (*light).color_inverse_square_range.rgb, rangeAttenuation);
+    @if(NVF_LEGACY_CLASSIC_LIGHT && !NVF_PHYSICAL_PBR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY && !STANDARD_MATERIAL_DIFFUSE_TRANSMISSION && !STANDARD_MATERIAL_SPECULAR_TRANSMISSION) {
+        // LIGHT_TEXTURES is a device capability, not evidence that this light has a texture.
+        // Leave textured point lights on the old path; spot_light applies its texture later.
+        @if(LIGHT_TEXTURES)
+        let plain_light = !enable_texture || (*light).decal_index == 0xFFFFFFFFu;
+        @else
+        let plain_light = true;
+        if plain_light && view_bindings::lights.ambient_color.a < 0.0
+                && all(diffuse_color == vec3(0.0)) && (*light).position_radius.w == 0.0 {
+            return nvf_legacy_classic_highlight(input, L, (*light).color_inverse_square_range.rgb, rangeAttenuation);
+        }
     }
     let distance = sqrt(distance_square);
 
@@ -887,9 +895,15 @@ fn directional_light(
     let light = &view_bindings::lights.directional_lights[light_id];
 
     let L = (*light).direction_to_light.xyz;
-    @if(NVF_LEGACY_CLASSIC_LIGHT && !NVF_PHYSICAL_PBR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY && !STANDARD_MATERIAL_DIFFUSE_TRANSMISSION && !STANDARD_MATERIAL_SPECULAR_TRANSMISSION && !LIGHT_TEXTURES && !ATMOSPHERE)
-    if view_bindings::lights.ambient_color.a < 0.0 {
-        return nvf_legacy_classic_highlight(input, L, (*light).color.rgb, 1.0);
+    @if(NVF_LEGACY_CLASSIC_LIGHT && !NVF_PHYSICAL_PBR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY && !STANDARD_MATERIAL_DIFFUSE_TRANSMISSION && !STANDARD_MATERIAL_SPECULAR_TRANSMISSION && !ATMOSPHERE) {
+        @if(LIGHT_TEXTURES)
+        let plain_light = (*light).decal_index == 0xFFFFFFFFu;
+        @else
+        let plain_light = true;
+        if plain_light && view_bindings::lights.ambient_color.a < 0.0
+                && all(diffuse_color == vec3(0.0)) {
+            return nvf_legacy_classic_highlight(input, L, (*light).color.rgb, 1.0);
+        }
     }
     var derived_input = derive_lighting_input(N, V, L);
 

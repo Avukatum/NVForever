@@ -1245,7 +1245,7 @@ impl MaterialExtension for NifSurface {
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 fragment.shader_defs.push("NVF_LEGACY_CLASSIC_LIGHT".into());
                 static REPORTED: std::sync::Once = std::sync::Once::new();
-                REPORTED.call_once(|| info!("LR-005: NVF_LEGACY_CLASSIC_LIGHT selected for ordinary opaque/cutout NIF"));
+                REPORTED.call_once(|| info!("LR-005: NVF_LEGACY_CLASSIC_LIGHT selected for ordinary opaque/cutout NIF; fragment_defs={:?}", fragment.shader_defs));
             }
         }
         if skin_split_applies(crate::authored::screen_sss_enabled(), descriptor, key.mesh_key, &key.bind_group_data, view_defs.is_empty()) {
