@@ -384,7 +384,20 @@ impl<'a, W: Write> Writer<'a, W> {
                     //
                     // This is way we need the leading space because `write_image_type` doesn't add
                     // any spaces at the beginning or end
-                    self.write_image_type(dim, arrayed, class)?;
+                    // Legacy GL-009: raw-only depth uses an ordinary GLSL sampler.
+                    // Preserve the WGSL/IR type and the existing reflection binding.
+                    let glsl_class = if self.is_raw_depth_global(handle) {
+                        match class {
+                            crate::ImageClass::Depth { multi } => crate::ImageClass::Sampled {
+                                kind: crate::ScalarKind::Float,
+                                multi,
+                            },
+                            _ => unreachable!(),
+                        }
+                    } else {
+                        class
+                    };
+                    self.write_image_type(dim, arrayed, glsl_class)?;
 
                     // Finally write the name and end the global with a `;`
                     // The leading space is important
@@ -4045,6 +4058,97 @@ impl<'a, W: Write> Writer<'a, W> {
         Ok(())
     }
 
+    /// Legacy GL-009: direct raw-only 2D (or 2D array) depth globals on desktop GL.
+    /// Mixed comparison/raw access and image arguments need separate lowering.
+    fn is_raw_depth_global(&self, global: Handle<crate::GlobalVariable>) -> bool {
+        if self.options.version.is_es()
+            || self.options.writer_flags.contains(WriterFlags::INCLUDE_UNUSED_ITEMS)
+            || !matches!(
+                self.module.types[self.module.global_variables[global].ty].inner,
+                TypeInner::Image {
+                    dim: crate::ImageDimension::D2,
+                    class: crate::ImageClass::Depth { .. },
+                    ..
+                }
+            )
+        {
+            return false;
+        }
+        let ep_info = self.info.get_entry_point(self.entry_point_idx as usize);
+        if ep_info.sampling_set.iter().any(|pair| pair.image == global) {
+            return false;
+        }
+        let loads_global = |function: &crate::Function| {
+            function.expressions.iter().any(|(_, expr)| {
+                matches!(*expr, crate::Expression::ImageLoad { image, .. }
+                    if matches!(function.expressions[image],
+                        crate::Expression::GlobalVariable(handle) if handle == global))
+            })
+        };
+        loads_global(&self.entry_point.function)
+            || self.module.functions.iter().any(|(handle, function)| {
+                let info = &self.info[handle];
+                ep_info.dominates_global_use(info)
+                    && info.available_stages.contains(ep_info.available_stages)
+                    && loads_global(function)
+            })
+    }
+
+    /// Emit a scalar raw depth fetch. Reuse normal coordinate lowering and the
+    /// requested bounds policy; never read invalid coordinates in checked mode.
+    #[allow(clippy::too_many_arguments)]
+    fn write_raw_depth_load(
+        &mut self,
+        ctx: &back::FunctionCtx,
+        image: Handle<crate::Expression>,
+        coordinate: Handle<crate::Expression>,
+        array_index: Option<Handle<crate::Expression>>,
+        sample: Option<Handle<crate::Expression>>,
+        level: Option<Handle<crate::Expression>>,
+    ) -> Result<(), Error> {
+        use proc::BoundsCheckPolicy as Policy;
+        let supported = match ctx.expressions[image] {
+            crate::Expression::GlobalVariable(global) => self.is_raw_depth_global(global),
+            _ => false,
+        };
+        if !supported || self.policies.image_load == Policy::Restrict {
+            return Err(Error::Custom(
+                "WGSL `textureLoad` from depth textures is not supported in GLSL for this binding or policy".to_string(),
+            ));
+        }
+        let index = sample.or(level).expect("validated depth load has sample or level");
+        let size = self.get_coordinate_vector_size(crate::ImageDimension::D2, array_index.is_some());
+        let checked = self.policies.image_load == Policy::ReadZeroSkipWrite;
+        if checked {
+            let count = if sample.is_some() { "textureSamples" } else { "textureQueryLevels" };
+            write!(self.out, "(uint(")?;
+            self.write_expr(index, ctx)?;
+            write!(self.out, ") < uint({count}(")?;
+            self.write_expr(image, ctx)?;
+            write!(self.out, ")) && all(lessThan(uvec{size}(")?;
+            self.write_texture_coord(ctx, size, coordinate, array_index, false)?;
+            write!(self.out, "), uvec{size}(textureSize(")?;
+            self.write_expr(image, ctx)?;
+            if level.is_some() {
+                write!(self.out, ", int(")?;
+                self.write_expr(index, ctx)?;
+                write!(self.out, ")")?;
+            }
+            write!(self.out, ")))) ? ")?;
+        }
+        write!(self.out, "texelFetch(")?;
+        self.write_expr(image, ctx)?;
+        write!(self.out, ", ")?;
+        self.write_texture_coord(ctx, size, coordinate, array_index, false)?;
+        write!(self.out, ", int(")?;
+        self.write_expr(index, ctx)?;
+        write!(self.out, ")).r")?;
+        if checked {
+            write!(self.out, " : 0.0)")?;
+        }
+        Ok(())
+    }
+
     /// Helper method for writing an `ImageLoad` expression.
     #[allow(clippy::too_many_arguments)]
     fn write_image_load(
@@ -4105,11 +4209,8 @@ impl<'a, W: Write> Writer<'a, W> {
                 };
                 ("imageLoad", policy)
             }
-            // TODO: Is there even a function for this?
-            crate::ImageClass::Depth { multi: _ } => {
-                return Err(Error::Custom(
-                    "WGSL `textureLoad` from depth textures is not supported in GLSL".to_string(),
-                ))
+            crate::ImageClass::Depth { .. } => {
+                return self.write_raw_depth_load(ctx, image, coordinate, array_index, sample, level);
             }
             crate::ImageClass::External => unimplemented!(),
         };

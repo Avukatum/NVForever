@@ -26,6 +26,7 @@ type NameBindingMap = FastHashMap<String, (super::BindingRegister, u8)>;
 struct CompilationContext<'a> {
     layout: &'a super::PipelineLayout,
     sampler_map: &'a mut super::SamplerBindMap,
+    raw_depth_slots: &'a mut [bool; super::MAX_TEXTURE_SLOTS],
     name_binding_map: &'a mut NameBindingMap,
     immediates_items: &'a mut Vec<naga::back::glsl::ImmediateItem>,
     multiview_mask: Option<NonZeroU32>,
@@ -41,7 +42,7 @@ impl CompilationContext<'_> {
         reflection_info: naga::back::glsl::ReflectionInfo,
         naga_stage: naga::ShaderStage,
         program: glow::Program,
-    ) {
+    ) -> Result<(), crate::PipelineError> {
         for (handle, var) in module.global_variables.iter() {
             if ep_info[handle].is_empty() {
                 continue;
@@ -84,7 +85,29 @@ impl CompilationContext<'_> {
 
             self.name_binding_map
                 .insert(name, (register, texture_linear_index));
+            // A GL texture unit cannot be raw depth in one stage and
+            // comparison-sampled in another with the current one-unit mapping.
+            // Treat samplerless depth (including queries) conservatively.
+            let slot = texture_linear_index as usize;
+            if !gl.version().is_embedded && matches!(
+                module.types[var.ty].inner,
+                naga::TypeInner::Image { class: naga::ImageClass::Depth { .. }, .. }
+            ) && mapping.sampler.is_none() {
+                if self.sampler_map[slot].is_some() {
+                    return Err(crate::PipelineError::Linkage(
+                        map_naga_stage(naga_stage),
+                        "Legacy GL: mixed raw/comparison depth across shader stages".into(),
+                    ));
+                }
+                self.raw_depth_slots[slot] = true;
+            }
             if let Some(sampler_handle) = mapping.sampler {
+                if self.raw_depth_slots[slot] {
+                    return Err(crate::PipelineError::Linkage(
+                        map_naga_stage(naga_stage),
+                        "Legacy GL: mixed raw/comparison depth across shader stages".into(),
+                    ));
+                }
                 let sam_br = module.global_variables[sampler_handle]
                     .binding
                     .as_ref()
@@ -119,6 +142,7 @@ impl CompilationContext<'_> {
         if naga_stage == naga::ShaderStage::Vertex {
             *self.clip_distance_count = reflection_info.clip_distance_count;
         }
+        Ok(())
     }
 }
 
@@ -388,7 +412,7 @@ impl super::Device {
                 reflection_info,
                 naga_stage,
                 program,
-            );
+            )?;
             Cow::Owned(output)
         };
 
@@ -483,6 +507,7 @@ impl super::Device {
         let mut name_binding_map = NameBindingMap::default();
         let mut immediates_items = ArrayVec::<_, { crate::MAX_CONCURRENT_SHADER_STAGES }>::new();
         let mut sampler_map = [None; super::MAX_TEXTURE_SLOTS];
+        let mut raw_depth_slots = [false; super::MAX_TEXTURE_SLOTS];
         let mut has_stages = wgt::ShaderStages::empty();
         let mut shaders_to_delete = ArrayVec::<_, { crate::MAX_CONCURRENT_SHADER_STAGES }>::new();
         let mut clip_distance_count = 0;
@@ -496,6 +521,7 @@ impl super::Device {
             let context = CompilationContext {
                 layout,
                 sampler_map: &mut sampler_map,
+                raw_depth_slots: &mut raw_depth_slots,
                 name_binding_map: &mut name_binding_map,
                 immediates_items: pc_item,
                 multiview_mask,
@@ -941,6 +967,19 @@ impl crate::Device for super::Device {
                     };
                 }
                 _ => {}
+            }
+
+            // Raw depth loads bind sampler object zero; explicit comparison
+            // samplers still override texture defaults. MS textures have no filters.
+            if !self.shared.es && desc.sample_count == 1
+                && desc.format.sample_type(None, Some(self.shared.features))
+                    == Some(wgt::TextureSampleType::Depth)
+            {
+                unsafe {
+                    gl.tex_parameter_i32(target, glow::TEXTURE_MIN_FILTER, glow::NEAREST as i32);
+                    gl.tex_parameter_i32(target, glow::TEXTURE_MAG_FILTER, glow::NEAREST as i32);
+                    gl.tex_parameter_i32(target, glow::TEXTURE_COMPARE_MODE, glow::NONE as i32);
+                }
             }
 
             if conv::is_layered_target(target) {
