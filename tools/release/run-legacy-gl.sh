@@ -46,9 +46,10 @@ main() {
     export RUST_LOG="${RUST_LOG:-info,wgpu_core=warn,wgpu_hal=warn}"
     export NVF_FPS_LOG="${NVF_FPS_LOG:-5}"
     export NVF_LEGACY_PERF_DETAIL="${NVF_LEGACY_PERF_DETAIL:-1}"
+    export NVF_LEGACY_GPU_PASSES="${NVF_LEGACY_GPU_PASSES:-1}"
     export NVF_LEGACY_INTRO_3D="${NVF_LEGACY_INTRO_3D:-0}"
-    printf 'Diagnostics: RUST_LOG=%s NVF_FPS_LOG=%s NVF_LEGACY_PERF_DETAIL=%s NVF_LEGACY_INTRO_3D=%s\n' \
-        "$RUST_LOG" "$NVF_FPS_LOG" "$NVF_LEGACY_PERF_DETAIL" "$NVF_LEGACY_INTRO_3D"
+    printf 'Diagnostics: RUST_LOG=%s NVF_FPS_LOG=%s NVF_LEGACY_PERF_DETAIL=%s NVF_LEGACY_INTRO_3D=%s NVF_LEGACY_GPU_PASSES=%s\n' \
+        "$RUST_LOG" "$NVF_FPS_LOG" "$NVF_LEGACY_PERF_DETAIL" "$NVF_LEGACY_INTRO_3D" "$NVF_LEGACY_GPU_PASSES"
     printf 'Game: %s\nProfile: %s\nBackend=gl, quality=low, 1280x800 windowed, ru, FPS on\n' "$game" "$NVFOREVER_HOME"
     exec ./nvforever-gl --play --menu \
         --esm-schema "$here/schemas/fnv" --nif-schema "$here/schemas/nif" \

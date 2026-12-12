@@ -58,6 +58,7 @@ use bevy::render::renderer::RenderDevice;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use nvf_play::settings::{switch_after_ini, GivenSwitches};
 
+use super::gpu_passes::PassWindow;
 use super::readings::{gpu_frame_ms, Rows, Split, WINDOW};
 
 // One accumulator in one `AtomicU64`: the generation of the showing it counts for (8
@@ -469,6 +470,68 @@ pub(super) fn note_gpu_frame(clock: Res<SplitClock>, recorded: Option<Res<Render
     }
     if let Some((imported, began)) = recorded.and_then(|r| r.0) {
         frames.note(imported, began, Instant::now());
+    }
+}
+
+/// Legacy periodic GPU report, using only existing imported diagnostics. The interval
+/// is in import time, not GPU recording time: asynchronous readback may arrive late.
+#[derive(Default)]
+pub(super) struct PassLog {
+    generation: Option<u8>,
+    last_import: Option<Instant>,
+    since: Option<f64>,
+    window: PassWindow,
+}
+
+/// Independent of the half-second SPLIT reading; never consumes its CPU accumulators
+/// or requests additional GPU timestamps. The launcher opts in, ordinary starts do not.
+pub(super) fn log_gpu_passes(
+    counter: Res<super::FpsCounter>,
+    clock: Res<SplitClock>,
+    recorded: Option<Res<RenderDiagnosticsRecorded>>,
+    store: Option<Res<DiagnosticsStore>>,
+    time: Res<Time<Real>>,
+    mut state: Local<PassLog>,
+) {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var("NVF_LEGACY_GPU_PASSES").is_ok_and(|v| v == "1")) {
+        return;
+    }
+    let Some(every) = super::log_every() else { return };
+    if !counter.show || !counter.rows.split || !clock.0.is_on() {
+        if state.generation.is_some() {
+            *state = PassLog::default();
+        }
+        return;
+    }
+    let generation = clock.0.generation();
+    let now = time.elapsed_secs_f64();
+    if state.generation != Some(generation) {
+        *state = PassLog { generation: Some(generation), since: Some(now), ..default() };
+    }
+    // PreUpdate imported at most one diagnostic frame. Match its exact timestamp, not
+    // the latest value of each path (which may belong to a different frame).
+    if let Some((imported, began)) = recorded.and_then(|r| r.0) {
+        if state.last_import != Some(imported) {
+            state.last_import = Some(imported);
+            if let Some(store) = store.as_deref().filter(|_| clock.0.began().is_some_and(|b| began >= b)) {
+                let values = store.iter().filter_map(|d| {
+                    let path = d.path().as_str();
+                    if !path.starts_with("render/") || !path.ends_with("/elapsed_gpu") {
+                        return None;
+                    }
+                    let m = d.measurements().find(|m| m.time == imported)?;
+                    Some((path, m.value))
+                });
+                state.window.note_frame(imported.saturating_duration_since(began).as_secs_f64() * 1000.0, values);
+            }
+        }
+    }
+    let since = state.since.unwrap_or(now);
+    if now - since >= every {
+        info!("legacy gpu passes: {}", state.window.report(now - since));
+        state.window = PassWindow::default();
+        state.since = Some(now);
     }
 }
 

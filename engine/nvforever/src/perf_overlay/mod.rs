@@ -55,6 +55,7 @@ mod draw;
 #[cfg(any(target_os = "linux", test))]
 mod drm_usage;
 mod graph;
+mod gpu_passes;
 #[cfg(target_os = "linux")]
 mod nvml;
 mod readings;
@@ -156,7 +157,7 @@ impl Plugin for PerfOverlayPlugin {
     fn build(&self, app: &mut App) {
         // In Update: the panel is drawn at the UI scale, fixed once the INI is read
         // (`nvf_play::interface::fix_ui_scale`, PostStartup).
-        app.insert_resource(FpsCounter { show: self.0, ..default() }).init_resource::<Overlay>().add_systems(Update, (switch, split::note_gpu_frame, sample, draw).chain());
+        app.insert_resource(FpsCounter { show: self.0, ..default() }).init_resource::<Overlay>().add_systems(Update, (switch, split::note_gpu_frame, split::log_gpu_passes, sample, draw).chain());
         // The GPU timestamps are a plugin, added now or not at all: from the INI as the
         // settings will apply it (`split::timestamps_at_start`).
         let timestamps = match legacy_detail() {
