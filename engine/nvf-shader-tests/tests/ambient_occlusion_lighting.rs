@@ -132,6 +132,7 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
             assert!(has_fn(&compiled, "unlit_surface_colour"));
             assert!(has_fn(&compiled, "falloff_opacity"));
             assert!(has_fn(&compiled, "add_display"));
+            assert_eq!(has_fn(&compiled, "legacy_additive_fog"), legacy, "{defs:?}: only static unlit without in-shader tonemap");
             assert!(binds(&compiled, 24), "opaque transmission still required");
             // No other depth sampler is requested by this representative material.
             assert_eq!(binds(&compiled, 20), !legacy, "{defs:?}");

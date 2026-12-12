@@ -87,6 +87,7 @@ import bevy_pbr::{
     render::mesh_view_types::FOG_MODE_ATMOSPHERIC,
 };
 @if(!PREPASS_PIPELINE && BLEND_MULTIPLY && DISTANCE_FOG && NVF_PHYSICAL_PBR) import bevy_pbr::render::pbr_functions::apply_fog;
+@if(!PREPASS_PIPELINE && NVF_LEGACY_STATIC_UNLIT && !TONEMAP_IN_SHADER && DISTANCE_FOG) import bevy_pbr::render::mesh_view_types::{FOG_MODE_LINEAR, FOG_MODE_EXPONENTIAL, FOG_MODE_EXPONENTIAL_SQUARED};
 @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) import bevy_pbr::prepass::utils as prepass_utils;
 @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) import bevy_pbr::render::view_transformations::{position_ndc_to_world, depth_ndc_to_view_z};
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::mesh_functions::get_world_from_local;
@@ -381,6 +382,30 @@ fn display_to_linear(c: vec3<f32>) -> vec3<f32> {
 // `fogged_addition`): its colour through the fog less black through the same fog.
 fn fogged_addition(fogged: vec3<f32>, fogged_black: vec3<f32>) -> vec3<f32> {
     return max(fogged - fogged_black, vec3(0.0));
+}
+
+// LR-003: without in-shader tonemapping, fog(C) - fog(0) = C * T.
+ // The inscattering term (including directional shadow sampling) cancels.
+ // Keep the original two evaluations when the nonlinear tonemapper follows fog.
+@if(!PREPASS_PIPELINE && NVF_LEGACY_STATIC_UNLIT && !TONEMAP_IN_SHADER)
+fn legacy_additive_fog(colour: vec3<f32>, flags: u32, world_position: vec3<f32>) -> vec3<f32> {
+    var transmission = vec3(1.0);
+    @if(DISTANCE_FOG) if (flags & STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u {
+        let distance = length(world_position - view.world_position.xyz);
+        let opacity = fog.base_color.a;
+        if fog.mode == FOG_MODE_LINEAR {
+            let fade = 1.0 - clamp((fog.be.y - distance) / (fog.be.y - fog.be.x), 0.0, 1.0);
+            transmission = vec3(1.0 - opacity * fade);
+        } else if fog.mode == FOG_MODE_EXPONENTIAL {
+            transmission = vec3(1.0 - opacity * (1.0 - 1.0 / exp(distance * fog.be.x)));
+        } else if fog.mode == FOG_MODE_EXPONENTIAL_SQUARED {
+            let d = distance * fog.be.x;
+            transmission = vec3(1.0 - opacity * (1.0 - 1.0 / exp(d * d)));
+        } else if fog.mode == FOG_MODE_ATMOSPHERIC {
+            transmission = vec3(1.0) - (vec3(1.0) - vec3(1.0) / exp(distance * fog.be)) * opacity;
+        }
+    }
+    return max(colour * transmission, vec3(0.0));
 }
 
 fn add_display(colour: vec3<f32>, a: f32, behind: vec3<f32>) -> vec3<f32> {
@@ -1533,10 +1558,20 @@ fn nif_fragment(
         // Fogged as a surface, black vertex colour still added the room's fog colour, and
         // a ONE / ONE glow card with no texture (Gomorrah's wall sconces) was a flat,
         // hard-edged board of fog colour.
-        let fogged_black = main_pass_post_lighting_processing(pbr_input, vec4(0.0, 0.0, 0.0, 1.0));
-        let fogged = vec4(fogged_addition(main_pass_post_lighting_processing(pbr_input, vec4(out.color.rgb, 1.0)).rgb, fogged_black.rgb), 1.0);
-        @if(!ADD_LINEAR) let behind = textureSampleLevel(view_transmission_texture, view_transmission_sampler, transmission_uv(frag_coord_to_uv(in.position.xy)), 0.0).rgb;
-        @if(!ADD_LINEAR) out.color = vec4(add_display(fogged.rgb, add_a, behind), 0.0);
+        @if(!NVF_LEGACY_STATIC_UNLIT || TONEMAP_IN_SHADER) let fogged_black = main_pass_post_lighting_processing(pbr_input, vec4(0.0, 0.0, 0.0, 1.0));
+        @if(!NVF_LEGACY_STATIC_UNLIT || TONEMAP_IN_SHADER) let fogged = vec4(fogged_addition(main_pass_post_lighting_processing(pbr_input, vec4(out.color.rgb, 1.0)).rgb, fogged_black.rgb), 1.0);
+        @if(NVF_LEGACY_STATIC_UNLIT && !TONEMAP_IN_SHADER) let fogged = vec4(legacy_additive_fog(out.color.rgb, pbr_input.material.flags, pbr_input.world_position.xyz), 1.0);
+        @if(!ADD_LINEAR && !NVF_LEGACY_STATIC_UNLIT) let behind = textureSampleLevel(view_transmission_texture, view_transmission_sampler, transmission_uv(frag_coord_to_uv(in.position.xy)), 0.0).rgb;
+        @if(!ADD_LINEAR && !NVF_LEGACY_STATIC_UNLIT) out.color = vec4(add_display(fogged.rgb, add_a, behind), 0.0);
+        // Zero contribution is exactly a no-op in the additive blend. Do not fetch
+        // opaque colour or evaluate the display powers for those texels.
+        @if(!ADD_LINEAR && NVF_LEGACY_STATIC_UNLIT) {
+            out.color = vec4(0.0);
+            if saturate(add_a) > 0.0 && any(fogged.rgb > vec3(0.0)) {
+                let behind = textureSampleLevel(view_transmission_texture, view_transmission_sampler, transmission_uv(frag_coord_to_uv(in.position.xy)), 0.0).rgb;
+                out.color = vec4(add_display(fogged.rgb, add_a, behind), 0.0);
+            }
+        }
         // NifSurface::add_linear: the colour added as it is, in linear light.
         @if(ADD_LINEAR) out.color = vec4(fogged.rgb * saturate(add_a), 0.0);
     } else {
