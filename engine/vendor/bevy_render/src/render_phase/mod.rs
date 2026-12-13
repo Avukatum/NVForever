@@ -26,6 +26,7 @@
 
 mod draw;
 mod draw_state;
+mod legacy_coverage;
 mod rangefinder;
 
 use bevy_app::{App, Plugin};
@@ -36,6 +37,7 @@ use bevy_utils::default;
 use bytemuck::{Pod, Zeroable};
 pub use draw::*;
 pub use draw_state::*;
+pub use legacy_coverage::LegacyDrawCoverage;
 use encase::ShaderType;
 use encase::{internal::WriteInto, ShaderSize};
 use indexmap::IndexMap;
@@ -2307,16 +2309,14 @@ impl<P: CachedRenderPipelinePhaseItem> RenderCommand<P> for SetItemPipeline {
     ) -> RenderCommandResult {
         let pipeline_cache = pipeline_cache.into_inner();
         if let Some(pipeline) = pipeline_cache.get_render_pipeline(item.cached_pipeline()) {
-            if pass.legacy_coverage().is_some() {
-                let family = pipeline_cache.try_get_render_pipeline_descriptor(item.cached_pipeline())
-                    .map(|d| {
-                        if d.fragment.as_ref().is_some_and(|f| f.shader_defs.contains(&bevy_shader::ShaderDefVal::from("NVF_LEGACY_WORLD_LIT"))) { 1 }
-                        else if d.label.as_deref().is_some_and(|l| l.contains("legacy-lit-reference")) { 2 }
-                        else { 0 }
-                    }).unwrap_or(0);
-                pass.legacy_family(family);
-            }
             pass.set_render_pipeline(pipeline);
+            if let Some(sample) = pass.legacy_coverage_mut() {
+                let descriptor = pipeline_cache.try_get_render_pipeline_descriptor(item.cached_pipeline());
+                let lit = descriptor.and_then(|d| d.fragment.as_ref()).is_some_and(|fragment| {
+                    fragment.shader_defs.contains(&bevy_shader::ShaderDefVal::from("NVF_LEGACY_WORLD_LIT"))
+                });
+                sample.select(lit, descriptor.and_then(|d| d.label.as_deref()));
+            }
             RenderCommandResult::Success
         } else {
             RenderCommandResult::Skip

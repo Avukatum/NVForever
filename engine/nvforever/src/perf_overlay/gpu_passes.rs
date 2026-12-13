@@ -44,6 +44,11 @@ pub(super) struct PassWindow {
     transparent_coarse: BTreeMap<String, Stats>,
     transparent_partition: Stats,
     transparent_parent_matched: Stats,
+    transparent_total: Stats,
+    conversion_total: Stats,
+    conversion_parent_matched: Stats,
+    conversion_partial: Stats,
+    rejected_conversions: usize,
 }
 
 impl PassWindow {
@@ -62,6 +67,12 @@ impl PassWindow {
         let mut root_sum = None;
         let mut transparent_sum = None;
         let mut transparent_parent = None;
+        // PERF-008 / LR-003. The recorder sums identical paths for all views
+        // in this import. Match parent and children before averaging frames.
+        let mut encode = None;
+        let mut decode = None;
+        let mut partial = None;
+        let previous_rejections = self.rejected_pairs;
         for (path, ms) in values {
             if path == "render/zz:invalid_timestamp_pairs" {
                 if ms.is_finite() && ms >= 0.0 { self.rejected_pairs = self.rejected_pairs.saturating_add(ms as u64); }
@@ -88,8 +99,15 @@ impl PassWindow {
             if name.is_empty() || name.starts_with("enc:") || name.starts_with("zz:") {
                 continue;
             }
-            if name == "main_transparent_pass_3d" {
-                transparent_parent = Some(ms);
+            match name {
+                "main_transparent_pass_3d" => transparent_parent = Some(ms),
+                "main_transparent_pass_3d/legacy_display_encode" => encode = Some(ms),
+                "main_transparent_pass_3d/legacy_display_decode" => decode = Some(ms),
+                "main_transparent_pass_3d/legacy_partial_encode"
+                | "main_transparent_pass_3d/legacy_partial_decode" => {
+                    *partial.get_or_insert(0.0) += ms;
+                }
+                _ => {}
             }
             if name.starts_with("main_transparent_pass_3d/legacy-run ")
                 || name.starts_with("main_transparent_pass_3d/legacy-coarse ")
@@ -118,6 +136,30 @@ impl PassWindow {
         if let (Some(partition), Some(parent)) = (transparent_sum, transparent_parent) {
             self.transparent_partition.add(partition);
             self.transparent_parent_matched.add(parent);
+        }
+        if let Some(parent) = transparent_parent {
+            self.transparent_total.add(parent);
+        }
+        if encode.is_some() || decode.is_some() || partial.is_some() {
+            // A mixed import with even one budget-limited view cannot provide
+            // a complete sum. Never infer conversion cost by subtracting draws.
+            let measured = encode.unwrap_or_default() + decode.unwrap_or_default()
+                + partial.unwrap_or_default();
+            match transparent_parent {
+                Some(parent) if self.rejected_pairs == previous_rejections
+                    && measured <= parent + 1e-6 =>
+                {
+                    if partial.is_some() {
+                        self.conversion_partial.add(measured);
+                    } else if encode.is_some() && decode.is_some() {
+                        self.conversion_total.add(measured);
+                        self.conversion_parent_matched.add(parent);
+                    } else {
+                        self.rejected_conversions += 1;
+                    }
+                }
+                _ => self.rejected_conversions += 1,
+            }
         }
         if let Some(total) = root_sum {
             self.root_sum.add(total);
@@ -185,9 +227,11 @@ impl PassWindow {
 
     pub(super) fn report(&self, seconds: f64) -> String {
         format!(
-            "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} rejected_gpu_wall={} rejected_timestamp_pairs={} | roots [{}] | nested (not added) [{}] | transparent matched_parent={} partition_sum={} | transparent coverage [{}] | transparent detailed (not added) [{}] | transparent coarse (not added) [{}]",
+            "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} rejected_gpu_wall={} rejected_timestamp_pairs={} | roots [{}] | nested (not added) [{}] | LR-003 transparent={} conversion_sum={} matched_transparent={} partial_conversion_sample={} rejected_conversion_frames={} | transparent matched_parent={} partition_sum={} | transparent coverage [{}] | transparent detailed (not added) [{}] | transparent coarse (not added) [{}]",
             self.imported, self.root_sum.n, self.lag.describe(), self.root_sum.describe(),
             self.wall.describe(), self.rejected_wall.describe(), self.rejected_pairs, Self::ranked(&self.roots, 12), Self::ranked(&self.nested, 8),
+            self.transparent_total.describe(), self.conversion_total.describe(),
+            self.conversion_parent_matched.describe(), self.conversion_partial.describe(), self.rejected_conversions,
             self.transparent_parent_matched.describe(), self.transparent_partition.describe(),
             self.transparent_coverage(), Self::ranked(&self.transparent_runs, 32), Self::ranked(&self.transparent_coarse, 8),
         )
@@ -197,6 +241,47 @@ impl PassWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PARENT: &str = "render/main_transparent_pass_3d/elapsed_gpu";
+    const ENCODE: &str = "render/main_transparent_pass_3d/legacy_display_encode/elapsed_gpu";
+    const DECODE: &str = "render/main_transparent_pass_3d/legacy_display_decode/elapsed_gpu";
+
+    #[test]
+    fn conversions_use_matching_frame_totals_without_adding_children_to_roots() {
+        let mut w = PassWindow::default();
+        w.note_frame(60.0, [(ENCODE, 2.0), (DECODE, 3.0), (PARENT, 30.0)]);
+        w.note_frame(60.0, [(PARENT, 10.0), (DECODE, 1.0), (ENCODE, 0.0)]);
+        w.note_frame(60.0, [(PARENT, 5.0)]);
+        assert_eq!(w.root_sum.mean(), Some(15.0));
+        assert_eq!(w.transparent_total.mean(), Some(15.0));
+        assert_eq!(w.conversion_parent_matched.mean(), Some(20.0));
+        assert_eq!(w.conversion_total.mean(), Some(3.0));
+        assert_eq!(w.conversion_total.n, 2);
+        assert_eq!(w.transparent_partition.n, 0);
+    }
+
+    #[test]
+    fn partial_unpaired_and_rejected_conversions_never_inflate_complete_coverage() {
+        let mut w = PassWindow::default();
+        w.note_frame(60.0, [
+            (PARENT, 30.0), (ENCODE, 1.0), (DECODE, 2.0),
+            ("render/main_transparent_pass_3d/legacy_partial_encode/elapsed_gpu", 3.0),
+            ("render/main_transparent_pass_3d/legacy_partial_decode/elapsed_gpu", 4.0),
+        ]);
+        w.note_frame(60.0, [(PARENT, 30.0), (ENCODE, 1.0), (DECODE, f64::NAN)]);
+        w.note_frame(60.0, [(ENCODE, 1.0), (DECODE, 1.0)]);
+        w.note_frame(60.0, [(PARENT, 1.0), (ENCODE, 1.0), (DECODE, 1.0)]);
+        w.note_frame(60.0, [
+            (PARENT, 30.0), (ENCODE, 1.0), (DECODE, 1.0),
+            ("render/zz:invalid_timestamp_pairs", 1.0),
+        ]);
+        assert_eq!(w.conversion_partial.mean(), Some(10.0));
+        assert_eq!(w.rejected_conversions, 4);
+        assert!(w.report(5.0).contains("conversion_sum=unavailable"));
+        w.note_frame(60.0, [(PARENT, 30.0), (ENCODE, 0.0), (DECODE, 0.0)]);
+        assert_eq!(w.conversion_total.mean(), Some(0.0));
+        assert_eq!(w.conversion_total.n, 1);
+    }
 
     #[test]
     fn hot_entities_are_ranked_deduplicated_and_single_instance_only() {

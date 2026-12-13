@@ -1,3 +1,4 @@
+use super::LegacyDrawCoverage;
 use crate::{
     diagnostic::internal::{Pass, PassKind, WritePipelineStatistics, WriteTimestamp},
     render_resource::{
@@ -133,16 +134,7 @@ pub struct TrackedRenderPass<'a> {
     pass: RenderPass<'a>,
     state: DrawState,
     // PERF-008: allocated only for a sampled Legacy main pass.
-    legacy_coverage: Option<LegacyDrawCoverage>,
-}
-
-#[derive(Default, Debug)]
-pub struct LegacyDrawCoverage {
-    pub lit_commands: u64,
-    pub reference_commands: u64,
-    pub other_commands: u64,
-    pub indirect_max_draws: u64,
-    family: u8,
+    legacy_coverage: Option<Box<LegacyDrawCoverage>>,
 }
 
 impl<'a> TrackedRenderPass<'a> {
@@ -162,19 +154,16 @@ impl<'a> TrackedRenderPass<'a> {
         }
     }
 
-    pub fn enable_legacy_coverage(&mut self) { self.legacy_coverage = Some(LegacyDrawCoverage::default()); }
-    pub fn legacy_coverage(&self) -> Option<&LegacyDrawCoverage> { self.legacy_coverage.as_ref() }
-    pub fn legacy_family(&mut self, family: u8) {
-        if let Some(c) = &mut self.legacy_coverage { c.family = family; }
+    pub fn enable_legacy_coverage(&mut self) { self.legacy_coverage = Some(Box::default()); }
+    pub fn finish_legacy_coverage(&mut self) -> Option<Box<LegacyDrawCoverage>> {
+        self.legacy_coverage.take()
+    }
+    pub(super) fn legacy_coverage_mut(&mut self) -> Option<&mut LegacyDrawCoverage> {
+        self.legacy_coverage.as_deref_mut()
     }
     fn count_legacy_draw(&mut self, indirect_max: u32) {
         if let Some(c) = &mut self.legacy_coverage {
-            match c.family {
-                1 => c.lit_commands += 1,
-                2 => c.reference_commands += 1,
-                _ => c.other_commands += 1,
-            }
-            c.indirect_max_draws += u64::from(indirect_max);
+            c.count(indirect_max);
         }
     }
 
@@ -184,7 +173,7 @@ impl<'a> TrackedRenderPass<'a> {
     /// some redundant pipeline operations may not be skipped.
     pub fn wgpu_pass(&mut self) -> &mut RenderPass<'a> {
         self.state.reset_tracking();
-        self.legacy_family(0);
+        if let Some(c) = &mut self.legacy_coverage { c.select(false, None); }
         &mut self.pass
     }
 
@@ -197,6 +186,9 @@ impl<'a> TrackedRenderPass<'a> {
         if self.state.is_pipeline_set(pipeline.id()) {
             return;
         }
+        // A direct pipeline switch outside SetItemPipeline must not inherit
+        // the previously bound NIF classification.
+        if let Some(c) = &mut self.legacy_coverage { c.select(false, None); }
         self.pass.set_pipeline(pipeline);
         self.state.set_pipeline(pipeline.id());
     }

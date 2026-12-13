@@ -3,6 +3,7 @@ use crate::{
     skybox::{SkyboxBindGroup, SkyboxPipelineId},
 };
 use bevy_camera::{MainPassResolutionOverride, Viewport};
+use bevy_diagnostic::FrameCount;
 use bevy_ecs::prelude::*;
 use bevy_log::error;
 #[cfg(feature = "trace")]
@@ -34,7 +35,6 @@ pub fn main_opaque_pass_3d(
     alpha_mask_phases: Res<ViewBinnedRenderPhases<AlphaMask3d>>,
     pipeline_cache: Res<PipelineCache>,
     mut ctx: RenderContext,
-    mut coverage_frame: Local<u32>,
 ) {
     let view_entity = view.entity();
 
@@ -75,10 +75,14 @@ pub fn main_opaque_pass_3d(
     });
     let pass_span = diagnostics.pass_span(&mut render_pass, "main_opaque_pass_3d");
     static COVERAGE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    // Sample all views in the same frame. A single per-pass counter can
+    // repeatedly sample a reflection camera and miss the main camera entirely.
+    let coverage_frame = world.get_resource::<FrameCount>().map(|n| n.0);
     if *COVERAGE.get_or_init(|| std::env::var("NVF_RENDERER").is_ok_and(|v| v == "legacy")
-        && std::env::var_os("NVF_PLAY_TEST_PIPELINE_LOG").is_some()) {
-        *coverage_frame = coverage_frame.wrapping_add(1);
-        if *coverage_frame % 120 == 1 { render_pass.enable_legacy_coverage(); }
+        && (std::env::var_os("NVF_PLAY_TEST_PIPELINE_LOG").is_some()
+            || std::env::var("NVF_LEGACY_GPU_PASSES").is_ok_and(|v| v == "1")))
+        && coverage_frame.is_some_and(|n| n % 120 == 1) {
+        render_pass.enable_legacy_coverage();
     }
 
     if let Some(viewport) =
@@ -103,10 +107,13 @@ pub fn main_opaque_pass_3d(
         }
     }
 
-    if let Some(c) = render_pass.legacy_coverage() {
-        bevy_log::info!("LR-005 actual opaque/cutout draw commands view={view_entity:?} {c:?}");
+    if let (Some(c), Some(frame)) = (render_pass.finish_legacy_coverage(), coverage_frame) {
+        bevy_log::info!(
+            "LR-005 opaque/cutout commands frame={frame} view={view_entity:?} lit={} reference={} (settings={} base={} view={} surface_or_shader={} unknown={}) other={} indirect_max_draws={}",
+            c.lit_commands, c.reference_commands(), c.settings, c.base_material, c.view,
+            c.surface_or_shader, c.unknown, c.other_commands, c.indirect_max_draws,
+        );
     }
-    render_pass.legacy_family(0);
     if let (Some(skybox_pipeline), Some(SkyboxBindGroup(skybox_bind_group))) =
         (skybox_pipeline, skybox_bind_group)
         && let Some(pipeline) = pipeline_cache.get_render_pipeline(skybox_pipeline.0)

@@ -1133,7 +1133,8 @@ fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: Me
         static REPORT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if !prepass && (blend == MeshPipelineKey::BLEND_OPAQUE || blend == MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE)
             && *REPORT.get_or_init(|| bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
-                && std::env::var_os("NVF_PLAY_TEST_PIPELINE_LOG").is_some()) {
+                && (std::env::var_os("NVF_PLAY_TEST_PIPELINE_LOG").is_some()
+                    || std::env::var("NVF_LEGACY_GPU_PASSES").is_ok_and(|v| v == "1"))) {
             descriptor.label = Some(format!("{} legacy-lit-reference:{reason}", descriptor.label.as_deref().unwrap_or("nif")).into());
         }
         return false;
