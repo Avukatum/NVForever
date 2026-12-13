@@ -195,23 +195,39 @@ fn is_reflectron(model: &str) -> bool {
     model.rsplit(['\\', '/']).next().is_some_and(|n| n.eq_ignore_ascii_case("nvpropreflectron.nif"))
 }
 
-/// A single, source-qualified ANIO prefetch for the new-game reflectron. Match
-/// actual loaded records rather than hard-coding a FormID or an archive path.
-fn reflectron_candidate(objects: &AnimObjects) -> Option<(u32, String)> {
-    let mut matches = objects.by_idle.iter().flat_map(|(&idle, entries)| {
-        entries.iter().filter_map(move |(edid, model)| {
-            (edid.eq_ignore_ascii_case("NVPropReflectron") || is_reflectron(model))
-                .then(|| (idle, model.clone()))
-        })
-    });
-    let candidate = matches.next()?;
-    // Multiple competing records (e.g. mods): do not guess which one the quest uses.
-    matches.next().is_none().then_some(candidate)
+// Rank winning ANIO/IDLE relationships, not filenames alone. The stock
+// prop can be shared by unrelated idles. Equal conflicting winners fail closed.
+fn reflectron_candidate(objects: &AnimObjects, mut mirror_idle: impl FnMut(u32) -> bool) -> Result<(u32, String), &'static str> {
+    let mut best: Option<(u8, u32, &str)> = None;
+    let mut conflict = false;
+    for (&idle, entries) in &objects.by_idle {
+        let linked = mirror_idle(idle);
+        for (edid, model) in entries {
+            let named = edid.eq_ignore_ascii_case("VAODocGiveReflectron");
+            let prop = edid.eq_ignore_ascii_case("NVPropReflectron") || is_reflectron(model);
+            if !(named || prop || linked) { continue; }
+            let score = 4 * u8::from(named) + 2 * u8::from(linked) + u8::from(prop);
+            if let Some((rank, id, path)) = best {
+                if score < rank { continue; }
+                if score == rank {
+                    conflict |= id != idle || !path.replace('/', "\\").eq_ignore_ascii_case(&model.replace('/', "\\"));
+                    continue;
+                }
+            }
+            best = Some((score, idle, model));
+            conflict = false;
+        }
+    }
+    if conflict { return Err("conflicting-winners"); }
+    best.map(|(_, id, path)| (id, path.to_owned())).ok_or("missing-anio")
 }
 
 #[derive(Default)]
 pub(crate) struct ReflectronWarmup {
     started: bool,
+    attempts: u8,
+    retry_at: f64,
+    session_seen: bool,
     done: bool,
     candidate: Option<(u32, String, String)>,
     prepared: Option<Arc<nvf_assets::model::PreparedModel>>,
@@ -251,15 +267,6 @@ pub fn prewarm_reflectron(
         if !can_prefetch(new_game.is_some(), menu_open, film) { return; }
         request.trace = std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1");
         state.started = true;
-        state.candidate = reflectron_candidate(&objects).and_then(|(idle, model)| {
-            let (pi, rec) = fnv_world::fields::winner(world.lo, idle)?;
-            let fields = fnv_world::fields::Fields::new(rec, pi, world.schema).ok()?;
-            let kf = fnv_actor::idle::meshes_path(&fields.string(b"MODL")?);
-            kf.to_ascii_lowercase().ends_with(".kf").then_some((idle, model, kf))
-        });
-        if request.trace {
-            info!("PERF-009 prefetch start menu={menu_open} film={film} candidate={}", state.candidate.is_some());
-        }
     }
     let now = real.elapsed_secs_f64();
     let view = cameras.single().ok().filter(|(_, c)| c.is_active && !film && !menu_open).map(|(e, _)| e.into());
@@ -303,6 +310,41 @@ pub fn prewarm_reflectron(
             }
         }
     }
+    let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|r| &r.game);
+    // Session overrides become authoritative once the game exists. Revalidate
+    // even a successful raw-record warmup, independently of the retry budget.
+    let session_start = game.is_some() && !state.session_seen;
+    if session_start {
+        state.session_seen = true;
+        state.attempts = 0;
+    }
+    if session_start || (state.prepared.is_none() && state.candidate.is_none()
+        && state.attempts < 6 && now >= state.retry_at) {
+        state.attempts += 1;
+        state.retry_at = now + 0.25 * f64::from(state.attempts);
+        let fields = |idle| {
+            let (pi, rec) = fnv_world::fields::winner(world.lo, idle)?;
+            fnv_world::fields::Fields::new(rec, pi, world.schema).ok()
+        };
+        let found = reflectron_candidate(&objects, |id| fields(id).and_then(|f| f.string(b"EDID"))
+            .is_some_and(|s| s.eq_ignore_ascii_case("VCG01DocGiveMirror")))
+            .and_then(|(idle, model)| {
+                let kf = match game {
+                    Some(game) => crate::idles::clip_path(game, fnv_sim::FormId(idle)),
+                    None => fields(idle).and_then(|f| f.string(b"MODL")).map(|m| fnv_actor::idle::meshes_path(&m)),
+                }.filter(|p| p.to_ascii_lowercase().ends_with(".kf")).ok_or("missing-kf")?;
+                Ok((idle, model, kf))
+            });
+        if request.trace {
+            info!("PERF-009 mirror attempt={} session={} result={:?}", state.attempts, game.is_some(), found.as_ref().map(|r| r.0));
+        }
+        let candidate = found.ok();
+        if candidate != state.candidate {
+            state.prepared = None;
+            request.pairs.clear();
+            state.candidate = candidate;
+        }
+    }
     if state.prepared.is_some() { return; }
     let Some((idle, model, kf)) = state.candidate.as_ref() else { return };
     let mut ctx = nvf_assets::actor::ActorCtx { cache: &mut parts, models: &mut models };
@@ -313,12 +355,13 @@ pub fn prewarm_reflectron(
         return;
     };
     let Some(result) = ctx.models.prefetch_idle_model(model, *idle, kf, clip) else { return };
-    state.candidate = None;
     let Some(prepared) = result else {
+        state.candidate = None;
         if request.trace { info!("PERF-009 prefetch no model"); }
         return;
     };
     let Some(rig) = &prepared.rig else {
+        state.candidate = None;
         if request.trace { info!("PERF-009 prefetch no rig"); }
         return;
     };
@@ -489,12 +532,18 @@ mod tests {
     #[test]
     fn prewarm_reflectron_requires_an_unambiguous_loaded_record() {
         let mut a = AnimObjects::default();
-        assert!(reflectron_candidate(&a).is_none());
+        assert!(reflectron_candidate(&a, |_| false).is_err());
         let path = "meshes\\props\\NVPropReflectron.nif".to_string();
         a.by_idle.insert(7, vec![("other edid".into(), path.clone())]);
-        assert_eq!(reflectron_candidate(&a), Some((7, path.clone())));
+        assert_eq!(reflectron_candidate(&a, |_| false), Ok((7, path.clone())));
         a.by_idle.insert(8, vec![("NVPropReflectron".into(), "meshes\\mod.nif".into())]);
-        assert!(reflectron_candidate(&a).is_none());
+        assert!(reflectron_candidate(&a, |_| false).is_err());
+        assert_eq!(reflectron_candidate(&a, |id| id == 7), Ok((7, path)));
+        a.by_idle.insert(9, vec![("VAODocGiveReflectron".into(), "x/mod.nif".into()),
+            ("VAODocGiveReflectron".into(), "x/mod.nif".into())]);
+        assert_eq!(reflectron_candidate(&a, |_| false), Ok((9, "x/mod.nif".into())));
+        a.by_idle.get_mut(&9).unwrap().push(("VAODocGiveReflectron".into(), "y.nif".into()));
+        assert_eq!(reflectron_candidate(&a, |_| false), Err("conflicting-winners"));
     }
 
     /// #3610: a meal hung from `Bip01`, the accumulation root the animator holds at the

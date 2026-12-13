@@ -883,7 +883,7 @@ fn effect_play(clip: &Clip, keys: IdleKeys, passes: Option<u32>) -> IdlePlay {
 }
 
 /// The KF file an idle plays, as its record names it.
-fn clip_path(game: &Game, idle: FormId) -> Option<String> {
+pub(crate) fn clip_path(game: &Game, idle: FormId) -> Option<String> {
     let model = game.idle_animation_path(idle)?;
     (!model.trim().is_empty()).then(||meshes_path(model))
 }
