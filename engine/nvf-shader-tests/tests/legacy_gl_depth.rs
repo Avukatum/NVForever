@@ -222,3 +222,32 @@ import nvf_assets::nif_material::soft_fade;
         validate_glsl(&source, &format!("lr001-{mode}"));
     }
 }
+
+#[test]
+fn invariant_position_is_emitted_only_for_glsl_output() {
+    // Shared WGSL vertex/fragment IO marks position invariant. Desktop GLSL
+    // must keep gl_Position invariant, but gl_FragCoord is a read-only input.
+    let fragment = r#"
+@fragment fn fs(@builtin(position) @invariant p: vec4<f32>) -> @location(0) vec4<f32> {
+    return p;
+}
+"#;
+    let (source, _) = translate(fragment, glsl::Version::Desktop(450), BoundsCheckPolicy::Unchecked)
+        .expect("invariant fragment position");
+    assert!(!source.contains("invariant gl_FragCoord"), "{source}");
+    assert!(source.contains("gl_FragCoord"), "{source}");
+    validate_glsl(&source, "invariant-input");
+    let vertex = r#"
+@vertex fn vs(@location(0) p: vec3<f32>) -> @builtin(position) @invariant vec4<f32> {
+    return vec4<f32>(p, 1.0);
+}
+"#;
+    let module = naga::front::wgsl::parse_str(vertex).expect("vertex WGSL");
+    let info = Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module).expect("vertex validation");
+    let mut source = String::new();
+    glsl::Writer::new(&mut source, &module, &info,
+        &glsl::Options { version: glsl::Version::Desktop(450), ..Default::default() },
+        &glsl::PipelineOptions { shader_stage: ShaderStage::Vertex, entry_point: "vs".into(), multiview: None },
+        BoundsCheckPolicies::default()).expect("vertex writer").write().expect("vertex GLSL");
+    assert!(source.contains("invariant gl_Position;"), "{source}");
+}

@@ -232,7 +232,7 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
                     std::fs::write(&path, &source).expect("write selected GLSL");
                     let result = std::process::Command::new("glslangValidator").arg("-S").arg("frag").arg(&path).output().expect("GLSL validator");
                     let _ = std::fs::remove_file(path);
-                    assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+                    assert!(result.status.success(), "{}\n{}\n{source}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
                 }
             }
         }
@@ -302,6 +302,6 @@ fn e020_glsl(compiled: &support::Compiled, entry: &str, name: &str) {
         std::fs::write(&path, &source).expect("write selected GLSL");
         let result = std::process::Command::new("glslangValidator").arg("-S").arg("frag").arg(&path).output().expect("GLSL validator");
         let _ = std::fs::remove_file(path);
-        assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+        assert!(result.status.success(), "{}\n{}\n{source}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
     }
 }
