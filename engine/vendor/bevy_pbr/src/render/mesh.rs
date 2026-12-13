@@ -362,6 +362,7 @@ pub fn check_views_need_specialization(
     mut view_key_cache: ResMut<ViewKeyCache>,
     mut dirty_specializations: ResMut<DirtySpecializations>,
     mut views: Query<(
+        Entity,
         &ExtractedView,
         Option<&ExtractedCamera>,
         &Msaa,
@@ -398,10 +399,28 @@ pub fn check_views_need_specialization(
         ),
     )>,
     mut seen_views: Local<HashSet<RetainedViewEntity>>,
+    legacy_lights: (
+        Option<Res<bevy_light::GlobalAmbientLight>>,
+        Query<(Entity, &ExtractedPointLight)>,
+        Query<Entity, With<ExtractedDirectionalLight>>,
+        Query<(), With<ExtractedRectLight>>,
+        Option<Res<crate::decal::clustered::RenderClusteredDecals>>,
+        Query<&bevy_light::AmbientLight>,
+    ),
 ) {
     seen_views.clear();
+    // Select the light family once on the CPU, not on every fragment. A scene
+    // with an exceptional light stays on the reference path in all its views.
+    // Conservative global classification: no source is silently dropped.
+    let (global_ambient, points, directionals, rectangles, decals, overrides) = legacy_lights;
+    let legacy_punctual = crate::nvf_renderer() == crate::NvfRenderer::Legacy
+        && !std::env::var("NVF_LEGACY_CLASSIC_LIGHT").is_ok_and(|v| v == "0")
+        && rectangles.is_empty()
+        && points.iter().all(|(e, l)| l.radius == 0.0 && decals.as_deref().is_none_or(|d| d.get(e).is_none()))
+        && directionals.iter().all(|e| decals.as_deref().is_none_or(|d| d.get(e).is_none()));
 
     for (
+        view_entity,
         view,
         camera,
         msaa,
@@ -548,6 +567,17 @@ pub fn check_views_need_specialization(
         if let Some(transmission) = transmission {
             view_key |= MeshPipelineKey::VIEW_TRANSMISSION_TEXTURE;
             view_key |= transmission.quality.pipeline_key();
+        }
+        // Match prepare_lights' per-camera ambient override. Only world display
+        // lighting has the negative alpha marker. Mini-game and physical views
+        // keep the reference shader. No generic fallback in the new shader.
+        let world_display = overrides.get(view_entity).ok()
+            .map(|a| (a.color, a.brightness))
+            .or_else(|| global_ambient.as_deref().map(|a| (a.color, a.brightness)))
+            .is_some_and(|(color, brightness)| bevy_color::LinearRgba::from(color).alpha * brightness < 0.0);
+        if legacy_punctual && world_display && !has_atmosphere && !has_irradiance_volumes
+            && !has_ssr && !deferred_prepass {
+            view_key |= MeshPipelineKey::NVF_LEGACY_WORLD_LIT;
         }
         if !view_key_cache
             .get_mut(&view.retained_view_entity)
@@ -3207,6 +3237,9 @@ bitflags::bitflags! {
         // `NvfSkinAlbedoBindings` (binding 51).
         const NVF_SKIN_ALBEDO                   = 1 << 31;
         const LAST_FLAG                         = Self::NVF_SKIN_ALBEDO.bits();
+        // Keep existing bitfields stable. 55 is above the 53 low bits and below
+        // BaseMeshPipelineKey's top six bits. Checked below against both masks.
+        const NVF_LEGACY_WORLD_LIT              = 1 << 55;
 
         const ALL_PREPASS_BITS                  = Self::DEPTH_PREPASS.bits()
                                                 | Self::NORMAL_PREPASS.bits()
@@ -3389,6 +3422,10 @@ const_assert_eq!(
     (((MeshPipelineKey::LAST_FLAG.bits() << 1) - 1) | MeshPipelineKey::ALL_RESERVED_BITS.bits())
         & BaseMeshPipelineKey::all().bits(),
     0
+);
+
+const_assert_eq!(
+    MeshPipelineKey::NVF_LEGACY_WORLD_LIT.bits() & MeshPipelineKey::ALL_RESERVED_BITS.bits(), 0
 );
 
 // Ensure that the bits of `BaseMeshPipelineKey` don't overlap with the bits of `MeshPipelineKey`

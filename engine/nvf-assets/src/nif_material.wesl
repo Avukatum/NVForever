@@ -86,6 +86,7 @@ import bevy_pbr::{
     render::mesh_view_bindings::{lights, view, globals, view_transmission_texture, view_transmission_sampler, fog},
     render::mesh_view_types::FOG_MODE_ATMOSPHERIC,
 };
+@if(!PREPASS_PIPELINE && NVF_LEGACY_WORLD_LIT) import bevy_pbr::render::legacy_world_lit::{LegacySurface, shade_world};
 @if(!PREPASS_PIPELINE && BLEND_MULTIPLY && DISTANCE_FOG && NVF_PHYSICAL_PBR) import bevy_pbr::render::pbr_functions::apply_fog;
 @if(!PREPASS_PIPELINE && NVF_LEGACY_STATIC_UNLIT && !TONEMAP_IN_SHADER && DISTANCE_FOG) import bevy_pbr::render::mesh_view_types::{FOG_MODE_LINEAR, FOG_MODE_EXPONENTIAL, FOG_MODE_EXPONENTIAL_SQUARED};
 @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) import bevy_pbr::prepass::utils as prepass_utils;
@@ -1415,11 +1416,19 @@ fn nif_fragment(
         @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY) pbr_input.material.emissive = vec4(vec3(0.0), pbr_input.material.emissive.a);
         @if(!PREPASS_PIPELINE && SHADE_LIGHT) pbr_input = apply_shade_light(pbr_input);
         @if(NVF_LEGACY_CLASSIC_LIGHT) pbr_input.nvf_legacy_lobe = surface.soft.yzw;
-        out.color = apply_pbr_lighting(pbr_input);
+        @if(!NVF_LEGACY_WORLD_LIT) out.color = apply_pbr_lighting(pbr_input);
+        @if(NVF_LEGACY_WORLD_LIT) out.color = shade_world(LegacySurface(
+            pbr_input.world_position, pbr_input.frag_coord.xy, pbr_input.world_normal,
+            pbr_input.N, pbr_input.V, pbr_input.material.base_color,
+            pbr_input.material.emissive, pbr_input.material.reflectance,
+            pbr_input.material.perceptual_roughness, surface.soft.yzw,
+            pbr_input.diffuse_occlusion, pbr_input.flags, pbr_input.is_orthographic,
+            pbr_input.directional_shadow_factor));
+
         // Bevy's ambient specular, with the same inputs as in apply_pbr_lighting and
         // bevy_pbr::ambient::ambient_light (no lightmaps are used here). Not under Physical
         // lighting, which keeps the physical specular image-based light.
-        @if(!NVF_PHYSICAL_PBR && !NVF_LEGACY_CLASSIC_LIGHT) {
+        @if(!NVF_PHYSICAL_PBR && !NVF_LEGACY_CLASSIC_LIGHT && !NVF_LEGACY_WORLD_LIT) {
             let m = pbr_input.material;
             let F0 = calculate_F0(m.base_color.rgb, m.metallic, m.reflectance);
             let NdotV = max(dot(pbr_input.N, pbr_input.V), 0.0001);
