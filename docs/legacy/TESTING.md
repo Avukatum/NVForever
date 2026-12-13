@@ -127,3 +127,18 @@ grep -Fx 'source_sha=98fea73c5bf614b065961b19f3aa83252310de0b' manifest.txt &&
 ./run-legacy-gl.sh "$PWD/../FalloutNV"
 ```
 Same Data path as usual (adjust if needed), 1280×800 windowed Vanilla Low ru. New Game, note film/room flash, doctor dialogue, reflectron stall, initial preview and sex/slider changes, normal exit after comparable steady views. Inspect highlights/normal/emissive/color/fog and Open/Take translations. Whole unique log, compare opaque/transparent/root wall and CPU separately. Optional only if needed A/B NVF_LEGACY_CLASSIC_LIGHT=0 (classic alone), NVF_LEGACY_SKIP_ZERO_LIGHT=0, NVF_LEGACY_CREATOR_COVER=0. No forced new Wine run. Subsequent coverage Goodsprings/exterior/interiors/Strip/combat/lights/water/particles/Pip-Boy/HDR/ImageSpace. Test compiled active shader definitions and actual path, not marker alone. T0–T9 not all passed by package.
+
+## E021 — проверка на Iris Pro 5200
+
+Из каталога распакованного архива рядом с каталогом игры FalloutNV выполнить одну команду. Если установка находится в другом месте, заменить только последний аргумент. Launcher сам проверяет SHA256SUMS.txt и пишет полный лог рядом с собой.
+
+```bash
+grep -Fx 'source_sha=dfe13be5e9cdef9a52d903537ed850c55f2af5d0' manifest.txt && MESA_SHADER_CACHE_SHOW_STATS=true ./run-legacy-gl.sh "$PWD/../FalloutNV"
+```
+
+1. Штатный Legacy GL, Vanilla Low, 1280×800, русский язык. Не очищать кэш. В новой игре отметить способ окончания ролика и видна ли комната до пробуждения. Отметить видимость зеркала и паузу в момент передачи.
+2. Проверить первое появление лица в редакторе и изменения формы, цвета и пола. Сопоставить позу, глаза, кожу, волосы, экипировку и отсутствие пропавших частей.
+3. Воспроизвести тяжёлый ракурс с лучами в доме. После прогрева удерживать камеру 30–60 секунд, затем немного переместить для проверки границ, перекрытий, яркости и мерцания. Выйти штатно.
+4. Передать целиком `nvforever-legacy-e021-<дата>-<время>-<суффикс>.log` рядом с launcher, включая manifest, запуск и код выхода. Приложить краткие наблюдения о вспышке, зеркале, редакторе и прозрачности. Не включать игровые файлы.
+
+Сравнивать LR-003 (пары и переключения, полное и частичное время), LR-005 (команды), PERF-009 (готовность и совпадение при первой специализации), общий GPU и длительность пауз по одинаковому участку. Отсутствие таймера не означает нулевую стоимость. Сравнение с оригиналом и проверка Vulkan остаются отдельными задачами.
