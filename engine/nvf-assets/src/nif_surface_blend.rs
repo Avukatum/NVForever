@@ -543,6 +543,8 @@ impl From<&NifSurfaceBlend> for NifSurfaceBlendKey {
 impl From<&NifSurfaceBlendColour> for NifSurfaceBlendKey {
     fn from(s: &NifSurfaceBlendColour) -> Self {
         Self(NifSurfaceKey {
+            // Terrain-blended materials keep their existing separate lighting path.
+            authored_lighting: false,
             decal: s.decal,
             refract: s.refract,
             hard_edges: s.hard_edges,

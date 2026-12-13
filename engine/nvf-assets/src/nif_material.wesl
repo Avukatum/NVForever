@@ -1418,7 +1418,7 @@ fn nif_fragment(
         // Bevy's ambient specular, with the same inputs as in apply_pbr_lighting and
         // bevy_pbr::ambient::ambient_light (no lightmaps are used here). Not under Physical
         // lighting, which keeps the physical specular image-based light.
-        @if(!NVF_PHYSICAL_PBR) {
+        @if(!NVF_PHYSICAL_PBR && !NVF_LEGACY_CLASSIC_LIGHT) {
             let m = pbr_input.material;
             let F0 = calculate_F0(m.base_color.rgb, m.metallic, m.reflectance);
             let NdotV = max(dot(pbr_input.N, pbr_input.V), 0.0001);
@@ -1442,6 +1442,8 @@ fn nif_fragment(
             @if(NVF_PBR_METALLIC) let removed = select(1.0, 1.0 - saturate(m.metallic), surface.emissive_rule.w > 0.5);
             @if(NVF_PBR_METALLIC) out.color = vec4(max(out.color.rgb - view.exposure * ambient_spec * removed, vec3(0.0)), out.color.a);
         }
+        // Legacy's ambient function did not add the cancelled highlight in the first place.
+        @if(NVF_LEGACY_CLASSIC_LIGHT) out.color = vec4(max(out.color.rgb, vec3(0.0)), out.color.a);
         // The lit colour without the hot light, for the environment map's received-light
         // debug switch below.
         @if(!NIF_SURFACE_BLEND) let lit_rgb = out.color.rgb;

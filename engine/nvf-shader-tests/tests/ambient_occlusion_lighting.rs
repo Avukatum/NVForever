@@ -194,6 +194,12 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
         defs.extend(extra);
         let compiled = compiler.compile("nvf_assets/nif_material.wesl", &defs);
         assert!(has_fn(&compiled, "nvf_legacy_classic_highlight"), "{defs:?}");
+        // The selected ambient function has no specular BRDF or cancellation; its only
+        // remaining approximation is the diffuse non-world fallback.
+        let (_, ambient) = compiled.module.functions.iter().find(|(_, f)|
+            f.name.as_deref().is_some_and(|n| n.ends_with("ambient_light")))
+            .expect("ordinary lighting ambient function");
+        assert!(!ambient.local_variables.iter().any(|(_, v)| v.name.as_deref().is_some_and(|n| n.contains("specular_ambient") || n.contains("specular_occlusion"))));
         naga::back::spv::write_vec(
             &compiled.module, &compiled.info, &naga::back::spv::Options::default(),
             Some(&naga::back::spv::PipelineOptions { shader_stage: naga::ShaderStage::Fragment, entry_point: "fragment".into() }),
