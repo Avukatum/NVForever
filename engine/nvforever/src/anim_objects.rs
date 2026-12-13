@@ -219,10 +219,9 @@ pub(crate) struct ReflectronWarmup {
     creator_root: Option<Entity>,
 }
 
-/// NewGame is the command-line marker. Choosing New Game from the menu
-/// need not set it. Prefetch the KF/model while the gameplay camera is parked,
-/// but defer GPU requests until it returns, including after a skipped intro.
-fn can_prefetch(cli: bool, menu: bool, film: bool) -> bool { cli || menu || film }
+/// The stock menu also sets NewGame. A direct start or a skipped intro may
+/// have no menu/film frame. Never depend on seeing both signals at once.
+fn can_prefetch(new_game: bool, menu: bool, film: bool) -> bool { new_game || menu || film }
 
 #[allow(clippy::too_many_arguments)]
 pub fn prewarm_reflectron(
@@ -258,6 +257,9 @@ pub fn prewarm_reflectron(
             let kf = fnv_actor::idle::meshes_path(&fields.string(b"MODL")?);
             kf.to_ascii_lowercase().ends_with(".kf").then_some((idle, model, kf))
         });
+        if request.trace {
+            info!("PERF-009 prefetch start menu={menu_open} film={film} candidate={}", state.candidate.is_some());
+        }
     }
     let now = real.elapsed_secs_f64();
     let view = cameras.single().ok().filter(|(_, c)| c.is_active && !film && !menu_open).map(|(e, _)| e.into());
@@ -305,11 +307,21 @@ pub fn prewarm_reflectron(
     let Some((idle, model, kf)) = state.candidate.as_ref() else { return };
     let mut ctx = nvf_assets::actor::ActorCtx { cache: &mut parts, models: &mut models };
     if !ctx.clip_ready(kf) { return; }
-    let Some(clip) = ctx.clip(kf) else { state.candidate = None; return };
+    let Some(clip) = ctx.clip(kf) else {
+        if request.trace { info!("PERF-009 prefetch no clip"); }
+        state.candidate = None;
+        return;
+    };
     let Some(result) = ctx.models.prefetch_idle_model(model, *idle, kf, clip) else { return };
     state.candidate = None;
-    let Some(prepared) = result else { return };
-    let Some(rig) = &prepared.rig else { return };
+    let Some(prepared) = result else {
+        if request.trace { info!("PERF-009 prefetch no model"); }
+        return;
+    };
+    let Some(rig) = &prepared.rig else {
+        if request.trace { info!("PERF-009 prefetch no rig"); }
+        return;
+    };
     for shape in &rig.shapes {
         let pair = (shape.mesh.id(), shape.material.id().untyped());
         if !request.pairs.contains(&pair) { request.pairs.push(pair); }
