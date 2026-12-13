@@ -1550,14 +1550,18 @@ fn nif_fragment(
     // as bevy_pbr::pbr_functions::premultiply_alpha does. Under Physical lighting the
     // factor goes towards 1 with the fog's transmittance, so grime and occlusion decals
     // recede behind fog instead of showing through it.
-    @if(!PREPASS_PIPELINE && BLEND_MULTIPLY) var factor = multiply_factor(out.color.rgb, multiply_emissive);
+    @if(!PREPASS_PIPELINE && BLEND_MULTIPLY && !NVF_LEGACY_HW_DISPLAY_MULTIPLY) var factor = multiply_factor(out.color.rgb, multiply_emissive);
     @if(!PREPASS_PIPELINE && BLEND_MULTIPLY && DISTANCE_FOG && NVF_PHYSICAL_PBR) if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u {
         let fog_black = apply_fog(fog, vec4(0.0, 0.0, 0.0, 1.0), pbr_input.world_position.xyz, view.world_position.xyz, pbr_input.frag_coord.xy).rgb;
         let fog_white = apply_fog(fog, vec4(1.0, 1.0, 1.0, 1.0), pbr_input.world_position.xyz, view.world_position.xyz, pbr_input.frag_coord.xy).rgb;
         let transmittance = saturate(fog_white - fog_black);
         factor = mix(vec3(1.0), factor, transmittance);
     }
-    @if(!PREPASS_PIPELINE && BLEND_MULTIPLY) out.color = vec4(factor * out.color.a, out.color.a);
+    @if(!PREPASS_PIPELINE && BLEND_MULTIPLY && !NVF_LEGACY_HW_DISPLAY_MULTIPLY) out.color = vec4(factor * out.color.a, out.color.a);
+    // Gamma 2.2 encoded multiplier; the existing Dst/OneMinusSrcAlpha
+    // fixed-function blend evaluates D * (factor*a + 1-a).
+    @if(!PREPASS_PIPELINE && BLEND_MULTIPLY && NVF_LEGACY_HW_DISPLAY_MULTIPLY)
+    out.color = vec4(saturate(pow(max(out.color.rgb, vec3(0.0)), vec3(1.0 / 2.2)) + pow(max(multiply_emissive, vec3(0.0)), vec3(1.0 / 2.2))) * out.color.a, out.color.a);
     @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && BLEND_PREMULTIPLIED_ALPHA) if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS) == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ADD {
         // Additive: fog (and, in views without HDR, the tonemapping) on the colour at
         // alpha 1, which Bevy's premultiplying leaves as it is with alpha 0; then the
@@ -1572,7 +1576,18 @@ fn nif_fragment(
         // Fogged as a surface, black vertex colour still added the room's fog colour, and
         // a ONE / ONE glow card with no texture (Gomorrah's wall sconces) was a flat,
         // hard-edged board of fog colour.
-        @if(NVF_LEGACY_STATIC_UNLIT && !ADD_LINEAR) {
+        @if(NVF_LEGACY_HW_DISPLAY_ADD) {
+            let source = out.color.rgb;
+            out.color = vec4(0.0);
+            if saturate(add_a) > 0.0 && any(source != vec3(0.0)) {
+                @if(TONEMAP_IN_SHADER) let black = main_pass_post_lighting_processing(pbr_input, vec4(0.0, 0.0, 0.0, 1.0));
+                @if(TONEMAP_IN_SHADER) let fogged = fogged_addition(main_pass_post_lighting_processing(pbr_input, vec4(source, 1.0)).rgb, black.rgb);
+                @if(!TONEMAP_IN_SHADER) let fogged = legacy_additive_fog(source, pbr_input.material.flags, pbr_input.world_position.xyz);
+                // ONE/ONE or SRC_ALPHA/ONE in display values, no destination read.
+                out.color = vec4(pow(max(fogged, vec3(0.0)), vec3(1.0 / 2.2)) * saturate(add_a), 0.0);
+            }
+        }
+        @elif(NVF_LEGACY_STATIC_UNLIT && !ADD_LINEAR) {
             let source = out.color.rgb;
             out.color = vec4(0.0);
             if saturate(add_a) > 0.0 && any(source != vec3(0.0)) {
@@ -1602,9 +1617,11 @@ fn nif_fragment(
     @if(PIPBOY_SCREEN) out.color.r = min(out.color.r, 0.67);
     @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !BLEND_PREMULTIPLIED_ALPHA) out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !NVF_PHYSICAL_PBR) let blend_mode = pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
-    @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !NVF_PHYSICAL_PBR) if blend_mode == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u {
+    @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !NVF_PHYSICAL_PBR && !NVF_LEGACY_HW_DISPLAY_ALPHA) if blend_mode == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u {
         out.color = vec4(out.color.rgb * blend_colour_scale(out.color.a), out.color.a);
     }
+    // Straight alpha in display space: remove the old sqrt(alpha) workaround.
+    @if(NVF_LEGACY_HW_DISPLAY_ALPHA) out.color = vec4(saturate(pow(max(out.color.rgb, vec3(0.0)), vec3(1.0 / 2.2))), out.color.a);
     // NifSurface::pipboy_screen: the mark that keeps these pixels out of the image-space grade
     // (imagespace.wesl SCREEN_MARK).
     @if(PIPBOY_SCREEN) out.color.a = 0.25;

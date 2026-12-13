@@ -1081,6 +1081,32 @@ fn specialize_legacy_unlit(descriptor: &mut RenderPipelineDescriptor, surface: &
     }
 }
 
+// Consume the exact base-material markers. These are only eligibility
+// markers on the reference descriptor: Core3d derives the display-target
+// variant once, uses it only with an actual display attachment, and falls
+// back to the original descriptor during cold pipeline creation.
+fn specialize_legacy_hw_blend(descriptor: &mut RenderPipelineDescriptor, surface: &NifSurfaceKey, allowed: bool) {
+    let prepass = descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"));
+    let Some(fragment) = descriptor.fragment.as_mut() else { return };
+    for (candidate, eligible) in [
+        ("NVF_LEGACY_HW_ADD_CANDIDATE", "NVF_LEGACY_HW_ADD_ELIGIBLE"),
+        ("NVF_LEGACY_HW_ALPHA_CANDIDATE", "NVF_LEGACY_HW_ALPHA_ELIGIBLE"),
+        ("NVF_LEGACY_HW_MULTIPLY_CANDIDATE", "NVF_LEGACY_HW_MULTIPLY_ELIGIBLE"),
+    ] {
+        let marker = ShaderDefVal::from(candidate);
+        let present = fragment.shader_defs.contains(&marker);
+        fragment.shader_defs.retain(|d| *d != marker);
+        if present && allowed && !prepass && !surface.hdr && !surface.authored_lighting
+            && !(surface.first_person || surface.shade_light || surface.facegen || surface.skin
+                || surface.eye || surface.hair || surface.outfit || surface.foliage || surface.decal
+                || surface.refract || surface.terrain_layer || surface.anti_tiling || surface.pipboy_screen || surface.add_linear)
+            && !fragment.shader_defs.contains(&ShaderDefVal::from("OIT_ENABLED"))
+        {
+            fragment.shader_defs.push(eligible.into());
+        }
+    }
+}
+
 /// LR-005: only the actual lit base key plus an ordinary NIF extension may
 /// select the classical lighting family. Consume the candidate even on fallback.
 fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPipelineKey, surface: &NifSurfaceKey, allowed: bool) -> bool {
@@ -1274,6 +1300,7 @@ impl MaterialExtension for NifSurface {
             }
         }
         specialize_legacy_unlit(descriptor, &key.bind_group_data, legacy, !view_defs.is_empty());
+        specialize_legacy_hw_blend(descriptor, &key.bind_group_data, view_defs.is_empty() && physical_def.is_empty());
         // LR-005: ordinary opaque NIF main passes only. Keep the shared path for
         // Modern and specialized materials, including character and refraction.
         let surface = &key.bind_group_data;

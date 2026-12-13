@@ -1282,6 +1282,9 @@ bitflags! {
         const NVF_LEGACY_LIT_OPAQUE = 0x1000000;
         // Exact zero authored specular multiplier, not a texture/roughness heuristic.
         const NVF_LEGACY_LIT_NO_SPECULAR = 0x2000000;
+        const NVF_LEGACY_HW_ADD = 0x4000000;
+        const NVF_LEGACY_HW_ALPHA = 0x8000000;
+        const NVF_LEGACY_HW_MULTIPLY = 0x10000000;
         const DEPTH_BIAS               = 0xffffffff_00000000;
     }
 }
@@ -1339,6 +1342,17 @@ impl From<&StandardMaterial> for StandardMaterialKey {
         let uses_screen_space_specular_transmission =
             material.uses_screen_space_specular_transmission();
         let mut key = nvf_renderer().candidate_key(material);
+        // Only exact alpha modes qualify. Premultiplied glass, water and
+        // arbitrary linear additive effects are not equivalent to straight alpha.
+        if nvf_renderer() == NvfRenderer::Legacy && material.unlit
+            && material.specular_transmission == 0.0 && material.diffuse_transmission == 0.0 {
+            key |= match material.alpha_mode {
+                AlphaMode::Add => StandardMaterialKey::NVF_LEGACY_HW_ADD,
+                AlphaMode::Blend => StandardMaterialKey::NVF_LEGACY_HW_ALPHA,
+                AlphaMode::Multiply => StandardMaterialKey::NVF_LEGACY_HW_MULTIPLY,
+                _ => StandardMaterialKey::empty(),
+            };
+        }
         key.set(
             StandardMaterialKey::CULL_FRONT,
             material.cull_mode == Some(Face::Front),
@@ -1541,6 +1555,14 @@ impl Material for StandardMaterial {
                 if key.bind_group_data.contains(StandardMaterialKey::NVF_LEGACY_LIT_NO_SPECULAR) {
                     shader_defs.push("NVF_LEGACY_NO_SPECULAR_CANDIDATE".into());
                 }
+            }
+
+            for (flag, def) in [
+                (StandardMaterialKey::NVF_LEGACY_HW_ADD, "NVF_LEGACY_HW_ADD_CANDIDATE"),
+                (StandardMaterialKey::NVF_LEGACY_HW_ALPHA, "NVF_LEGACY_HW_ALPHA_CANDIDATE"),
+                (StandardMaterialKey::NVF_LEGACY_HW_MULTIPLY, "NVF_LEGACY_HW_MULTIPLY_CANDIDATE"),
+            ] {
+                if key.bind_group_data.contains(flag) { shader_defs.push(def.into()); }
             }
 
             for (flags, shader_def) in [

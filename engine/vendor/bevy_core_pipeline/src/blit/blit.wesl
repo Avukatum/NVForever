@@ -9,7 +9,12 @@ import package::fullscreen_vertex_shader::FullscreenVertexOutput;
 
 @fragment
 fn fs_main(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    var color = textureSample(in_texture, in_sampler, in.uv);
+    @if(NVF_LEGACY_DISPLAY_ENCODE || NVF_LEGACY_DISPLAY_DECODE) var color = textureLoad(in_texture, vec2<i32>(in.position.xy), 0);
+    @else var color = textureSample(in_texture, in_sampler, in.uv);
+    @if(NVF_LEGACY_DISPLAY_ENCODE) color = vec4(pow(max(color.rgb, vec3(0.0)), vec3(1.0 / 2.2)), color.a);
+    // Only SDR UNORM destinations use this conversion. The old 2.0 display cap
+    // is above the representable linear destination and therefore redundant.
+    @if(NVF_LEGACY_DISPLAY_DECODE) color = vec4(pow(clamp(color.rgb, vec3(0.0), vec3(2.0)), vec3(2.2)), color.a);
     @if(SRGB_TO_LINEAR)
     color = vec4(srgb_to_linear(color.rgb), color.a);
     @if(OKLAB_TO_LINEAR)
