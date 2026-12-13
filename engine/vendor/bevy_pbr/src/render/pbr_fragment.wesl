@@ -84,10 +84,10 @@ fn pbr_input_from_standard_material(
     let base_color = pbr_bindings::material_array[material_indices[slot].material].base_color;
 @else
     let base_color = pbr_bindings::material.base_color;
-@if(BINDLESS)
+@if(BINDLESS && !NVF_LEGACY_WORLD_LIT)
     let deferred_lighting_pass_id =
         pbr_bindings::material_array[material_indices[slot].material].deferred_lighting_pass_id;
-@else
+@elif(!NVF_LEGACY_WORLD_LIT)
     let deferred_lighting_pass_id = pbr_bindings::material.deferred_lighting_pass_id;
 @if(BINDLESS)
     let alpha_cutoff = pbr_bindings::material_array[material_indices[slot].material].alpha_cutoff;
@@ -99,7 +99,7 @@ fn pbr_input_from_standard_material(
     var pbr_input: pbr_types::PbrInput = pbr_input_from_vertex_output(in, is_front, double_sided);
     pbr_input.material.flags = flags;
     pbr_input.material.base_color *= base_color;
-    pbr_input.material.deferred_lighting_pass_id = deferred_lighting_pass_id;
+    @if(!NVF_LEGACY_WORLD_LIT) pbr_input.material.deferred_lighting_pass_id = deferred_lighting_pass_id;
     let is_logically_front = pbr_functions::winding_corrected_front_facing(pbr_input.flags, is_front);
 
     // Neubelt and Pettineo 2013, "Crafting a Next-gen Material Pipeline for The Order: 1886"
@@ -124,7 +124,7 @@ fn pbr_input_from_standard_material(
 @elif(VERTEX_UVS)
     let uv_transform = pbr_bindings::material.uv_transform;
 
-@if(VERTEX_UVS)
+@if(VERTEX_UVS && !NVF_LEGACY_WORLD_LIT)
 pbr_input.material.uv_transform = uv_transform;
 
 @if(VERTEX_UVS && VERTEX_UVS_A)
@@ -528,7 +528,7 @@ pbr_input.material.uv_transform = uv_transform;
         pbr_input.material.perceptual_roughness = pbr_bindings::material.perceptual_roughness;
 }
         var diffuse_occlusion: vec3<f32> = vec3(1.0);
-        var specular_occlusion: f32 = 1.0;
+        @if(!NVF_LEGACY_WORLD_LIT) var specular_occlusion: f32 = 1.0;
 @if(VERTEX_UVS)
         if ((flags & pbr_types::STANDARD_MATERIAL_FLAGS_OCCLUSION_TEXTURE_BIT) != 0u) {
             @if(BINDLESS)
@@ -555,17 +555,17 @@ pbr_input.material.uv_transform = uv_transform;
         diffuse_occlusion = min(diffuse_occlusion, ssao_multibounce);
         // Use SSAO to estimate the specular occlusion.
         // Lagarde and Rousiers 2014, "Moving Frostbite to Physically Based Rendering"
-        let roughness = lighting::perceptualRoughnessToRoughness(pbr_input.material.perceptual_roughness);
-        specular_occlusion = saturate(pow(NdotV + ssao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ssao);
+        @if(!NVF_LEGACY_WORLD_LIT) let roughness = lighting::perceptualRoughnessToRoughness(pbr_input.material.perceptual_roughness);
+        @if(!NVF_LEGACY_WORLD_LIT) specular_occlusion = saturate(pow(NdotV + ssao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ssao);
 }
         pbr_input.diffuse_occlusion = diffuse_occlusion;
-        pbr_input.specular_occlusion = specular_occlusion;
+        @if(!NVF_LEGACY_WORLD_LIT) pbr_input.specular_occlusion = specular_occlusion;
 
         // N (normal vector)
 @if(!LOAD_PREPASS_NORMALS) {
 
         pbr_input.N = normalize(pbr_input.world_normal);
-        pbr_input.clearcoat_N = pbr_input.N;
+        @if(!NVF_LEGACY_WORLD_LIT) pbr_input.clearcoat_N = pbr_input.N;
 
 @if(VERTEX_UVS && VERTEX_TANGENTS)
         let TBN = pbr_functions::calculate_tbn_mikktspace(pbr_input.world_normal, in.world_tangent);
@@ -599,7 +599,7 @@ pbr_input.material.uv_transform = uv_transform;
 
 }
 
-@if(VERTEX_UVS && VERTEX_TANGENTS && STANDARD_MATERIAL_CLEARCOAT) {
+@if(!NVF_LEGACY_WORLD_LIT && VERTEX_UVS && VERTEX_TANGENTS && STANDARD_MATERIAL_CLEARCOAT) {
 
         // Note: `KHR_materials_clearcoat` specifies that, if there's no
         // clearcoat normal map, we must set the normal to the mesh's normal,
@@ -640,7 +640,7 @@ pbr_input.material.uv_transform = uv_transform;
         //
         // This code comes from the `KHR_materials_anisotropy` spec:
         // <https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_anisotropy/README.md#individual-lights>
-@if(PBR_ANISOTROPY_TEXTURE_SUPPORTED && VERTEX_TANGENTS && STANDARD_MATERIAL_ANISOTROPY) {
+@if(!NVF_LEGACY_WORLD_LIT && PBR_ANISOTROPY_TEXTURE_SUPPORTED && VERTEX_TANGENTS && STANDARD_MATERIAL_ANISOTROPY) {
 
 @if(BINDLESS)
         var anisotropy_strength =
@@ -692,7 +692,7 @@ pbr_input.material.uv_transform = uv_transform;
 }
 
 // TODO: Meshlet support
-@if(LIGHTMAP) {
+@if(LIGHTMAP && !NVF_LEGACY_WORLD_LIT) {
 
 @if(BINDLESS)
         let lightmap_exposure =

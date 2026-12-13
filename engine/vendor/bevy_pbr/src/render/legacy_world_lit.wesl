@@ -47,7 +47,7 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
     // a one-time conversion from their effective roughness, not one per light.
     var gloss = s.authored_lobe.x;
     var norm = s.authored_lobe.y;
-    if norm <= 0.0 {
+    if norm <= 0.0 || s.roughness != s.authored_lobe.z {
         let r2 = s.roughness * s.roughness;
         let n = clamp(2.0 / max(r2 * r2, 1e-5) - 2.0, 0.0, 512.0);
         gloss = max(n, 0.0001);
@@ -165,5 +165,7 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
     let emitted = s.emission.rgb * s.base.a * mix(1.0, exposure, s.emission.a);
     var result = vec4(max(lit + highlight * spec_strength + emitted, vec3(0.0)), s.base.a);
     @if(NVF_SUN_VISIBILITY) if nvf_sun_debug_mode() != 0u { result = vec4(vec3(sun_debug), result.a); }
+    @if(CLUSTERED_FORWARD_DEBUG_Z_SLICES || CLUSTERED_FORWARD_DEBUG_CLUSTER_COMPLEXITY || CLUSTERED_FORWARD_DEBUG_CLUSTER_COHERENCY)
+    result = clusters::cluster_debug_visualization(result, view_z, s.orthographic, ranges, cluster);
     return result;
 }

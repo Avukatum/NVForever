@@ -93,15 +93,27 @@ fn standard_material_new() -> StandardMaterial {
     return material;
 }
 
+// Local resolved surface data, not a GPU binding or StandardMaterial ABI.
+@if(NVF_LEGACY_WORLD_LIT)
+struct LegacyMaterialSample {
+    base_color: vec4<f32>,
+    emissive: vec4<f32>,
+    reflectance: vec3<f32>,
+    perceptual_roughness: f32,
+    flags: u32,
+    alpha_cutoff: f32,
+};
+
 struct PbrInput {
-    material: StandardMaterial,
+    @if(NVF_LEGACY_WORLD_LIT) material: LegacyMaterialSample,
+    @else material: StandardMaterial,
     // Temporary adapter to the compact Legacy kernel; not present in Modern.
     @if(NVF_LEGACY_CLASSIC_LIGHT)
     nvf_legacy_lobe: vec3<f32>,
     /// Note: this gets monochromized upon deferred PbrInput reconstruction.
     diffuse_occlusion: vec3<f32>,
     /// Note: this is 1.0 (entirely unoccluded) when SSAO and SSR are off.
-    specular_occlusion: f32,
+    @if(!NVF_LEGACY_WORLD_LIT) specular_occlusion: f32,
     frag_coord: vec4<f32>,
     world_position: vec4<f32>,
     /// Normalized world normal used for shadow mapping as normal-mapping is not used for shadow
@@ -112,13 +124,13 @@ struct PbrInput {
     /// Normalized view vector in world space, pointing from the fragment world position toward the
     /// view world position
     V: vec3<f32>,
-    lightmap_light: vec3<f32>,
-    clearcoat_N: vec3<f32>,
-    anisotropy_strength: f32,
+    @if(!NVF_LEGACY_WORLD_LIT) lightmap_light: vec3<f32>,
+    @if(!NVF_LEGACY_WORLD_LIT) clearcoat_N: vec3<f32>,
+    @if(!NVF_LEGACY_WORLD_LIT) anisotropy_strength: f32,
     /// These two aren't specific to anisotropy, but we only fill them in if
     /// we're doing anisotropy, so they're prefixed with `anisotropy_`.
-    anisotropy_T: vec3<f32>,
-    anisotropy_B: vec3<f32>,
+    @if(!NVF_LEGACY_WORLD_LIT) anisotropy_T: vec3<f32>,
+    @if(!NVF_LEGACY_WORLD_LIT) anisotropy_B: vec3<f32>,
     is_orthographic: bool,
     flags: u32,
     /// Multiplier applied to all directional lights before cascade and contact shadows,
@@ -146,12 +158,13 @@ struct PbrInput {
 fn pbr_input_new() -> PbrInput {
     var pbr_input: PbrInput;
 
-    pbr_input.material = standard_material_new();
+    @if(NVF_LEGACY_WORLD_LIT) pbr_input.material = LegacyMaterialSample(vec4(1.0), vec4(0.0, 0.0, 0.0, 1.0), vec3(0.5), 0.5, STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE, 0.5);
+    @else pbr_input.material = standard_material_new();
     @if(NVF_LEGACY_CLASSIC_LIGHT)
     pbr_input.nvf_legacy_lobe = vec3(0.0);
     pbr_input.diffuse_occlusion = vec3<f32>(1.0);
     // If SSAO is enabled, then this gets overwritten with proper specular occlusion. If its not, then we get specular environment map unoccluded (we have no data with which to occlude it with).
-    pbr_input.specular_occlusion = 1.0;
+    @if(!NVF_LEGACY_WORLD_LIT) pbr_input.specular_occlusion = 1.0;
 
     pbr_input.frag_coord = vec4<f32>(0.0, 0.0, 0.0, 1.0);
     pbr_input.world_position = vec4<f32>(0.0, 0.0, 0.0, 1.0);
@@ -162,11 +175,11 @@ fn pbr_input_new() -> PbrInput {
     pbr_input.N = vec3<f32>(0.0, 0.0, 1.0);
     pbr_input.V = vec3<f32>(1.0, 0.0, 0.0);
 
-    pbr_input.clearcoat_N = vec3<f32>(0.0);
-    pbr_input.anisotropy_T = vec3<f32>(0.0);
-    pbr_input.anisotropy_B = vec3<f32>(0.0);
+    @if(!NVF_LEGACY_WORLD_LIT) pbr_input.clearcoat_N = vec3<f32>(0.0);
+    @if(!NVF_LEGACY_WORLD_LIT) pbr_input.anisotropy_T = vec3<f32>(0.0);
+    @if(!NVF_LEGACY_WORLD_LIT) pbr_input.anisotropy_B = vec3<f32>(0.0);
 
-    pbr_input.lightmap_light = vec3<f32>(0.0);
+    @if(!NVF_LEGACY_WORLD_LIT) pbr_input.lightmap_light = vec3<f32>(0.0);
 
     pbr_input.flags = 0u;
     pbr_input.directional_shadow_factor = 1.0;

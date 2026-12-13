@@ -1093,7 +1093,7 @@ fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: Me
     if !allowed || !candidate || prepass
         || !mesh_key.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT)
         || mesh_key.intersects(MeshPipelineKey::LIGHTMAPPED | MeshPipelineKey::DEFERRED_PREPASS)
-        || fragment.shader_defs.contains(&ShaderDefVal::from("NVF_RTGI_VOLUME"))
+        || ["NVF_RTGI_VOLUME", "DIRECTIONAL_LIGHT_SHADOW_MAP_DEBUG_CASCADES", "MESH_TERRAIN_BLEND", "NVF_SKIN_SSS", "NVF_EYE", "NVF_HAIR", "NVF_OUTFIT", "STANDARD_MATERIAL_CLEARCOAT", "STANDARD_MATERIAL_ANISOTROPY", "STANDARD_MATERIAL_DIFFUSE_OR_SPECULAR_TRANSMISSION"].iter().any(|def| fragment.shader_defs.contains(&ShaderDefVal::from(*def)))
         || !(blend == MeshPipelineKey::BLEND_OPAQUE || blend == MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE)
         || surface.authored_lighting || surface.first_person || surface.shade_light || surface.facegen
         || surface.skin || surface.eye || surface.hair || surface.outfit || surface.foliage || surface.decal
