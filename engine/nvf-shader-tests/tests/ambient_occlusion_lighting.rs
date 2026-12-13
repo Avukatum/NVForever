@@ -191,10 +191,10 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
     let mut compiler = Compiler::with_legacy_display_lighting();
     let modern = compiler.compile("nvf_assets/nif_material.wesl", &["VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG"]);
     assert!(!has_fn(&modern, "evaluate_light"), "Modern has no Legacy Lit kernel");
-    for extra in [vec![], vec!["MAY_DISCARD"], vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_LINEAR"], vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_REINHARD"], vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"]] {
+    for (storage, extra) in [(true, vec![]), (true, vec!["MAY_DISCARD"]), (true, vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_LINEAR"]), (true, vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_REINHARD"]), (true, vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"]), (true, vec!["MAY_DISCARD", "STANDARD_MATERIAL_NORMAL_MAP", "NVF_AMBIENT_OCCLUSION", "NVF_LEGACY_SKIP_ZERO_LIGHT", "TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"]), (false, vec!["MAY_DISCARD", "STANDARD_MATERIAL_NORMAL_MAP", "NVF_LEGACY_SKIP_ZERO_LIGHT", "TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"])] {
         let mut defs = vec!["VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG", "NVF_LEGACY_CLASSIC_LIGHT"];
         defs.extend(extra);
-        let compiled = compiler.compile("nvf_assets/nif_material.wesl", &defs);
+        let compiled = compiler.compile_view("nvf_assets/nif_material.wesl", &defs, storage);
         assert!(has_fn(&compiled, "nvf_legacy_classic_highlight"), "{defs:?}");
         // The selected ambient function has no specular BRDF or cancellation; its only
         // remaining approximation is the diffuse non-world fallback.
@@ -208,6 +208,12 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
             &compiled.module, &compiled.info, &naga::back::spv::Options::default(),
             Some(&naga::back::spv::PipelineOptions { shader_stage: naga::ShaderStage::Fragment, entry_point: "fragment".into() }),
         ).expect("classical direct lighting fragment translates to SPIR-V");
+        // Inspect the actual Naga output of the paired kernel, not just its name.
+        let (_, prepare) = compiled.module.functions.iter().find(|(_, f)| f.name.as_deref().is_some_and(|n| n.contains("prepare_lit"))).expect("material-side lobe preparation");
+        assert_eq!(prepare.arguments.len(), 6, "CPU lobe reaches the direct kernel");
+        if defs.contains(&"STANDARD_MATERIAL_NORMAL_MAP") {
+            assert!(has_fn(&compiled, "apply_normal_mapping"), "normal map remains active");
+        }
     }
 
 }

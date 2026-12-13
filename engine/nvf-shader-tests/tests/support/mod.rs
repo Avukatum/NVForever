@@ -239,7 +239,11 @@ impl Compiler {
     }
 
     pub fn compile(&mut self, name: &str, extra: &[&'static str]) -> Arc<Compiled> {
-        // Representative storage-buffer mesh view; constants are the renderer's
+        self.compile_view(name, extra, true)
+    }
+
+    pub fn compile_view(&mut self, name: &str, extra: &[&'static str], storage: bool) -> Arc<Compiled> {
+        // Representative storage-buffer or uniform-buffer mesh view; constants are the renderer's
         // specialization inputs, not substitute shader declarations.
         let prepass =
             name == "bevy_pbr/prepass/prepass.wesl" || extra.contains(&"PREPASS_PIPELINE");
@@ -253,12 +257,13 @@ impl Compiler {
             "VERTEX_UVS_B",
             "VERTEX_COLORS",
             "VERTEX_OUTPUT_INSTANCE_INDEX",
-            "AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_3",
-            "AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_6",
         ]
         .into_iter()
         .map(Into::into)
         .collect();
+        if storage {
+            definitions.extend(["AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_3", "AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_6"].into_iter().map(ShaderDefVal::from));
+        }
         if prepass && !extra.contains(&"PREPASS_PIPELINE") {
             definitions.push("PREPASS_PIPELINE".into());
         }
