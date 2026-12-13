@@ -965,9 +965,14 @@ pub fn check_prepass_views_need_specialization(
         Option<&DepthPrepass>,
         Option<&NormalPrepass>,
         Option<&MotionVectorPrepass>,
+        Option<&bevy_core_pipeline::prepass::NvfLegacyView>,
     )>,
 ) {
-    for (view, msaa, depth_prepass, normal_prepass, motion_vector_prepass) in views.iter_mut() {
+    for (view, msaa, depth_prepass, normal_prepass, motion_vector_prepass, role) in views.iter_mut() {
+        if role == Some(&bevy_core_pipeline::prepass::NvfLegacyView::LateReflection) {
+            view_key_cache.remove(&view.retained_view_entity);
+            continue;
+        }
         let mut view_key = MeshPipelineKey::from_msaa_samples(msaa.samples());
         if depth_prepass.is_some() {
             view_key |= MeshPipelineKey::DEPTH_PREPASS;

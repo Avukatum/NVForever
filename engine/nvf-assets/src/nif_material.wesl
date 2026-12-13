@@ -87,12 +87,12 @@ import bevy_pbr::{
     render::mesh_view_types::FOG_MODE_ATMOSPHERIC,
 };
 @if(!PREPASS_PIPELINE && NVF_LEGACY_WORLD_LIT) import bevy_pbr::render::legacy_world_lit::{LegacySurface, shade_world};
-@if(NVF_LEGACY_DISPLAY_COMPACT) import bevy_render::color_operations::linear_to_srgb;
+@if(NVF_LEGACY_DISPLAY_COMPACT || NVF_LEGACY_DISPLAY_LIT) import bevy_render::color_operations::linear_to_srgb;
 @if(NVF_LEGACY_DISPLAY_COMPACT && !NVF_LEGACY_CARD_PLAIN) import bevy_pbr::render::pbr_functions::calculate_view;
 @if(NVF_LEGACY_DISPLAY_COMPACT && TONEMAP_IN_SHADER) import bevy_core_pipeline::tonemapping::{tone_mapping, screen_space_dither};
 @if(NVF_LEGACY_DISPLAY_COMPACT && TONEMAP_IN_SHADER && DEBAND_DITHER) import bevy_render::maths::powsafe;
 @if(!PREPASS_PIPELINE && DISTANCE_FOG && ((BLEND_MULTIPLY && NVF_PHYSICAL_PBR) || NVF_LEGACY_DISPLAY_COMPACT)) import bevy_pbr::render::pbr_functions::apply_fog;
-@if(!PREPASS_PIPELINE && NVF_LEGACY_STATIC_UNLIT && (!TONEMAP_IN_SHADER || NVF_LEGACY_DISPLAY_COMPACT) && DISTANCE_FOG) import bevy_pbr::render::mesh_view_types::{FOG_MODE_LINEAR, FOG_MODE_EXPONENTIAL, FOG_MODE_EXPONENTIAL_SQUARED};
+@if(!PREPASS_PIPELINE && (NVF_LEGACY_STATIC_UNLIT || NVF_LEGACY_DISPLAY_LIT) && (!TONEMAP_IN_SHADER || NVF_LEGACY_DISPLAY_COMPACT) && DISTANCE_FOG) import bevy_pbr::render::mesh_view_types::{FOG_MODE_LINEAR, FOG_MODE_EXPONENTIAL, FOG_MODE_EXPONENTIAL_SQUARED};
 @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) import bevy_pbr::prepass::utils as prepass_utils;
 @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) import bevy_pbr::render::view_transformations::{position_ndc_to_world, depth_ndc_to_view_z};
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::mesh_functions::get_world_from_local;
@@ -392,7 +392,7 @@ fn fogged_addition(fogged: vec3<f32>, fogged_black: vec3<f32>) -> vec3<f32> {
 // LR-003: without in-shader tonemapping, fog(C) - fog(0) = C * T.
  // The inscattering term (including directional shadow sampling) cancels.
  // Keep the original two evaluations when the nonlinear tonemapper follows fog.
-@if(!PREPASS_PIPELINE && NVF_LEGACY_STATIC_UNLIT && (!TONEMAP_IN_SHADER || NVF_LEGACY_DISPLAY_COMPACT))
+@if(!PREPASS_PIPELINE && (NVF_LEGACY_STATIC_UNLIT || NVF_LEGACY_DISPLAY_LIT) && (!TONEMAP_IN_SHADER || NVF_LEGACY_DISPLAY_COMPACT))
 fn legacy_additive_fog(colour: vec3<f32>, flags: u32, world_position: vec3<f32>) -> vec3<f32> {
     var transmission = vec3(1.0);
     @if(DISTANCE_FOG) if (flags & STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u {
@@ -1690,7 +1690,8 @@ fn nif_fragment(
                 @if(TONEMAP_IN_SHADER) let fogged = fogged_addition(main_pass_post_lighting_processing(pbr_input, vec4(source, 1.0)).rgb, black.rgb);
                 @if(!TONEMAP_IN_SHADER) let fogged = legacy_additive_fog(source, pbr_input.material.flags, pbr_input.world_position.xyz);
                 // ONE/ONE or SRC_ALPHA/ONE in display values, no destination read.
-                out.color = vec4(pow(max(fogged, vec3(0.0)), vec3(1.0 / 2.2)) * saturate(add_a), 0.0);
+                @if(NVF_LEGACY_DISPLAY_LIT) out.color = vec4(linear_to_srgb(max(fogged, vec3(0.0))) * saturate(add_a), 0.0);
+                @else out.color = vec4(pow(max(fogged, vec3(0.0)), vec3(1.0 / 2.2)) * saturate(add_a), 0.0);
             }
         }
         @elif(NVF_LEGACY_STATIC_UNLIT && !ADD_LINEAR) {
@@ -1727,7 +1728,8 @@ fn nif_fragment(
         out.color = vec4(out.color.rgb * blend_colour_scale(out.color.a), out.color.a);
     }
     // Straight alpha in display space: remove the old sqrt(alpha) workaround.
-    @if(NVF_LEGACY_HW_DISPLAY_ALPHA) out.color = vec4(saturate(pow(max(out.color.rgb, vec3(0.0)), vec3(1.0 / 2.2))), out.color.a);
+    @if(NVF_LEGACY_HW_DISPLAY_ALPHA && NVF_LEGACY_DISPLAY_LIT) out.color = vec4(saturate(linear_to_srgb(max(out.color.rgb, vec3(0.0)))), out.color.a);
+    @if(NVF_LEGACY_HW_DISPLAY_ALPHA && !NVF_LEGACY_DISPLAY_LIT) out.color = vec4(saturate(pow(max(out.color.rgb, vec3(0.0)), vec3(1.0 / 2.2))), out.color.a);
     // NifSurface::pipboy_screen: the mark that keeps these pixels out of the image-space grade
     // (imagespace.wesl SCREEN_MARK).
     @if(PIPBOY_SCREEN) out.color.a = 0.25;

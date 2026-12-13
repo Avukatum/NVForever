@@ -31,6 +31,7 @@
 // (its vertex colour), glows like embers while it burns (fragment), and over the second
 // half sinks into the ground the way distant grass does.
 
+@if(NVF_LEGACY_WORLD_LIT) import bevy_pbr::render::legacy_world_lit::{LegacySurface, shade_weighted};
 import bevy_pbr::{
     render::mesh_functions,
     render::mesh_view_bindings::view,
@@ -216,7 +217,13 @@ fn fragment(
     // light and the canopy's root shading grounds the tuft instead [design, #3828's branch].
     @if(NVF_PHYSICAL_PBR) let grass_weights = vec2<f32>(1.0, 1.0);
     @if(!NVF_PHYSICAL_PBR) let grass_weights = pow(max(grass.light.xy, vec2(0.0)), vec2(1.0 / 2.2));
-    var lit = nvf_apply_pbr_lighting(pbr_input, grass_weights).rgb;
+    @if(NVF_LEGACY_WORLD_LIT) var lit = shade_weighted(LegacySurface(
+        pbr_input.world_position, pbr_input.frag_coord.xy, pbr_input.world_normal,
+        pbr_input.N, pbr_input.V, pbr_input.material.base_color, pbr_input.material.emissive,
+        pbr_input.material.reflectance, pbr_input.material.perceptual_roughness, vec3(0.0),
+        pbr_input.diffuse_occlusion, pbr_input.flags, pbr_input.is_orthographic,
+        pbr_input.directional_shadow_factor), grass_weights).rgb;
+    @else var lit = nvf_apply_pbr_lighting(pbr_input, grass_weights).rgb;
     // Embers while the patch burns, flickering, brighter at the foot [chosen].
     let burn = burn_at(in.world_position.xyz);
     if burn > 0.004 && burn < 0.5 {

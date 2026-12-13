@@ -109,9 +109,9 @@ pub fn main_opaque_pass_3d(
 
     if let (Some(c), Some(frame)) = (render_pass.finish_legacy_coverage(), coverage_frame) {
         bevy_log::info!(
-            "LR-005 opaque/cutout commands frame={frame} view={view_entity:?} lit={} reference={} (settings={} base={} view={} surface_or_shader={} unknown={}) other={} indirect_max_draws={}",
+            "LR-005 opaque/cutout commands frame={frame} view={view_entity:?} lit={} reference={} (settings={} base={} view={} surface_or_shader={} unknown={}) other={} indirect_max_draws={} geometry[terrain,grass,leaves,bark,billboards]={:?}",
             c.lit_commands, c.reference_commands(), c.settings, c.base_material, c.view,
-            c.surface_or_shader, c.unknown, c.other_commands, c.indirect_max_draws,
+            c.surface_or_shader, c.unknown, c.other_commands, c.indirect_max_draws, c.land,
         );
     }
     if let (Some(skybox_pipeline), Some(SkyboxBindGroup(skybox_bind_group))) =
@@ -128,4 +128,16 @@ pub fn main_opaque_pass_3d(
     }
 
     pass_span.end(&mut render_pass);
+    drop(render_pass);
+    use crate::prepass::{NvfLegacyView, ViewPrepassTextures};
+    if world.get::<NvfLegacyView>(view_entity) == Some(&NvfLegacyView::LateReflection)
+        && let Some(textures) = world.get::<ViewPrepassTextures>(view_entity)
+        && let Some(readable) = &textures.depth
+    {
+        ctx.command_encoder().copy_texture_to_texture(
+            depth.texture().as_image_copy(),
+            readable.texture.texture.as_image_copy(),
+            textures.size,
+        );
+    }
 }

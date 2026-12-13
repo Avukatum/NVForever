@@ -310,7 +310,12 @@ fn e020_glsl(compiled: &support::Compiled, entry: &str, name: &str) {
 // The alternate inherits the real mesh vertex shader and explicit layout.
 // Compare the Naga interfaces, not source names or the number of WESL imports.
 fn check_card_interface(vertex: &Compiled, reference: &Compiled, card: &Compiled, storage: bool) {
-    use naga::{AddressSpace, Binding, ShaderStage, TypeInner};
+    check_varyings(vertex, card, true);
+    check_resource_subset(reference, card, storage);
+}
+
+fn check_varyings(vertex: &Compiled, card: &Compiled, reduced: bool) {
+    use naga::{Binding, ShaderStage, TypeInner};
     let producer = vertex.module.entry_points.iter().find(|e| e.stage == ShaderStage::Vertex).unwrap();
     let consumer = card.module.entry_points.iter().find(|e| e.stage == ShaderStage::Fragment).unwrap();
     let TypeInner::Struct { members: outputs, .. } = &vertex.module.types[producer.function.result.as_ref().unwrap().ty].inner else { panic!("mesh output") };
@@ -322,7 +327,12 @@ fn check_card_interface(vertex: &Compiled, reference: &Compiled, card: &Compiled
             assert_eq!(vertex.module.types[output.ty].inner, card.module.types[input.ty].inner);
         }
     }
-    assert!(inputs.len() < outputs.len());
+    if reduced { assert!(inputs.len() < outputs.len()); }
+    else { assert_eq!(inputs.len(), outputs.len()); }
+}
+
+fn check_resource_subset(reference: &Compiled, card: &Compiled, storage: bool) {
+    use naga::{AddressSpace, TypeInner};
     let mut counts = [0; 3];
     for (_, global) in card.module.global_variables.iter() {
         let Some(binding) = global.binding.as_ref() else { continue };
@@ -332,7 +342,7 @@ fn check_card_interface(vertex: &Compiled, reference: &Compiled, card: &Compiled
         assert_eq!(old.space, global.space);
         match global.space {
             AddressSpace::Uniform => counts[0] += 1,
-            AddressSpace::Storage { .. } => assert!(storage, "storage binding on the uniform path"),
+            AddressSpace::Storage { .. } => assert!(storage, "storage binding {binding:?} on the uniform path"),
             AddressSpace::Handle => match card.module.types[global.ty].inner {
                 TypeInner::Image { .. } => counts[1] += 1,
                 TypeInner::Sampler { .. } => counts[2] += 1,
@@ -357,6 +367,52 @@ fn compact_display_variants() {
         ).expect("E021 production SPIR-V").len()
     }
     let mut compiler = Compiler::with_legacy_display_lighting();
+    for storage in [false, true] {
+        for name in ["nvforever/grass.wesl", "nvforever/terrain.wesl"] {
+            let mut land = vec!["NVF_LEGACY_WORLD_LIT", "DEPTH_PREPASS", "VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG"];
+            if name.contains("grass") { land.extend(["NVF_LEGACY_NO_SPECULAR", "MAY_DISCARD"]); }
+            else { land.push("STANDARD_MATERIAL_NORMAL_MAP"); }
+            if !storage { land.push("LEGACY_GL_PCF"); }
+            let shader = compiler.compile_view(name, &land, storage);
+            assert!(has_fn(&shader, "shade_weighted") && !has_fn(&shader, "apply_pbr_lighting"));
+            spirv(&shader, "fragment");
+            #[cfg(feature = "legacy-gl-depth")]
+            if !storage { e020_glsl(&shader, "fragment", "land"); }
+        }
+        let depth_defs = ["PREPASS_PIPELINE", "DEPTH_PREPASS", "MAY_DISCARD", "VISIBILITY_RANGE_DITHER", "NVF_LEGACY_MASK_DEPTH"];
+        let depth = compiler.compile_view("nvf_assets/nif_prepass.wesl", &depth_defs, storage);
+        let vertex = compiler.compile_view("bevy_pbr/prepass/prepass.wesl", &depth_defs, storage);
+        assert!(!has_fn(&depth, "holes_alpha"));
+        check_varyings(&vertex, &depth, false);
+        let full = compiler.compile_view("nvf_assets/nif_prepass.wesl", &depth_defs[..4], storage);
+        check_resource_subset(&full, &depth, storage);
+        spirv(&depth, "fragment");
+        naga::back::spv::write_vec(&vertex.module, &vertex.info, &naga::back::spv::Options::default(),
+            Some(&naga::back::spv::PipelineOptions { shader_stage: naga::ShaderStage::Vertex, entry_point: "vertex".into() })).expect("mask vertex");
+        #[cfg(feature = "legacy-gl-depth")]
+        if !storage { e020_glsl(&depth, "fragment", "mask"); }
+        for extra in [
+            vec!["NVF_LEGACY_LINEAR_RIG", "TONEMAP_IN_SHADER", "TONEMAP_METHOD_LINEAR", "DEBAND_DITHER", "MULTISAMPLED"],
+            vec!["NVF_LEGACY_LINEAR_RIG", "NVF_LEGACY_NO_SPECULAR"],
+            vec!["NVF_LEGACY_DISPLAY_LIT", "NVF_LEGACY_HW_DISPLAY_ALPHA", "DISTANCE_FOG"],
+            vec!["NVF_LEGACY_DISPLAY_LIT", "NVF_LEGACY_HW_DISPLAY_ADD", "BLEND_PREMULTIPLIED_ALPHA", "PREMULTIPLY_ALPHA", "DISTANCE_FOG"],
+            vec!["NVF_LEGACY_DISPLAY_LIT", "NVF_LEGACY_HW_DISPLAY_ADD", "BLEND_PREMULTIPLIED_ALPHA", "PREMULTIPLY_ALPHA", "TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"],
+        ] {
+            let mut defs = vec!["NVF_LEGACY_WORLD_LIT", "VIEW_TRANSMISSION_TEXTURE", "VIEW_PROJECTION_PERSPECTIVE"];
+            if !storage { defs.push("LEGACY_GL_PCF"); }
+            defs.extend(extra);
+            let shader = compiler.compile_view("nvf_assets/nif_material.wesl", &defs, storage);
+            assert!(has_fn(&shader, "shade_world") && !has_fn(&shader, "apply_pbr_lighting"));
+            assert!(!binds(&shader, 24), "unexpected snapshot read {defs:?}");
+            let reference: Vec<_> = defs.iter().copied().filter(|d| !d.starts_with("NVF_LEGACY_HW_DISPLAY_") && *d != "NVF_LEGACY_DISPLAY_LIT").collect();
+            let linear = compiler.compile_view("nvf_assets/nif_material.wesl", &reference, storage);
+            check_resource_subset(&linear, &shader, storage);
+            assert_eq!(binds(&linear, 24), defs.contains(&"NVF_LEGACY_HW_DISPLAY_ADD"), "snapshot {defs:?}");
+            spirv(&shader, "fragment");
+            #[cfg(feature = "legacy-gl-depth")]
+            if !storage { e020_glsl(&shader, "fragment", "e022"); }
+        }
+    }
     for def in ["NVF_LEGACY_SDR_ENCODE", "NVF_LEGACY_SDR_DECODE", "NVF_LEGACY_DISPLAY_ENCODE", "NVF_LEGACY_DISPLAY_DECODE"] {
         let blit = compiler.compile_view("bevy_core_pipeline/blit/blit.wesl", &[def], false);
         assert!(binds(&blit, 0));

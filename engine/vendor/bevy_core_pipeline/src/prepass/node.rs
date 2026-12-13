@@ -153,6 +153,9 @@ fn run_prepass_system(
     ctx: &mut RenderContext,
     label: &'static str,
 ) {
+    if world.get::<super::NvfLegacyView>(view_entity) == Some(&super::NvfLegacyView::LateReflection) {
+        return;
+    }
     let (Some(opaque_prepass_phase), Some(alpha_mask_prepass_phase)) = (
         opaque_prepass_phases.get(&extracted_view.retained_view_entity),
         alpha_mask_prepass_phases.get(&extracted_view.retained_view_entity),
@@ -203,20 +206,30 @@ fn run_prepass_system(
         render_pass.set_camera_viewport(&viewport);
     }
 
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let split = *TRACE.get_or_init(|| std::env::var("NVF_RENDERER").is_ok_and(|v| v == "legacy")
+        && std::env::var("NVF_LEGACY_GPU_PASSES").is_ok_and(|v| v == "1"))
+        && diagnostics.is_some()
+        && world.resource::<bevy_render::renderer::RenderDevice>().features()
+            .contains(bevy_render::render_resource::WgpuFeatures::TIMESTAMP_QUERY_INSIDE_PASSES);
     if !opaque_prepass_phase.is_empty() {
         #[cfg(feature = "trace")]
         let _opaque_prepass_span = info_span!("opaque_prepass").entered();
+        let timer = split.then(|| diagnostics.time_span(&mut render_pass, "legacy_depth_opaque"));
         if let Err(err) = opaque_prepass_phase.render(&mut render_pass, world, view_entity) {
             error!("Error encountered while rendering the opaque prepass phase {err:?}");
         }
+        if let Some(timer) = timer { timer.end(&mut render_pass); }
     }
 
     if !alpha_mask_prepass_phase.is_empty() {
         #[cfg(feature = "trace")]
         let _alpha_mask_prepass_span = info_span!("alpha_mask_prepass").entered();
+        let timer = split.then(|| diagnostics.time_span(&mut render_pass, "legacy_depth_mask"));
         if let Err(err) = alpha_mask_prepass_phase.render(&mut render_pass, world, view_entity) {
             error!("Error encountered while rendering the alpha mask prepass phase {err:?}");
         }
+        if let Some(timer) = timer { timer.end(&mut render_pass); }
     }
 
     if let (

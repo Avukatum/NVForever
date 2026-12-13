@@ -91,6 +91,7 @@ impl MaterialExtension for TreeBillboards {
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         descriptor.vertex.shader_defs.push("TREE_BILLBOARD".into());
+        if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy { descriptor.label = Some("legacy-billboards".into()); }
         // Billboards crossfade with the cells whose trees they stand in for (treelod.rs).
         nvf_assets::fade_prepass(descriptor, key.mesh_key);
         nvf_assets::enable_foliage_canopy(descriptor);
@@ -122,6 +123,7 @@ impl MaterialExtension for LeafCards {
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         descriptor.vertex.shader_defs.push("TREE_LEAVES".into());
+        if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy { descriptor.label = Some("legacy-leaves".into()); }
         // Trees fade in and out with their cells (fade.rs).
         nvf_assets::fade_prepass(descriptor, key.mesh_key);
         nvf_assets::enable_foliage_canopy(descriptor);
@@ -153,6 +155,7 @@ impl MaterialExtension for BarkWind {
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         descriptor.vertex.shader_defs.push("TREE_BARK".into());
+        if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy { descriptor.label = Some("legacy-bark".into()); }
         // Trees fade in and out with their cells (fade.rs).
         nvf_assets::fade_prepass(descriptor, key.mesh_key);
         nvf_assets::depth_equal(descriptor, key.mesh_key);

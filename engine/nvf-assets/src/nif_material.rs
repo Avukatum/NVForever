@@ -195,6 +195,21 @@ fn nif_prepass(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPipeline
     depth_prepass_fragment(descriptor, NIF_PREPASS_SHADER);
 }
 
+// Only exact single-sample Mask, never AlphaToCoverage or a shadow key.
+// Preserve both cuts, colour alpha, animated UVs, skin/morph and range dither.
+fn legacy_mask_depth(d: &mut RenderPipelineDescriptor, key: MeshPipelineKey, surface: &NifSurfaceKey) {
+    if !d.vertex.shader_defs.contains(&ShaderDefVal::from("NVF_LEGACY_MASK_CANDIDATE"))
+        || !key.contains(MeshPipelineKey::MAY_DISCARD | MeshPipelineKey::DEPTH_PREPASS)
+        || key.intersects(MeshPipelineKey::VIEW_PROJECTION_RESERVED_BITS | MeshPipelineKey::NORMAL_PREPASS
+            | MeshPipelineKey::MOTION_VECTOR_PREPASS | MeshPipelineKey::DEFERRED_PREPASS)
+        || surface.first_person || surface.legacy_coverage || surface.refract || d.multisample.count != 1
+    { return; }
+    if let Some(f) = d.fragment.as_mut().filter(|f| f.shader == NIF_PREPASS_SHADER && f.targets.is_empty()) {
+        f.shader_defs.push("NVF_LEGACY_MASK_DEPTH".into());
+        d.vertex.shader_defs.push("NVF_LEGACY_MASK_DEPTH".into());
+    }
+}
+
 /// Give a depth-only or motion-vector prepass pipeline `shader` as its fragment stage.
 /// NIF alpha/holes and first-person depth must be identical with and without FSR.
 fn depth_prepass_fragment(descriptor: &mut RenderPipelineDescriptor, shader: Handle<Shader>) {
@@ -321,6 +336,7 @@ fn alpha_to_coverage_edges(descriptor: &mut RenderPipelineDescriptor, mesh_key: 
 /// multisampling.
 fn prepass_coverage_applies(mesh_key: MeshPipelineKey, samples: u32) -> bool {
     mesh_key.contains(MeshPipelineKey::MAY_DISCARD | MeshPipelineKey::DEPTH_PREPASS)
+        && !mesh_key.contains(MeshPipelineKey::NVF_LEGACY_LATE_DEPTH)
         && matches!(samples, 2 | 4 | 8)
         && !mesh_key.intersects(MeshPipelineKey::NORMAL_PREPASS | MeshPipelineKey::MOTION_VECTOR_PREPASS | MeshPipelineKey::DEFERRED_PREPASS)
 }
@@ -392,7 +408,8 @@ fn prepass_coverage(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPip
 /// coverage (their soft edge lies outside what the prepass wrote), and views without a
 /// depth prepass.
 pub fn depth_equal(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPipelineKey) {
-    if !mesh_key.contains(MeshPipelineKey::DEPTH_PREPASS) || descriptor.multisample.alpha_to_coverage_enabled {
+    if mesh_key.contains(MeshPipelineKey::NVF_LEGACY_LATE_DEPTH)
+        || !mesh_key.contains(MeshPipelineKey::DEPTH_PREPASS) || descriptor.multisample.alpha_to_coverage_enabled {
         return;
     }
     if descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE")) {
@@ -545,6 +562,31 @@ pub fn enable_foliage_canopy(descriptor: &mut RenderPipelineDescriptor) {
     }
     push_canopy_def(descriptor, "NVF_CANOPY");
     push_canopy_def(descriptor, "NVF_PHYSICAL_PBR");
+}
+
+/// LR-006. The folded ground and grass share NIF lighting but keep their own
+/// surface preparation, coverage, wind, layer mixing and postprocessing.
+pub fn legacy_land_lighting(d: &mut RenderPipelineDescriptor, key: MeshPipelineKey, grass: bool) {
+    if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy {
+        d.label = Some((if grass { "legacy-grass" } else { "legacy-terrain" }).into());
+    }
+    if !key.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT)
+        || key.intersects(MeshPipelineKey::NVF_LEGACY_LINEAR_RIG | MeshPipelineKey::DEFERRED_PREPASS
+            | MeshPipelineKey::LIGHTMAPPED | MeshPipelineKey::NVF_RTGI_VOLUME)
+        || d.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"))
+        || crate::authored::physical_pbr() || !crate::authored::view().shader_defs().is_empty()
+        || std::env::var("NVF_LEGACY_LAND").is_ok_and(|v| v == "0")
+    { return; }
+    let Some(f) = &mut d.fragment else { return };
+    if !f.shader_defs.contains(&ShaderDefVal::from("NVF_LEGACY_LIT_CANDIDATE"))
+        || f.shader_defs.contains(&ShaderDefVal::from("SURFACE_BAKE"))
+        || f.shader_defs.contains(&ShaderDefVal::from("DIRECTIONAL_LIGHT_SHADOW_MAP_DEBUG_CASCADES"))
+    { return; }
+    f.shader_defs.push("NVF_LEGACY_WORLD_LIT".into());
+    if f.shader_defs.contains(&ShaderDefVal::from("NVF_LEGACY_NO_SPECULAR_CANDIDATE")) {
+        f.shader_defs.push("NVF_LEGACY_NO_SPECULAR".into());
+    }
+
 }
 
 /// The shader def under which the lighting takes the bounce light of a probe volume
@@ -1129,18 +1171,22 @@ fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: Me
     let reason = if !allowed { "settings" } else if !candidate { "base-material" }
         else if !mesh_key.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT) { "view" }
         else { "surface-or-shader" };
+    let transparent = (blend == MeshPipelineKey::BLEND_ALPHA
+        && fragment.shader_defs.contains(&ShaderDefVal::from("NVF_LEGACY_HW_ALPHA_ELIGIBLE"))
+        || blend == MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA
+        && fragment.shader_defs.contains(&ShaderDefVal::from("NVF_LEGACY_HW_ADD_ELIGIBLE")))
+        && !surface.soft && !surface.hdr && !mesh_key.contains(MeshPipelineKey::NVF_LEGACY_LINEAR_RIG);
     if !allowed || !candidate || prepass
         || !mesh_key.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT)
         || mesh_key.intersects(MeshPipelineKey::LIGHTMAPPED | MeshPipelineKey::DEFERRED_PREPASS)
         || ["NVF_RTGI_VOLUME", "DIRECTIONAL_LIGHT_SHADOW_MAP_DEBUG_CASCADES", "MESH_TERRAIN_BLEND", "NVF_SKIN_SSS", "NVF_EYE", "NVF_HAIR", "NVF_OUTFIT", "STANDARD_MATERIAL_CLEARCOAT", "STANDARD_MATERIAL_ANISOTROPY", "STANDARD_MATERIAL_DIFFUSE_OR_SPECULAR_TRANSMISSION"].iter().any(|def| fragment.shader_defs.contains(&ShaderDefVal::from(*def)))
-        || !(blend == MeshPipelineKey::BLEND_OPAQUE || blend == MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE)
+        || !(transparent || blend == MeshPipelineKey::BLEND_OPAQUE || blend == MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE)
         || surface.authored_lighting || surface.first_person || surface.shade_light || surface.facegen
         || surface.skin || surface.eye || surface.hair || surface.outfit || surface.foliage || surface.decal
         || surface.refract || surface.terrain_layer || surface.anti_tiling || surface.pipboy_screen || surface.add_linear
     {
         static REPORT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !prepass && (blend == MeshPipelineKey::BLEND_OPAQUE || blend == MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE)
-            && *REPORT.get_or_init(|| bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
+        if !prepass && *REPORT.get_or_init(|| bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
                 && (std::env::var_os("NVF_PLAY_TEST_PIPELINE_LOG").is_some()
                     || std::env::var("NVF_LEGACY_GPU_PASSES").is_ok_and(|v| v == "1"))) {
             descriptor.label = Some(format!("{} legacy-lit-reference:{reason}", descriptor.label.as_deref().unwrap_or("nif")).into());
@@ -1152,6 +1198,9 @@ fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: Me
         && *d != ShaderDefVal::from(METAL_DEF));
     fragment.shader_defs.retain(|d| *d != ShaderDefVal::from("NVF_LEGACY_SKIP_ZERO_LIGHT"));
     fragment.shader_defs.push("NVF_LEGACY_WORLD_LIT".into());
+    if mesh_key.contains(MeshPipelineKey::NVF_LEGACY_LINEAR_RIG) {
+        fragment.shader_defs.push("NVF_LEGACY_LINEAR_RIG".into());
+    }
     if no_specular {
         fragment.shader_defs.push("NVF_LEGACY_NO_SPECULAR".into());
     }
@@ -1187,6 +1236,7 @@ impl MaterialExtension for NifSurface {
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         nif_prepass(descriptor, key.mesh_key);
+        legacy_mask_depth(descriptor, key.mesh_key, &key.bind_group_data);
         if std::env::var("NVF_LEGACY_FAST_FALLOFF").is_ok_and(|v| v == "1")
             && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"))
         {
@@ -1319,7 +1369,7 @@ impl MaterialExtension for NifSurface {
         }
         specialize_legacy_unlit(descriptor, &key.bind_group_data, legacy, !view_defs.is_empty());
         specialize_legacy_hw_blend(descriptor, &key.bind_group_data, view_defs.is_empty() && physical_def.is_empty());
-        // LR-005: ordinary opaque NIF main passes only. Keep the shared path for
+        // LR-005: ordinary NIF main passes including exact Add/Blend. Keep the shared path for
         // Modern and specialized materials, including character and refraction.
         let surface = &key.bind_group_data;
         let blend = key.mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS);
@@ -1902,12 +1952,42 @@ mod tests {
             let base = StandardMaterial { unlit: true, alpha_mode, ..default() };
             assert!(Renderer::Modern.candidate_key(&base).is_empty());
             assert_eq!(Renderer::Legacy.candidate_key(&base).bits(), Key::NVF_LEGACY_UNLIT_TRANSPARENT.bits());
-            assert!(Renderer::Legacy.candidate_key(&StandardMaterial { unlit: false, ..base.clone() }).is_empty());
+            let lit = StandardMaterial { unlit: false, ..base.clone() };
+            assert_eq!(Renderer::Legacy.candidate_key(&lit).contains(Key::NVF_LEGACY_LIT_BLEND),
+                !matches!(alpha_mode, AlphaMode::Premultiplied) && !std::env::var("NVF_LEGACY_LIT_BLEND").is_ok_and(|v| v == "0"));
+            assert!(Renderer::Modern.candidate_key(&lit).is_empty());
             assert!(Renderer::Legacy.candidate_key(&StandardMaterial { specular_transmission: 0.5, ..base }).is_empty());
         }
         for alpha_mode in [AlphaMode::Opaque, AlphaMode::Mask(0.5), AlphaMode::Multiply] {
             let base = StandardMaterial { unlit: true, alpha_mode, ..default() };
             assert!(Renderer::Legacy.candidate_key(&base).is_empty());
+        }
+    }
+
+    #[test]
+    fn e022_exact_mask_and_lit_blend_gates() {
+        let surface = NifSurfaceKey::with_hdr(&NifSurface::default(), false);
+        let mask = MeshPipelineKey::MAY_DISCARD | MeshPipelineKey::DEPTH_PREPASS;
+        for (samples, extra, selected) in [(1, MeshPipelineKey::NONE, true), (4, MeshPipelineKey::NONE, false),
+            (1, MeshPipelineKey::MOTION_VECTOR_PREPASS, false), (1, MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE, false)] {
+            let mut d = prepass_pipeline(samples);
+            d.vertex.shader_defs.push("NVF_LEGACY_MASK_CANDIDATE".into());
+            nif_prepass(&mut d, mask);
+            legacy_mask_depth(&mut d, mask | extra, &surface);
+            for defs in [&d.vertex.shader_defs, &d.fragment.as_ref().unwrap().shader_defs] {
+                assert_eq!(defs.contains(&ShaderDefVal::from("NVF_LEGACY_MASK_DEPTH")), selected);
+            }
+        }
+        for (blend, marker) in [(MeshPipelineKey::BLEND_ALPHA, "NVF_LEGACY_HW_ALPHA_ELIGIBLE"),
+            (MeshPipelineKey::BLEND_PREMULTIPLIED_ALPHA, "NVF_LEGACY_HW_ADD_ELIGIBLE")] {
+            for (s, marked, ok) in [(surface, true, true), (surface, false, false),
+                (NifSurfaceKey { soft: true, ..surface }, true, false), (NifSurfaceKey { hdr: true, ..surface }, true, false)] {
+                let mut d = main_pipeline(1, None);
+                let defs = &mut d.fragment.as_mut().unwrap().shader_defs;
+                defs.push("NVF_LEGACY_LIT_CANDIDATE".into());
+                if marked { defs.push(marker.into()); }
+                assert_eq!(specialize_legacy_lit(&mut d, blend | MeshPipelineKey::NVF_LEGACY_WORLD_LIT, &s, true), ok);
+            }
         }
     }
 
@@ -2244,6 +2324,9 @@ mod tests {
         let mut d = main_pipeline(4, None);
         depth_equal(&mut d, MeshPipelineKey::DEPTH_PREPASS);
         assert_eq!(depth_state(&d), EQUAL_DEPTH);
+        let mut d = main_pipeline(1, None);
+        depth_equal(&mut d, MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::NVF_LEGACY_LATE_DEPTH);
+        assert_eq!(depth_state(&d), UPSTREAM_DEPTH);
         // No prepass in the view: nothing wrote the depth to be equal to.
         let mut d = main_pipeline(4, None);
         depth_equal(&mut d, MeshPipelineKey::NONE);

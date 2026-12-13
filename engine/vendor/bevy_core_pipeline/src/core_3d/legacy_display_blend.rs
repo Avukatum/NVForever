@@ -90,9 +90,10 @@ fn has(f: &FragmentState, def: &'static str) -> bool {
 }
 
 fn classify(f: &FragmentState) -> Option<(Mode, &'static str)> {
-    if has(f, "NVF_LEGACY_HW_ADD_ELIGIBLE") && has(f, "NVF_LEGACY_STATIC_UNLIT") {
+    let source = has(f, "NVF_LEGACY_STATIC_UNLIT") || has(f, "NVF_LEGACY_WORLD_LIT");
+    if has(f, "NVF_LEGACY_HW_ADD_ELIGIBLE") && source {
         Some((Mode::Add, "NVF_LEGACY_HW_DISPLAY_ADD"))
-    } else if has(f, "NVF_LEGACY_HW_ALPHA_ELIGIBLE") && has(f, "NVF_LEGACY_STATIC_UNLIT") {
+    } else if has(f, "NVF_LEGACY_HW_ALPHA_ELIGIBLE") && source {
         Some((Mode::Alpha, "NVF_LEGACY_HW_DISPLAY_ALPHA"))
     } else if has(f, "NVF_LEGACY_HW_MULTIPLY_ELIGIBLE") && has(f, "BLEND_MULTIPLY") {
         Some((Mode::Multiply, "NVF_LEGACY_HW_DISPLAY_MULTIPLY"))
@@ -118,6 +119,8 @@ impl Variants {
             let target = fragment.targets[0].as_ref()?;
             let blend = target.blend?;
             let path = path(target.format)?;
+            let lit = has(fragment, "NVF_LEGACY_WORLD_LIT");
+            if lit && path != Path::Compact { return None; }
             let mut d = original.clone();
             let f = d.fragment.as_mut()?;
             let t = f.targets[0].as_mut()?;
@@ -139,7 +142,7 @@ impl Variants {
                     "FIRST_PERSON_DEPTH", "NVF_PHYSICAL_PBR"].iter().any(|name| has(f, name)) {
                     return None;
                 }
-                f.shader_defs.push("NVF_LEGACY_DISPLAY_COMPACT".into());
+                f.shader_defs.push((if lit { "NVF_LEGACY_DISPLAY_LIT" } else { "NVF_LEGACY_DISPLAY_COMPACT" }).into());
             }
             d.label = Some(format!("legacy-display-{def}").into());
             Some((mode, cache.queue_render_pipeline(d)))
@@ -244,14 +247,20 @@ pub fn legacy_snapshot_unused(
         return false;
     }
     let Ok(variants) = world.resource::<DisplayPipelines>().0.lock() else { return false };
-    let Some(&(encode, decode)) = variants.conversions.get(&format) else { return false };
+    let conversions = variants.conversions.get(&format);
     let cache = world.resource::<PipelineCache>();
     let ready = |id| cache.get_render_pipeline(id).is_some();
-    ready(encode) && ready(decode) && batches(phase.items.len(), |i| {
+    let can_convert = conversions.is_some_and(|&(encode, decode)| ready(encode) && ready(decode));
+    batches(phase.items.len(), |i| {
         phase.items.get_index(i).unwrap().1.batch_range.len()
     }).all(|i| {
         let id = phase.items.get_index(i).unwrap().1.pipeline;
-        matches!(variants.alternates.get(&id), Some(Some((_, alt))) if ready(*alt))
+        // Straight-alpha NIFs never sample the snapshot on *either* branch.
+        // Add still needs a ready hardware alternate, or a previous frame's
+        // missing conversion could send it down the sampling reference path.
+        (can_convert && matches!(variants.alternates.get(&id), Some(Some((_, alt))) if ready(*alt)))
+            || cache.try_get_render_pipeline_descriptor(id).and_then(|d| d.fragment.as_ref())
+                .is_some_and(|f| matches!(classify(f), Some((Mode::Alpha, _))))
     })
 }
 
@@ -279,6 +288,8 @@ pub(super) fn render(
     let draws = &mut state.draws;
     draws.clear();
     let mut counts = Counts::default();
+    let mut reasons = [0usize; 7];
+    let mut lit_hw = 0usize;
     let frame = world.get_resource::<FrameCount>().map_or(0, |f| f.0 as usize);
     let sample = diagnostics_on() && frame % 120 == 1;
     let (encode, decode) = {
@@ -296,13 +307,33 @@ pub(super) fn render(
                     (Mode::Linear, item.pipeline)
                 }
             };
+            if sample {
+                let d = cache.try_get_render_pipeline_descriptor(item.pipeline);
+                let f = d.and_then(|d| d.fragment.as_ref());
+                if mode != Mode::Linear {
+                    lit_hw += usize::from(f.is_some_and(|f| has(f, "NVF_LEGACY_WORLD_LIT")));
+                } else {
+                    let reason = match f {
+                        None => 0,
+                        Some(f) if has(f, "REFRACT") || has(f, "NVF_SOFT_FADE") || has(f, "FIRST_PERSON_DEPTH") => 1,
+                        Some(f) if classify(f).is_some() => 2,
+                        _ => match d.and_then(|d| d.label.as_deref()).and_then(|l| l.rsplit_once(" legacy-lit-reference:")) {
+                            Some((_, "view")) => 3,
+                            Some((_, "base-material")) => 4,
+                            Some(_) => 5,
+                            None => 6,
+                        },
+                    };
+                    reasons[reason] += 1;
+                }
+            }
             counts.push(mode, compact);
             draws.push((index, mode, id));
         }
         if counts.pairs == 0 {
             if sample {
                 bevy_log::info!(
-                    "LR-003 frame={frame} view={view:?} reference={} cold={} conversions=0",
+                    "LR-003 frame={frame} view={view:?} reference={} cold={} conversions=0 fallback[descriptor,special,variant,view,base,surface_or_settings,other]={reasons:?}",
                     counts.reference,
                     counts.pending
                 );
@@ -495,7 +526,7 @@ pub(super) fn render(
     total.end(ctx.command_encoder());
     if sample {
         bevy_log::info!(
-            "LR-003 frame={frame} view={view:?} path={path:?} batches={} hw={} add={} alpha={} multiply={} reference={} cold={} conversions={} target_switches={} render_passes={} e020_pairs_same_order={}",
+            "LR-003 frame={frame} view={view:?} path={path:?} batches={} hw={} add={} alpha={} multiply={} reference={} cold={} conversions={} target_switches={} render_passes={} e020_pairs_same_order={} lit_hw={lit_hw} fallback[descriptor,special,variant,view,base,surface_or_settings,other]={reasons:?}",
             draws.len(),
             draws.len() - counts.reference,
             counts.add,

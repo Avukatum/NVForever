@@ -263,6 +263,11 @@ impl Compiler {
         .collect();
         if storage {
             definitions.extend(["AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_3", "AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_6"].into_iter().map(ShaderDefVal::from));
+        } else {
+            // A uniform-only device uses both mesh and metadata UBOs. Merely
+            // removing GE_3 leaves the production mesh bindings as storage.
+            definitions.push(ShaderDefVal::UInt("PER_OBJECT_BUFFER_BATCH_SIZE".into(), 64));
+            definitions.push("METADATA_USE_UNIFORM_BUFFERS".into());
         }
         if prepass && !extra.contains(&"PREPASS_PIPELINE") {
             definitions.push("PREPASS_PIPELINE".into());

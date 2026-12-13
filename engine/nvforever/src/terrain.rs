@@ -670,6 +670,7 @@ impl MaterialExtension for TerrainLayers {
         }
         // Land fades in and out with its cell (fade.rs), and is opaque.
         nvf_assets::fade_prepass(descriptor, key.mesh_key);
+        nvf_assets::legacy_land_lighting(descriptor, key.mesh_key, false);
         nvf_assets::depth_equal(descriptor, key.mesh_key);
         height_blend_def(descriptor, key.bind_group_data);
         parallax_def(descriptor, key.bind_group_data);

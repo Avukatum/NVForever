@@ -159,7 +159,7 @@ fn setup_reflection(mut commands: Commands, mut images: ResMut<Assets<Image>>, w
     );
     image.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
     let image = images.add(image);
-    commands.spawn((
+    let mut camera = commands.spawn((
         Name::new("Reflection camera"),
         ReflectionCamera,
         Camera3d::default(),
@@ -179,6 +179,11 @@ fn setup_reflection(mut commands: Commands, mut images: ResMut<Assets<Image>>, w
         // mirror's own volume has rendered and the mirror can draw its dome.
         RenderLayers::from_layers(&[0, crate::sky::BODY_LAYER, crate::volumetric_clouds::FLAT_CLOUD_LAYER, MIRROR_CLOUD_LAYER]),
     ));
+    if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
+        && !std::env::var("NVF_LEGACY_DEPTH").is_ok_and(|v| v == "e021" || v == "early")
+    {
+        camera.insert(bevy::core_pipeline::prepass::NvfLegacyView::LateReflection);
+    }
     commands.insert_resource(Reflection { image });
 }
 

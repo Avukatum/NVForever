@@ -113,7 +113,7 @@ struct VertexOutput {
     @if(VERTEX_UVS_A)
     @location(0) uv: vec2<f32>,
 
-    @if(VERTEX_UVS_B)
+    @if(VERTEX_UVS_B && !NVF_LEGACY_MASK_DEPTH)
     @location(1) uv_b: vec2<f32>,
 
     @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS)
@@ -121,7 +121,7 @@ struct VertexOutput {
     @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_TANGENTS)
     @location(3) world_tangent: vec4<f32>,
 
-    @location(4) world_position: vec4<f32>,
+    @if(!NVF_LEGACY_MASK_DEPTH) @location(4) world_position: vec4<f32>,
     @if(MOTION_VECTOR_PREPASS)
     @location(5) previous_world_position: vec4<f32>,
 

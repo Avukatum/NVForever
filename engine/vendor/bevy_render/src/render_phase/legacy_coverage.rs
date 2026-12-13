@@ -23,6 +23,9 @@ pub struct LegacyDrawCoverage {
     pub view: u64,
     pub surface_or_shader: u64,
     pub unknown: u64,
+    /// Overlaps the lit/reference totals. By originating geometry.
+    pub land: [u64; 5],
+    geometry: Option<usize>,
     family: Family,
 }
 
@@ -34,6 +37,14 @@ impl LegacyDrawCoverage {
     // Classification by final shader definition and the marker written by
     // specialize_legacy_lit. Unlabelled pipelines are not assumed to be NIFs.
     pub(crate) fn select(&mut self, lit: bool, label: Option<&str>) {
+        self.geometry = match label {
+            Some("legacy-terrain") => Some(0),
+            Some("legacy-grass") => Some(1),
+            Some("legacy-leaves") => Some(2),
+            Some("legacy-bark") => Some(3),
+            Some("legacy-billboards") => Some(4),
+            _ => None,
+        };
         self.family = if lit {
             Family::Lit
         } else {
@@ -59,6 +70,7 @@ impl LegacyDrawCoverage {
             Family::Other => &mut self.other_commands,
         };
         *counter += 1;
+        if let Some(i) = self.geometry { self.land[i] += 1; }
         self.indirect_max_draws += u64::from(indirect_max);
     }
 }
@@ -72,7 +84,7 @@ mod tests {
         let mut sample = LegacyDrawCoverage::default();
         sample.select(false, Some("nif legacy-lit-reference:view"));
         // A skipped item emits no command, and must not contribute.
-        sample.select(true, None);
+        sample.select(true, Some("legacy-grass"));
         sample.count(0);
         sample.count(42);
         for reason in ["view", "settings", "base-material", "surface-or-shader", "new"] {
@@ -82,6 +94,7 @@ mod tests {
         sample.select(false, None);
         sample.count(1);
         assert_eq!(sample.lit_commands, 2);
+        assert_eq!(sample.land, [0, 2, 0, 0, 0]);
         assert_eq!(sample.reference_commands(), 5);
         assert_eq!(sample.view, 1);
         assert_eq!(sample.settings, 1);

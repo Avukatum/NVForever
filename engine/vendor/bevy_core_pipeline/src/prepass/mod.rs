@@ -64,6 +64,15 @@ pub const MOTION_VECTOR_PREPASS_FORMAT: TextureFormat = TextureFormat::Rg16Float
 #[reflect(Component, Default, Clone)]
 pub struct DepthPrepass;
 
+/// NVForever explicitly audited views. Reflection has no opaque depth readers:
+/// retain the sampled binding but produce it between opaque and transmission.
+#[derive(Component, Clone, Copy, PartialEq, Eq, bevy_render::extract_component::ExtractComponent)]
+#[extract_app(bevy_render::RenderApp)]
+pub enum NvfLegacyView {
+    LateReflection,
+    LinearRig,
+}
+
 /// If added to a [`bevy_camera::Camera3d`] then vertex world normals will be copied to a separate texture available to the main pass.
 /// Normals will have normal map textures already applied.
 #[derive(Component, Default, Reflect, Clone)]

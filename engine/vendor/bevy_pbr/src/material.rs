@@ -386,6 +386,7 @@ impl Plugin for MaterialsPlugin {
         let legacy = crate::nvf_renderer() == crate::NvfRenderer::Legacy;
         if legacy {
             app.init_resource::<NvfLegacyMaterialPrewarm>()
+                .add_plugins(bevy_render::extract_component::ExtractComponentPlugin::<bevy_core_pipeline::prepass::NvfLegacyView>::default())
                 .add_plugins(bevy_render::extract_resource::ExtractResourcePlugin::<NvfTransmissionAnchor>::default())
                 .add_plugins(bevy_render::extract_resource::ExtractResourcePlugin::<NvfLegacyMaterialPrewarm>::default());
         }

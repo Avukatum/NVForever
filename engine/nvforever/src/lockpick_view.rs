@@ -322,6 +322,11 @@ fn show(
                 layer.clone(),
             ))
             .id();
+        if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
+            && !std::env::var("NVF_LEGACY_RIG").is_ok_and(|v| v == "0")
+        {
+            commands.entity(camera).insert(bevy::core_pipeline::prepass::NvfLegacyView::LinearRig);
+        }
         // A key light from the upper left in front and a fill from the right [design].
         let key = commands
             .spawn((

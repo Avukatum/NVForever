@@ -87,9 +87,14 @@ fn display_decode(c: vec3<f32>) -> vec3<f32> {
 }
 
 fn shade_world(s: LegacySurface) -> vec4<f32> {
+    return shade_weighted(s, vec2(1.0));
+}
+
+// Game grass factors apply to the display sum, before saturation and decode.
+fn shade_weighted(s: LegacySurface, weights: vec2<f32>) -> vec4<f32> {
     let exposure = vb::view.exposure;
     let scale = exposure / PI;
-    let base_display = display_encode(s.base.rgb);
+    @if(!NVF_LEGACY_LINEAR_RIG) let base_display = display_encode(s.base.rgb);
     @if(!NVF_LEGACY_NO_SPECULAR)
     let strength = 0.16 * s.reflectance * s.reflectance;
     @if(!NVF_LEGACY_NO_SPECULAR) let has_specular = any(strength > vec3(0.0));
@@ -105,7 +110,8 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
         norm = (n + 2.0) / (8.0 * PI);
     }
     // Factor the view-dependent part of the display-to-highlight transform out of both loops.
-    @if(!NVF_LEGACY_NO_SPECULAR) let spec_strength = strength * (norm * vb::lights.legacy_specular_scale);
+    @if(!NVF_LEGACY_NO_SPECULAR && NVF_LEGACY_LINEAR_RIG) let spec_strength = strength * (norm * exposure);
+    @if(!NVF_LEGACY_NO_SPECULAR && !NVF_LEGACY_LINEAR_RIG) let spec_strength = strength * (norm * vb::lights.legacy_specular_scale);
     let view_z = dot(vec4(vb::view.view_from_world[0].z, vb::view.view_from_world[1].z,
         vb::view.view_from_world[2].z, vb::view.view_from_world[3].z), s.position);
     let cluster = clusters::view_fragment_cluster_index(s.fragment, view_z, s.orthographic);
@@ -174,7 +180,8 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
             @else let projected = 1.0;
             @if(NVF_AMBIENT_OCCLUSION) let spec_visibility = mix(spec_ao, shadowed_spec_ao, fade);
             @else let spec_visibility = 1.0;
-            @if(!AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_3) let spec_rgb = vb::lights.legacy_local_rgb[id].rgb;
+            @if(NVF_LEGACY_LINEAR_RIG) let spec_rgb = colour;
+            @elif(!AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_3) let spec_rgb = vb::lights.legacy_local_rgb[id].rgb;
             @elif(NVF_LEGACY_CPU_LIGHT_RGB) let spec_rgb = legacy_rgb[id].rgb;
             @else let spec_rgb = pow(max(colour, vec3(0.0)), vec3(2.2));
             highlight += spec_rgb * (pow(nh, gloss) * weight * shadow * spec_visibility * projected);
@@ -211,7 +218,9 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
             @else let projected = 1.0;
             let h = L + s.eye;
             let nh = saturate(dot(s.normal, h) * inverseSqrt(max(dot(h,h), 1e-8)));
-            highlight += vb::lights.legacy_directional_rgb[i].rgb * (pow(nh, gloss) * ndotl * shadow * projected);
+            @if(NVF_LEGACY_LINEAR_RIG) let directional_rgb = colour;
+            @else let directional_rgb = vb::lights.legacy_directional_rgb[i].rgb;
+            highlight += directional_rgb * (pow(nh, gloss) * ndotl * shadow * projected);
         }
     }
     var ambient = vb::lights.ambient_color.rgb * exposure * s.occlusion;
@@ -219,7 +228,9 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
     // Display-space original diffuse convention; no BRDF ambient term to
     // add and later subtract. Emission and original NIF cube map are composed
     // by the common NIF surface stage and fog/tonemap is still applied once.
-    let lit = display_decode(min(base_display * max(ambient + diffuse, vec3(0.0)), vec3(1.0)));
+    // Dedicated menu layers provide linear light, with no display marker.
+    @if(NVF_LEGACY_LINEAR_RIG) let lit = s.base.rgb * max(ambient + diffuse, vec3(0.0));
+    @else let lit = display_decode(min(base_display * max(ambient * weights.x + diffuse * weights.y, vec3(0.0)), vec3(1.0)));
     let emitted = s.emission.rgb * s.base.a * mix(1.0, exposure, s.emission.a);
     @if(!NVF_LEGACY_NO_SPECULAR) var result = vec4(max(lit + highlight * spec_strength + emitted, vec3(0.0)), s.base.a);
     @else var result = vec4(max(lit + emitted, vec3(0.0)), s.base.a);

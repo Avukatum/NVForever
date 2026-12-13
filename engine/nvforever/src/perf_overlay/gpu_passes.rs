@@ -40,6 +40,7 @@ pub(super) struct PassWindow {
     rejected_pairs: u64,
     roots: BTreeMap<String, Stats>,
     nested: BTreeMap<String, Stats>,
+    depth: BTreeMap<String, Stats>,
     transparent_runs: BTreeMap<String, Stats>,
     transparent_coarse: BTreeMap<String, Stats>,
     transparent_partition: Stats,
@@ -118,6 +119,8 @@ impl PassWindow {
                 &mut self.transparent_runs
             } else if name.starts_with("main_transparent_pass_3d/legacy-coarse ") {
                 &mut self.transparent_coarse
+            } else if name.ends_with("/legacy_depth_opaque") || name.ends_with("/legacy_depth_mask") {
+                &mut self.depth
             } else if name.contains('/') {
                 &mut self.nested
             } else {
@@ -227,9 +230,9 @@ impl PassWindow {
 
     pub(super) fn report(&self, seconds: f64) -> String {
         format!(
-            "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} rejected_gpu_wall={} rejected_timestamp_pairs={} | roots [{}] | nested (not added) [{}] | LR-003 transparent={} conversion_sum={} matched_transparent={} partial_conversion_sample={} rejected_conversion_frames={} | transparent matched_parent={} partition_sum={} | transparent coverage [{}] | transparent detailed (not added) [{}] | transparent coarse (not added) [{}]",
+            "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} rejected_gpu_wall={} rejected_timestamp_pairs={} | roots [{}] | nested (not added) [{}] | LR-004 nested depth [{}] | LR-003 transparent={} conversion_sum={} matched_transparent={} partial_conversion_sample={} rejected_conversion_frames={} | transparent matched_parent={} partition_sum={} | transparent coverage [{}] | transparent detailed (not added) [{}] | transparent coarse (not added) [{}]",
             self.imported, self.root_sum.n, self.lag.describe(), self.root_sum.describe(),
-            self.wall.describe(), self.rejected_wall.describe(), self.rejected_pairs, Self::ranked(&self.roots, 12), Self::ranked(&self.nested, 8),
+            self.wall.describe(), self.rejected_wall.describe(), self.rejected_pairs, Self::ranked(&self.roots, 12), Self::ranked(&self.nested, 8), Self::ranked(&self.depth, 4),
             self.transparent_total.describe(), self.conversion_total.describe(),
             self.conversion_parent_matched.describe(), self.conversion_partial.describe(), self.rejected_conversions,
             self.transparent_parent_matched.describe(), self.transparent_partition.describe(),
@@ -245,6 +248,18 @@ mod tests {
     const PARENT: &str = "render/main_transparent_pass_3d/elapsed_gpu";
     const ENCODE: &str = "render/main_transparent_pass_3d/legacy_display_encode/elapsed_gpu";
     const DECODE: &str = "render/main_transparent_pass_3d/legacy_display_decode/elapsed_gpu";
+
+    #[test]
+    fn depth_detail_is_partial_and_never_part_of_the_root_sum() {
+        let mut w = PassWindow::default();
+        w.note_frame(50.0, [("render/early prepass/elapsed_gpu", 12.0),
+            ("render/early prepass/legacy_depth_opaque/elapsed_gpu", 7.0),
+            ("render/early prepass/legacy_depth_mask/elapsed_gpu", 3.0)]);
+        w.note_frame(50.0, [("render/early prepass/elapsed_gpu", 8.0)]);
+        assert_eq!(w.root_sum.mean(), Some(10.0));
+        assert_eq!(w.depth["early prepass/legacy_depth_mask"].n, 1);
+        assert!(w.report(1.0).contains("legacy_depth_opaque"));
+    }
 
     #[test]
     fn conversions_use_matching_frame_totals_without_adding_children_to_roots() {

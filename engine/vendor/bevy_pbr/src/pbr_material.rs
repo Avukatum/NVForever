@@ -1286,6 +1286,8 @@ bitflags! {
         const NVF_LEGACY_HW_ALPHA = 0x8000000;
         const NVF_LEGACY_HW_MULTIPLY = 0x10000000;
         const NVF_LEGACY_CARD_UNTEXTURED = 0x20000000;
+        const NVF_LEGACY_MASK = 0x40000000;
+        const NVF_LEGACY_LIT_BLEND = 0x80000000;
         const DEPTH_BIAS               = 0xffffffff_00000000;
     }
 }
@@ -1319,12 +1321,19 @@ impl NvfRenderer {
             StandardMaterialKey::NVF_LEGACY_UNLIT_TRANSPARENT
         } else if self == Self::Legacy
             && !material.unlit
-            && matches!(material.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_) | AlphaMode::AlphaToCoverage)
+            && (matches!(material.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_) | AlphaMode::AlphaToCoverage)
+                || (matches!(material.alpha_mode, AlphaMode::Add | AlphaMode::Blend)
+                    && material.depth_map.is_none()
+                    && !std::env::var("NVF_LEGACY_LIT_BLEND").is_ok_and(|v| v == "0")))
             && material.diffuse_transmission == 0.0 && material.specular_transmission == 0.0
             && material.clearcoat == 0.0 && material.anisotropy_strength == 0.0
             && material.metallic == 0.0 && material.metallic_roughness_texture.is_none()
         {
-            let mut key = StandardMaterialKey::NVF_LEGACY_LIT_OPAQUE;
+            let mut key = if matches!(material.alpha_mode, AlphaMode::Blend | AlphaMode::Add) {
+                StandardMaterialKey::NVF_LEGACY_LIT_BLEND
+            } else {
+                StandardMaterialKey::NVF_LEGACY_LIT_OPAQUE
+            };
             key.set(StandardMaterialKey::NVF_LEGACY_LIT_NO_SPECULAR, material.reflectance == 0.0);
             key
         } else {
@@ -1345,7 +1354,12 @@ impl From<&StandardMaterial> for StandardMaterialKey {
         let mut key = nvf_renderer().candidate_key(material);
         // Only exact alpha modes qualify. Premultiplied glass, water and
         // arbitrary linear additive effects are not equivalent to straight alpha.
-        if nvf_renderer() == NvfRenderer::Legacy && material.unlit
+        if nvf_renderer() == NvfRenderer::Legacy && matches!(material.alpha_mode, AlphaMode::Mask(_))
+            && !std::env::var("NVF_LEGACY_DEPTH").is_ok_and(|v| v == "e021")
+        {
+            key.insert(StandardMaterialKey::NVF_LEGACY_MASK);
+        }
+        if nvf_renderer() == NvfRenderer::Legacy && (material.unlit || key.contains(StandardMaterialKey::NVF_LEGACY_LIT_BLEND))
             && material.specular_transmission == 0.0 && material.diffuse_transmission == 0.0
             && material.depth_map.is_none() {
             key |= match material.alpha_mode {
@@ -1551,6 +1565,11 @@ impl Material for StandardMaterial {
         _layout: &MeshVertexBufferLayoutRef,
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.contains(StandardMaterialKey::NVF_LEGACY_MASK)
+            && descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"))
+        {
+            descriptor.vertex.shader_defs.push("NVF_LEGACY_MASK_CANDIDATE".into());
+        }
         if let Some(fragment) = descriptor.fragment.as_mut() {
             let shader_defs = &mut fragment.shader_defs;
             if key.bind_group_data.contains(StandardMaterialKey::NVF_LEGACY_CARD_UNTEXTURED) {
@@ -1560,7 +1579,7 @@ impl Material for StandardMaterial {
             if key.bind_group_data.contains(StandardMaterialKey::NVF_LEGACY_UNLIT_TRANSPARENT) {
                 shader_defs.push("NVF_LEGACY_UNLIT_CANDIDATE".into());
             }
-            if key.bind_group_data.contains(StandardMaterialKey::NVF_LEGACY_LIT_OPAQUE) {
+            if key.bind_group_data.intersects(StandardMaterialKey::NVF_LEGACY_LIT_OPAQUE | StandardMaterialKey::NVF_LEGACY_LIT_BLEND) {
                 shader_defs.push("NVF_LEGACY_LIT_CANDIDATE".into());
                 if key.bind_group_data.contains(StandardMaterialKey::NVF_LEGACY_LIT_NO_SPECULAR) {
                     shader_defs.push("NVF_LEGACY_NO_SPECULAR_CANDIDATE".into());

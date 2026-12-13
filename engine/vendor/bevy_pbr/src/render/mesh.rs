@@ -402,7 +402,7 @@ pub fn check_views_need_specialization(
     legacy_lights: (
         Option<Res<bevy_light::GlobalAmbientLight>>,
         Query<&RenderLayers, With<ExtractedRectLight>>,
-        Query<(Option<&bevy_light::AmbientLight>, Option<&RenderLayers>)>,
+        Query<(Option<&bevy_light::AmbientLight>, Option<&RenderLayers>, Option<&bevy_core_pipeline::prepass::NvfLegacyView>)>,
     ),
 ) {
     seen_views.clear();
@@ -565,10 +565,11 @@ pub fn check_views_need_specialization(
             view_key |= MeshPipelineKey::VIEW_TRANSMISSION_TEXTURE;
             view_key |= transmission.quality.pipeline_key();
         }
-        // Match prepare_lights' per-camera ambient override. Only world display
-        // lighting has the negative alpha marker. Mini-game and physical views
-        // keep the reference shader. No generic fallback in the new shader.
-        let (ambient, layers) = overrides.get(view_entity).unwrap_or_default();
+        use bevy_core_pipeline::prepass::NvfLegacyView;
+        let (ambient, layers, role) = overrides.get(view_entity).unwrap_or_default();
+        if role == Some(&NvfLegacyView::LateReflection) {
+            view_key |= MeshPipelineKey::NVF_LEGACY_LATE_DEPTH;
+        }
         let layers = layers.unwrap_or_default();
         let legacy_punctual = legacy_enabled
             && !rectangles.iter().any(|l| l.intersects(layers));
@@ -576,15 +577,21 @@ pub fn check_views_need_specialization(
             .map(|a| (a.color, a.brightness))
             .or_else(|| global_ambient.as_deref().map(|a| (a.color, a.brightness)))
             .is_some_and(|(color, brightness)| bevy_color::LinearRgba::from(color).alpha * brightness < 0.0);
-        if legacy_punctual && world_display && !has_atmosphere && !has_irradiance_volumes
+        let linear_rig = role == Some(&NvfLegacyView::LinearRig) && !world_display
+            && ambient.is_some() && !has_environment_maps && !depth_prepass
+            && !distance_fog && !ssao && !has_contact_shadows && !nvf_ambient_occlusion;
+        if legacy_punctual && (world_display || linear_rig) && !has_atmosphere && !has_irradiance_volumes
             && !has_ssr && !deferred_prepass {
             view_key |= MeshPipelineKey::NVF_LEGACY_WORLD_LIT;
+            if linear_rig {
+                view_key |= MeshPipelineKey::NVF_LEGACY_LINEAR_RIG;
+            }
         }
         if legacy_trace {
             let previous = view_key_cache.get(&view.retained_view_entity).map(|k| k.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT));
             let selected = view_key.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT);
             if previous != Some(selected) {
-                tracing::info!("LR-005 view family changed {:?} previous={previous:?} selected={selected} display={world_display} rectangular={rect} atmosphere={has_atmosphere} irradiance={has_irradiance_volumes} ssr={has_ssr} deferred={deferred_prepass}", view.retained_view_entity, rect = !legacy_punctual);
+                tracing::info!("LR-005 view family changed {:?} previous={previous:?} selected={selected} display={world_display} linear_rig={linear_rig} rectangular={rect} atmosphere={has_atmosphere} irradiance={has_irradiance_volumes} ssr={has_ssr} deferred={deferred_prepass}", view.retained_view_entity, rect = !legacy_punctual);
             }
         }
         if !view_key_cache
@@ -3248,6 +3255,8 @@ bitflags::bitflags! {
         // Keep existing bitfields stable. 55 is above the 53 low bits and below
         // BaseMeshPipelineKey's top six bits. Checked below against both masks.
         const NVF_LEGACY_WORLD_LIT              = 1 << 55;
+        const NVF_LEGACY_LATE_DEPTH             = 1 << 56;
+        const NVF_LEGACY_LINEAR_RIG             = 1 << 57;
 
         const ALL_PREPASS_BITS                  = Self::DEPTH_PREPASS.bits()
                                                 | Self::NORMAL_PREPASS.bits()
@@ -3433,7 +3442,9 @@ const_assert_eq!(
 );
 
 const_assert_eq!(
-    MeshPipelineKey::NVF_LEGACY_WORLD_LIT.bits() & MeshPipelineKey::ALL_RESERVED_BITS.bits(), 0
+    (MeshPipelineKey::NVF_LEGACY_WORLD_LIT.bits() | MeshPipelineKey::NVF_LEGACY_LATE_DEPTH.bits()
+        | MeshPipelineKey::NVF_LEGACY_LINEAR_RIG.bits())
+        & (MeshPipelineKey::ALL_RESERVED_BITS.bits() | BaseMeshPipelineKey::all().bits()), 0
 );
 
 // Ensure that the bits of `BaseMeshPipelineKey` don't overlap with the bits of `MeshPipelineKey`
