@@ -24,7 +24,7 @@ pub(super) struct DisplayBlendCache {
     sample: u32,
 }
 
-fn has(f: &FragmentState, def: &str) -> bool {
+fn has(f: &FragmentState, def: &'static str) -> bool {
     f.shader_defs.contains(&ShaderDefVal::from(def))
 }
 
@@ -181,7 +181,8 @@ pub(super) fn render(
             });
             // Bound optional per-run timestamp/statistics usage. Total GPU span
             // above always includes every draw and both conversions.
-            let span = if runs <= 8 { diagnostics } else { None }.pass_span(&mut pass, if hardware { "legacy_display_hardware" } else { "legacy_display_reference" });
+            let run_diagnostics = if runs <= 8 { diagnostics } else { None };
+            let span = run_diagnostics.pass_span(&mut pass, if hardware { "legacy_display_hardware" } else { "legacy_display_reference" });
             for &(index, _, id) in &draws[start..end] {
                 let (_, item) = phase.items.get_index(index).unwrap();
                 // Only the pipeline changes. Never mutate the phase's sort or
