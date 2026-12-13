@@ -1887,7 +1887,10 @@ mod tests {
             (NifSurfaceKey { skin: true, ..key }, true, true, false, false),
             (NifSurfaceKey { refract: true, ..key }, true, true, false, false),
         ] {
-            let mut d = if prepass { prepass_pipeline(1) } else { main_pipeline(1, None) };
+            // Exercise a prepass with a fragment (alpha-tested depth), not a depth-only
+            // descriptor whose fragment is absent.
+            let mut d = main_pipeline(1, None);
+            if prepass { d.vertex.shader_defs.push("PREPASS_PIPELINE".into()); }
             let f = d.fragment.as_mut().unwrap();
             f.shader_defs.extend([reflect.clone(), metal.clone(), mask.clone()]);
             if marked { f.shader_defs.push(candidate.clone()); }
