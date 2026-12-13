@@ -227,6 +227,12 @@ pub struct Playing<C> {
     file: Option<String>,
 }
 
+impl<C> Playing<C> {
+    pub(crate) fn file(&self) -> Option<&str> {
+        self.file.as_deref()
+    }
+}
+
 /// The idles of one rig: the one playing and, while that fades in, the one before it.
 pub struct IdleSlot<C> {
     pub cur: Option<Playing<C>>,

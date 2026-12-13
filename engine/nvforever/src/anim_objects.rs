@@ -181,6 +181,91 @@ fn attach_model(
     Some((root, nodes, bone_name))
 }
 
+/// A single, source-qualified ANIO prefetch for the new-game reflectron. Match
+/// actual loaded records rather than hard-coding a FormID or an archive path.
+fn reflectron_candidate(objects: &AnimObjects) -> Option<(u32, String)> {
+    let mut matches = objects.by_idle.iter().flat_map(|(&idle, entries)| {
+        entries.iter().filter_map(move |(edid, model)| {
+            let name = model.rsplit(['\\', '/']).next().unwrap_or(model);
+            (edid.eq_ignore_ascii_case("NVPropReflectron") || name.eq_ignore_ascii_case("nvpropreflectron.nif"))
+                .then(|| (idle, model.clone()))
+        })
+    });
+    let candidate = matches.next()?;
+    // Multiple competing records (e.g. mods): do not guess which one the quest uses.
+    matches.next().is_none().then_some(candidate)
+}
+
+#[derive(Default)]
+struct ReflectronWarmup {
+    started: bool,
+    done: bool,
+    candidate: Option<(u32, String, String)>,
+    prepared: Option<Arc<nvf_assets::model::PreparedModel>>,
+    deadline: Option<f64>,
+}
+
+/// Prepare the KF, then the exact model on the existing worker pool. Submit only
+/// rigid shapes' real main-pass keys when the actual gameplay view is active.
+/// No dummy render, no animation/quest change and no work on the Modern path.
+pub fn prewarm_reflectron(
+    objects: Res<AnimObjects>,
+    world: Res<WorldData>,
+    new_game: Option<Res<nvf_play::script::NewGame>>,
+    menu: Option<Res<nvf_play::main_menu::MainMenu>>,
+    intro: Option<Res<nvf_play::intro::Intro>>,
+    script: Option<Res<nvf_play::script::ScriptState>>,
+    real: Res<Time<Real>>,
+    cameras: Query<Entity, With<nvf_play::PlayerCamera>>,
+    mut parts: ResMut<nvf_assets::actor::ActorParts>,
+    mut models: ModelCtx,
+    mut request: ResMut<bevy::pbr::NvfLegacyMaterialPrewarm>,
+    mut state: Local<ReflectronWarmup>,
+) {
+    if bevy::pbr::nvf_renderer() != bevy::pbr::NvfRenderer::Legacy || state.done {
+        return;
+    }
+    let menu_open = menu.as_deref().is_some_and(|m| m.open);
+    let film = intro.as_deref().is_some_and(|i| i.new_game_pending() || (i.is_playing() && !i.playing_script_film()));
+    if !state.started {
+        if new_game.is_none() || !(menu_open || film) { return; }
+        state.started = true;
+        state.candidate = reflectron_candidate(&objects).and_then(|(idle, model)| {
+            let (pi, rec) = fnv_world::fields::winner(world.lo, idle)?;
+            let fields = fnv_world::fields::Fields::new(rec, pi, world.schema).ok()?;
+            let kf = fnv_actor::idle::meshes_path(&fields.string(b"MODL")?);
+            kf.to_ascii_lowercase().ends_with(".kf").then_some((idle, model, kf))
+        });
+    }
+    let now = real.elapsed_secs_f64();
+    if !menu_open && !film && state.deadline.is_none() { state.deadline = Some(now + 120.0); }
+    if new_game.is_none() || script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.restored_from_save)
+        || state.deadline.is_some_and(|deadline| now >= deadline)
+        || state.candidate.is_none()
+    {
+        request.pairs.clear();
+        request.view = None;
+        state.prepared = None;
+        state.done = true;
+        return;
+    }
+    if state.prepared.is_none() {
+        let (idle, model, kf) = state.candidate.as_ref().unwrap();
+        let mut ctx = nvf_assets::actor::ActorCtx { cache: &mut parts, models: &mut models };
+        if !ctx.clip_ready(kf) { return; }
+        let Some(clip) = ctx.clip(kf) else { state.done = true; return };
+        let Some(result) = ctx.models.prefetch_idle_model(model, *idle, kf, clip) else { return };
+        let Some(prepared) = result else { state.done = true; return };
+        let Some(rig) = &prepared.rig else { state.done = true; return };
+        request.pairs = rig.shapes.iter().filter(|s| s.skin.is_none() && s.morph.is_none())
+            .take(bevy::pbr::NvfLegacyMaterialPrewarm::MAX_PAIRS)
+            .map(|s| (s.mesh.id(), s.material.id().untyped())).collect();
+        state.prepared = Some(prepared);
+    }
+    let view = cameras.single().ok().map(Into::into);
+    if request.view != view { request.view = view; }
+}
+
 /// [design, #2685] Attach full model hierarchies and synchronize to the idle clock.
 #[allow(clippy::too_many_arguments)]
 pub fn hold(
@@ -216,7 +301,8 @@ pub fn hold(
         let mut entities = Vec::new();
         for (edid, model) in objects.by_idle[&idle].clone() {
             let clip = &p.clip.clip;
-            let Some(prepared) = models.model_for_idle(&model, idle, clip) else {
+            let source = if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy { p.file() } else { None };
+            let Some(prepared) = models.model_for_idle_source(&model, idle, clip, source) else {
                 objects.stats.failed += 1;
                 continue;
             };
@@ -273,7 +359,8 @@ pub fn hold(
         };
         for (edid, model) in objects.by_idle[&idle].clone() {
             let clip = &p.clip;
-            let Some(prepared) = models.model_for_idle(&model, idle, clip) else {
+            let source = if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy { p.file() } else { None };
+            let Some(prepared) = models.model_for_idle_source(&model, idle, clip, source) else {
                 objects.stats.failed += 1;
                 continue;
             };

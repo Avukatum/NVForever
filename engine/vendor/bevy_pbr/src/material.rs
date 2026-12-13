@@ -378,6 +378,8 @@ pub struct MaterialsPlugin {
 impl Plugin for MaterialsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((PrepassPipelinePlugin, PrepassPlugin::new(self.debug_flags)));
+        app.init_resource::<NvfLegacyMaterialPrewarm>()
+            .add_plugins(bevy_render::extract_resource::ExtractResourcePlugin::<NvfLegacyMaterialPrewarm>::default());
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app
                 .init_gpu_resource::<SpecializedMaterialPipelineCache>()
@@ -410,6 +412,9 @@ impl Plugin for MaterialsPlugin {
                             .after(prepare_assets::<RenderMesh>)
                             .after(collect_meshes_for_gpu_building)
                             .after(set_mesh_motion_vector_flags),
+                        nvf_prewarm_materials
+                            .in_set(RenderSystems::Specialize)
+                            .after(specialize_material_meshes),
                         queue_material_meshes.in_set(RenderSystems::QueueMeshes),
                     ),
                 )
@@ -1337,6 +1342,76 @@ pub fn check_entities_needing_specialization<M>(
     }
     for entity in stale {
         index.remove(entity);
+    }
+}
+
+/// A small, explicit list of rigid mesh/material pairs to specialize for the real
+/// gameplay view. No entities, visibility changes, render-phase entries or draws.
+#[derive(Resource, Clone, Default, ExtractResource)]
+pub struct NvfLegacyMaterialPrewarm {
+    pub view: Option<MainEntity>,
+    pub pairs: Vec<(AssetId<Mesh>, UntypedAssetId)>,
+}
+
+impl NvfLegacyMaterialPrewarm {
+    pub const MAX_PAIRS: usize = 8;
+}
+
+#[derive(SystemParam)]
+struct NvfPrewarmParams<'w, 's> {
+    request: Option<Res<'w, NvfLegacyMaterialPrewarm>>,
+    meshes: Res<'w, RenderAssets<RenderMesh>>,
+    materials: Res<'w, ErasedRenderAssets<PreparedMaterial>>,
+    views: Query<'w, 's, &'static ExtractedView>,
+    view_keys: Res<'w, ViewKeyCache>,
+}
+
+/// Use the very same main-pass specializer and cache as the ordinary draw. Restrict
+/// requests to one actual view and rigid, non-lightmapped, non-dithered meshes supplied
+/// by the caller. Missing assets/view are retried; no GPU wait and no fabricated view.
+fn nvf_prewarm_materials(
+    world: &mut World,
+    state: &mut SystemState<NvfPrewarmParams>,
+    mut seen: Local<HashSet<(AssetId<Mesh>, UntypedAssetId, MeshPipelineKey)>>,
+) {
+    let mut work = Vec::new();
+    {
+        let NvfPrewarmParams { request, meshes, materials, views, view_keys } =
+            state.get_mut(world).unwrap();
+        let Some(request) = request else { return };
+        if request.pairs.is_empty() || request.view.is_none() {
+            seen.clear();
+            return;
+        }
+        for view in &views {
+            if Some(view.retained_view_entity.main_entity) != request.view
+                || view.retained_view_entity.auxiliary_entity.is_some()
+            {
+                continue;
+            }
+            let Some(view_key) = view_keys.get(&view.retained_view_entity) else { continue };
+            for &(mesh_id, material_id) in request.pairs.iter().take(NvfLegacyMaterialPrewarm::MAX_PAIRS) {
+                let (Some(mesh), Some(material)) = (meshes.get(mesh_id), materials.get(material_id)) else { continue };
+                let mut bits: MeshPipelineKey = material.properties.mesh_pipeline_key_bits.downcast();
+                bits.insert(alpha_mode_pipeline_key(material.properties.alpha_mode, &Msaa::from_samples(view_key.msaa_samples())));
+                let mesh_key = *view_key | MeshPipelineKey::from_bits_retain(mesh.key_bits.bits()) | bits;
+                // Bound bookkeeping even if a mod changes view keys repeatedly.
+                if seen.len() >= 32 || !seen.insert((mesh_id, material_id, mesh_key)) { continue; }
+                let key = ErasedMaterialPipelineKey {
+                    type_id: material_id.type_id(),
+                    mesh_key: ErasedMeshPipelineKey::new(mesh_key),
+                    material_key: material.properties.material_key.clone(),
+                };
+                work.push((key, mesh.layout.clone(), material.properties.clone()));
+            }
+        }
+    }
+    for (key, layout, properties) in work {
+        if let Some(specialize) = properties.base_specialize {
+            if let Err(err) = specialize(world, key, &layout, &properties) {
+                error!("Legacy material prewarm: {err}");
+            }
+        }
     }
 }
 
