@@ -608,6 +608,9 @@ pub(crate) fn rtgi_volume_opt_out(descriptor: &mut RenderPipelineDescriptor) {
 #[cfg_attr(not(any(target_os = "macos", target_os = "ios")), bindless(limit(512), index_table(range(50..57), binding(100))))]
 #[bind_group_data(NifSurfaceKey)]
 pub struct NifSurface {
+    /// Original gloss exponent, lobe normalization and matching base roughness.
+    /// CPU-side; packed in the unused soft.yzw lanes only for Legacy.
+    pub legacy_lobe: Vec3,
     /// Start angle, stop angle (cosines), start opacity, stop opacity; constant opacity 1
     /// when the shape has no falloff ([`Falloff::NONE`]).
     pub falloff: Vec4,
@@ -830,9 +833,32 @@ pub struct NifSurfaceUniform {
 /// to 0.156) drew a plain lens-like dome over the flames (owner, 2026-10-25).
 pub const REFRACTION_SCREEN: f32 = 0.1;
 
+impl NifSurface {
+    /// Preserve the source exponent instead of reconstructing it from PBR roughness.
+    /// The reference roughness lets the shader reject stale or modified parameters.
+    pub fn set_legacy_gloss(&mut self, gloss: f32) {
+        if !gloss.is_finite() {
+            self.legacy_lobe = Vec3::ZERO;
+            return;
+        }
+        let exponent = gloss.clamp(0.0, 512.0);
+        self.legacy_lobe = Vec3::new(exponent.max(0.0001),
+            (exponent + 2.0) / (8.0 * std::f32::consts::PI),
+            crate::nif_spawn::gloss_roughness(gloss));
+    }
+
+    fn gpu_soft(&self, legacy: bool) -> Vec4 {
+        if legacy {
+            Vec4::new(self.soft.x, self.legacy_lobe.x, self.legacy_lobe.y, self.legacy_lobe.z)
+        } else {
+            self.soft
+        }
+    }
+}
+
 impl From<&NifSurface> for NifSurfaceUniform {
     fn from(s: &NifSurface) -> Self {
-        NifSurfaceUniform { falloff: s.falloff, alpha_cut: s.alpha_cut, add_whole: s.add_whole, refraction: s.refraction * REFRACTION_SCREEN, fire_period: s.fire_period, emissive_rule: s.emissive_rule, holes: s.holes, holes_edge: s.holes_edge, soft: s.soft, pipboy_a: s.pipboy_a, pipboy_b: s.pipboy_b, terrain: Vec4::new(if crate::terrain_sampling::repeat_valid(s.terrain_repeat) { s.terrain_repeat } else { 0.0 }, s.metal_gain, s.outfit_kind, if s.skin_body { 1.0 } else { 0.0 }), env: s.env, env_how: s.env_how }
+        NifSurfaceUniform { falloff: s.falloff, alpha_cut: s.alpha_cut, add_whole: s.add_whole, refraction: s.refraction * REFRACTION_SCREEN, fire_period: s.fire_period, emissive_rule: s.emissive_rule, holes: s.holes, holes_edge: s.holes_edge, soft: s.gpu_soft(bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy), pipboy_a: s.pipboy_a, pipboy_b: s.pipboy_b, terrain: Vec4::new(if crate::terrain_sampling::repeat_valid(s.terrain_repeat) { s.terrain_repeat } else { 0.0 }, s.metal_gain, s.outfit_kind, if s.skin_body { 1.0 } else { 0.0 }), env: s.env, env_how: s.env_how }
     }
 }
 
@@ -879,6 +905,7 @@ pub const NO_HOLES: Vec4 = Vec4::new(-1.0, 0.0, 0.0, 0.0);
 impl Default for NifSurface {
     fn default() -> Self {
         NifSurface {
+            legacy_lobe: Vec3::ZERO,
             falloff: Falloff::NONE.params,
             alpha_cut: 0.0,
             add_whole: 0.0,
@@ -1775,6 +1802,26 @@ fn see_through_casts_no_shadow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_lobe_packs_without_changing_soft_distance_or_modern_uniform() {
+        let mut surface = NifSurface { soft: Vec4::new(160.0, 0.0, 0.0, 0.0), ..default() };
+        assert_eq!(surface.gpu_soft(true), surface.soft);
+        for gloss in [-5.0, 0.0, 10.0, 67.0, 320.0, 512.0, 1000.0] {
+            surface.set_legacy_gloss(gloss);
+            let packed = surface.gpu_soft(true);
+            let r = crate::nif_spawn::gloss_roughness(gloss);
+            let r2 = r * r;
+            let old = (2.0 / (r2 * r2).max(1e-5) - 2.0).clamp(0.0, 512.0);
+            assert!((packed.y - old.max(0.0001)).abs() < 0.001);
+            assert!((packed.z - (old + 2.0) / (8.0 * std::f32::consts::PI)).abs() < 0.0001);
+            assert_eq!(packed.w, r);
+            assert_eq!(packed.x, surface.soft.x);
+            assert_eq!(surface.gpu_soft(false), surface.soft);
+        }
+        surface.set_legacy_gloss(f32::NAN);
+        assert_eq!(surface.legacy_lobe, Vec3::ZERO);
+    }
 
     #[test]
     fn lr001_renderer_classifies_actual_base_transparency() {

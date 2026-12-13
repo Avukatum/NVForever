@@ -1684,6 +1684,7 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
         ..default()
     };
     let mut material = nif_material(material);
+    material.extension.set_legacy_gloss(gloss);
     if !bind_glow && props.actor_clip_target {
         material.extension.actor_clip_glow_path = props.glow.as_deref().map(std::sync::Arc::from);
     }

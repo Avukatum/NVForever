@@ -326,6 +326,7 @@ fn set_material(m: &mut NifMaterial, v: &[f32; 9], changed: usize) {
     nvf_assets::authored::set_legacy_specular_tint(m, Color::linear_rgb(v[0], v[1], v[2]), changed < 3);
     m.base.emissive = LinearRgba::rgb(v[3] * v[8], v[4] * v[8], v[5] * v[8]);
     nvf_assets::authored::set_legacy_roughness(m, nvf_assets::nif_spawn::gloss_roughness(v[6]));
+    m.extension.set_legacy_gloss(v[6]);
     m.base.base_color.set_alpha(v[7].clamp(0.0, 1.0));
 }
 

@@ -17,7 +17,12 @@ struct LightPair {
     diffuse: vec3<f32>,
 }
 
-fn prepare_lit(normal: vec3<f32>, eye_direction: vec3<f32>, strength: vec3<f32>, r: f32, exposure: f32) -> LitInput {
+fn prepare_lit(normal: vec3<f32>, eye_direction: vec3<f32>, strength: vec3<f32>, r: f32, exposure: f32, lobe: vec3<f32>) -> LitInput {
+    // Only use the CPU's source exponent if the actual effective roughness agrees.
+    // Procedural materials, texture overrides and script paths not carrying it fall back.
+    if lobe.y > 0.0 && r == lobe.z {
+        return LitInput(normal, eye_direction, strength, lobe.x, lobe.y, exposure / LEGACY_PI);
+    }
     let r2 = r * r;
     let exponent = clamp(2.0 / max(r2 * r2, 1e-5) - 2.0, 0.0, 512.0);
     return LitInput(normal, eye_direction, strength, max(exponent, 0.0001), (exponent + 2.0) / (8.0 * LEGACY_PI), exposure / LEGACY_PI);

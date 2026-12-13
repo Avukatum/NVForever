@@ -95,6 +95,9 @@ fn standard_material_new() -> StandardMaterial {
 
 struct PbrInput {
     material: StandardMaterial,
+    // Temporary adapter to the compact Legacy kernel; not present in Modern.
+    @if(NVF_LEGACY_CLASSIC_LIGHT)
+    nvf_legacy_lobe: vec3<f32>,
     /// Note: this gets monochromized upon deferred PbrInput reconstruction.
     diffuse_occlusion: vec3<f32>,
     /// Note: this is 1.0 (entirely unoccluded) when SSAO and SSR are off.
@@ -144,6 +147,8 @@ fn pbr_input_new() -> PbrInput {
     var pbr_input: PbrInput;
 
     pbr_input.material = standard_material_new();
+    @if(NVF_LEGACY_CLASSIC_LIGHT)
+    pbr_input.nvf_legacy_lobe = vec3(0.0);
     pbr_input.diffuse_occlusion = vec3<f32>(1.0);
     // If SSAO is enabled, then this gets overwritten with proper specular occlusion. If its not, then we get specular environment map unoccluded (we have no data with which to occlude it with).
     pbr_input.specular_occlusion = 1.0;
