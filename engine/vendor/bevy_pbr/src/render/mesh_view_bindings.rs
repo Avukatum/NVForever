@@ -430,6 +430,7 @@ fn layout_entries(
         irradiance_volume_entries,
         clustered_decal_entries,
         is_oit_supported,
+        legacy_rgb,
     }: &MeshPipelineViewLayoutParams,
 ) -> [Vec<BindGroupLayoutEntry>; 2] {
     let mut entries = DynamicBindGroupLayoutEntries::new_with_indices(
@@ -743,6 +744,13 @@ fn layout_entries(
         ));
     }
 
+    if legacy_rgb {
+        let size = match clustered_forward_buffer_binding_type {
+            BufferBindingType::Uniform => 16 * crate::cluster::MAX_UNIFORM_BUFFER_CLUSTERABLE_OBJECTS as u64,
+            BufferBindingType::Storage { .. } => 16,
+        };
+        entries = entries.extend_with_indices(((53, buffer_layout(clustered_forward_buffer_binding_type, false, NonZero::new(size))),));
+    }
     [entries.to_vec(), binding_array_entries.to_vec()]
 }
 
@@ -755,6 +763,7 @@ struct MeshPipelineViewLayoutParams {
     irradiance_volume_entries: [BindGroupLayoutEntryBuilder; 2],
     clustered_decal_entries: Option<[BindGroupLayoutEntryBuilder; 3]>,
     is_oit_supported: bool,
+    legacy_rgb: bool,
 }
 
 /// Stores the view layouts entries for creating bind group layouts of pipeline keys.
@@ -777,6 +786,7 @@ pub fn init_mesh_pipeline_view_layouts(
         params: Arc::new(MeshPipelineViewLayoutParams {
             clustered_forward_buffer_binding_type,
             visibility_ranges_buffer_binding_type,
+            legacy_rgb: crate::cluster::legacy_rgb_binding_enabled(&render_device, clustered_forward_buffer_binding_type),
             environment_map_entries: environment_map::get_bind_group_layout_entries(
                 &render_device,
                 &render_adapter,
@@ -801,6 +811,8 @@ pub fn init_mesh_pipeline_view_layouts(
 }
 
 impl MeshPipelineViewLayouts {
+    pub(crate) fn legacy_rgb(&self) -> bool { self.params.legacy_rgb }
+
     /// Get view bind group layout for the given key.
     pub fn get_view_layout(&self, layout_key: MeshPipelineViewLayoutKey) -> MeshPipelineViewLayout {
         let mut entries = layout_entries(layout_key, &self.params);
@@ -1311,6 +1323,11 @@ pub fn prepare_mesh_view_bind_groups(
                 ));
             }
 
+            if mesh_pipeline.view_layouts.legacy_rgb() {
+                let rgb = global_clusterable_object_meta.gpu_clustered_lights.legacy_rgb_binding()
+                    .expect("Legacy RGB buffer prepared with clustered lights");
+                entries = entries.extend_with_indices(((53, rgb),));
+            }
             let layout = mesh_pipeline.get_view_layout(layout_key);
             commands.entity(entity).insert((MeshViewBindGroup {
                 main_offsets: offsets,

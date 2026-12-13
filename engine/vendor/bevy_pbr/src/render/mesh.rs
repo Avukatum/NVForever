@@ -3733,6 +3733,10 @@ impl SpecializedMeshPipeline for MeshPipeline {
         #[cfg(all(feature = "webgl", target_arch = "wasm32", not(feature = "webgpu")))]
         shader_defs.push("WEBGL2".into());
 
+        if self.view_layouts.legacy_rgb() {
+            shader_defs.push("NVF_LEGACY_CPU_LIGHT_RGB".into());
+        }
+
         if self.legacy_gl_pcf {
             shader_defs.push("LEGACY_GL_PCF".into());
         } else {

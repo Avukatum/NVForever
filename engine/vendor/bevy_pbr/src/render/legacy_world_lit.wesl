@@ -13,6 +13,11 @@ import package::render::pbr_lighting::cubemap_uv;
 
 const PI: f32 = 3.14159265;
 
+@if(NVF_LEGACY_CPU_LIGHT_RGB && !NVF_LEGACY_NO_SPECULAR && AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_3)
+@group(0) @binding(53) var<storage> legacy_rgb: array<vec4<f32>>;
+@if(NVF_LEGACY_CPU_LIGHT_RGB && !NVF_LEGACY_NO_SPECULAR && !AVAILABLE_STORAGE_BUFFER_BINDINGS__GE_3)
+@group(0) @binding(53) var<uniform> legacy_rgb: array<vec4<f32>, 204u>;
+
 // The original LIGH has a reach, not a physical emitter radius. Preserve the
 // optional Bevy finite-emitter highlight without selecting PBR for the camera.
 // No effect on the ordinary punctual path or on the existing shadow radius.
@@ -101,7 +106,7 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
         norm = (n + 2.0) / (8.0 * PI);
     }
     // Factor the view-dependent part of the display-to-highlight transform out of both loops.
-    @if(!NVF_LEGACY_NO_SPECULAR) let spec_strength = strength * (norm * exposure * pow(max(scale, 1e-8), 1.2));
+    @if(!NVF_LEGACY_NO_SPECULAR) let spec_strength = strength * (norm * vb::lights.legacy_specular_scale);
     let view_z = dot(vec4(vb::view.view_from_world[0].z, vb::view.view_from_world[1].z,
         vb::view.view_from_world[2].z, vb::view.view_from_world[3].z), s.position);
     let cluster = clusters::view_fragment_cluster_index(s.fragment, view_z, s.orthographic);
@@ -170,8 +175,9 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
             @else let projected = 1.0;
             @if(NVF_AMBIENT_OCCLUSION) let spec_visibility = mix(spec_ao, shadowed_spec_ao, fade);
             @else let spec_visibility = 1.0;
-            highlight += pow(max(colour, vec3(0.0)), vec3(2.2))
-                * (pow(nh, gloss) * weight * shadow * spec_visibility * projected);
+            @if(NVF_LEGACY_CPU_LIGHT_RGB) let spec_rgb = legacy_rgb[id].rgb;
+            @else let spec_rgb = pow(max(colour, vec3(0.0)), vec3(2.2));
+            highlight += spec_rgb * (pow(nh, gloss) * weight * shadow * spec_visibility * projected);
         }
     }
 
@@ -205,7 +211,7 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
             @else let projected = 1.0;
             let h = L + s.eye;
             let nh = saturate(dot(s.normal, h) * inverseSqrt(max(dot(h,h), 1e-8)));
-            highlight += pow(max(colour, vec3(0.0)), vec3(2.2)) * (pow(nh, gloss) * ndotl * shadow * projected);
+            highlight += vb::lights.legacy_directional_rgb[i].rgb * (pow(nh, gloss) * ndotl * shadow * projected);
         }
     }
     var ambient = vb::lights.ambient_color.rgb * exposure * s.occlusion;

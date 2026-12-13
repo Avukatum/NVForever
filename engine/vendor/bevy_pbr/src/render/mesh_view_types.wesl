@@ -85,6 +85,8 @@ struct Lights {
     ambient_light_flags: u32,
     n_rect_lights: u32,
     rect_lights: array<RectLight, u32(constants::MAX_RECT_LIGHTS)>,
+    legacy_directional_rgb: array<vec4<f32>, u32(constants::MAX_DIRECTIONAL_LIGHTS)>,
+    legacy_specular_scale: f32,
 };
 
 const AMBIENT_LIGHT_FLAGS_AFFECTS_LIGHTMAPPED_MESHES_BIT: u32           = 1u << 0u;

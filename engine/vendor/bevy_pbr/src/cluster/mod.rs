@@ -161,6 +161,7 @@ pub struct GlobalClusterableObjectMeta {
 pub struct GpuClusteredLights {
     data: RawBufferVec<GpuClusteredLight>,
     is_storage_buffer: bool,
+    legacy_rgb: Option<RawBufferVec<Vec4>>,
 }
 
 #[derive(Component)]
@@ -259,9 +260,13 @@ pub fn init_global_clusterable_object_meta(
     mut commands: Commands,
     render_device: Res<RenderDevice>,
 ) {
-    commands.insert_resource(GlobalClusterableObjectMeta::new(
-        render_device.get_supported_read_only_binding_type(CLUSTERED_FORWARD_STORAGE_BUFFER_COUNT),
-    ));
+    let binding_type = render_device.get_supported_read_only_binding_type(CLUSTERED_FORWARD_STORAGE_BUFFER_COUNT);
+    let mut meta = GlobalClusterableObjectMeta::new(binding_type);
+    if legacy_rgb_binding_enabled(&render_device, binding_type) {
+        let usage = if matches!(binding_type, BufferBindingType::Uniform) { BufferUsages::UNIFORM } else { BufferUsages::STORAGE };
+        meta.gpu_clustered_lights.legacy_rgb = Some(RawBufferVec::new(usage));
+    }
+    commands.insert_resource(meta);
 }
 
 impl GlobalClusterableObjectMeta {
@@ -271,6 +276,23 @@ impl GlobalClusterableObjectMeta {
             entity_to_index: EntityHashMap::default(),
         }
     }
+}
+
+// Keep an extra binding only on devices with headroom. The old 16 KiB
+// uniform and all shadow/cluster indices remain unchanged. Other devices use
+// the same standalone shader with its original RGB arithmetic.
+pub(crate) fn legacy_rgb_binding_enabled(device: &RenderDevice, ty: BufferBindingType) -> bool {
+    if crate::nvf_renderer() != crate::NvfRenderer::Legacy
+        || std::env::var("NVF_LEGACY_CLASSIC_LIGHT").is_ok_and(|v| v == "0") { return false; }
+    let limits = device.limits();
+    match ty {
+        BufferBindingType::Uniform => limits.max_uniform_buffers_per_shader_stage >= 12,
+        BufferBindingType::Storage { .. } => limits.max_storage_buffers_per_shader_stage >= 8,
+    }
+}
+
+pub(crate) fn legacy_highlight_rgb(c: Vec4) -> Vec4 {
+    Vec4::new(c.x.max(0.0).powf(2.2), c.y.max(0.0).powf(2.2), c.z.max(0.0).powf(2.2), 0.0)
 }
 
 impl GpuClusteredLights {
@@ -285,6 +307,7 @@ impl GpuClusteredLights {
         GpuClusteredLights {
             data: RawBufferVec::new(BufferUsages::UNIFORM),
             is_storage_buffer: false,
+            legacy_rgb: None,
         }
     }
 
@@ -292,11 +315,13 @@ impl GpuClusteredLights {
         GpuClusteredLights {
             data: RawBufferVec::new(BufferUsages::STORAGE),
             is_storage_buffer: true,
+            legacy_rgb: None,
         }
     }
 
     pub(crate) fn clear(&mut self) {
         self.data.clear();
+        if let Some(rgb) = &mut self.legacy_rgb { rgb.clear(); }
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -309,6 +334,9 @@ impl GpuClusteredLights {
 
     pub(crate) fn add(&mut self, light: GpuClusteredLight) {
         if self.is_storage_buffer || self.data.len() < MAX_UNIFORM_BUFFER_CLUSTERABLE_OBJECTS {
+            if let Some(rgb) = &mut self.legacy_rgb {
+                rgb.push(legacy_highlight_rgb(light.color_inverse_square_range));
+            }
             self.data.push(light);
         }
     }
@@ -329,6 +357,14 @@ impl GpuClusteredLights {
         }
 
         self.data.write_buffer(render_device, render_queue);
+        if let Some(rgb) = &mut self.legacy_rgb {
+            while rgb.len() < self.data.len() { rgb.push(Vec4::ZERO); }
+            rgb.write_buffer(render_device, render_queue);
+        }
+    }
+
+    pub(crate) fn legacy_rgb_binding(&self) -> Option<BindingResource<'_>> {
+        self.legacy_rgb.as_ref()?.binding()
     }
 
     pub fn binding(&self) -> Option<BindingResource<'_>> {

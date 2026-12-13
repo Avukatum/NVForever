@@ -232,6 +232,8 @@ pub struct GpuLights {
     // this is unused if we have access to storage buffers, in which case rect lights are clustered
     n_rect_lights: u32,
     rect_lights: [GpuRectLight; MAX_RECT_LIGHTS],
+    legacy_directional_rgb: [Vec4; MAX_DIRECTIONAL_LIGHTS],
+    legacy_specular_scale: f32,
 }
 
 // NOTE: When running bevy on Adreno GPU chipsets in WebGL, any value above 1 will result in a crash
@@ -1155,9 +1157,10 @@ pub fn prepare_lights(
         Query<&mut DirectionalLightViewEntities>,
     ),
     sorted_cameras: Res<SortedCameras>,
-    (gpu_preprocessing_support, decals): (
+    (gpu_preprocessing_support, decals, legacy_cameras): (
         Res<GpuPreprocessingSupport>,
         Option<Res<RenderClusteredDecals>>,
+        Query<&ExtractedCamera>,
     ),
     (existing_shadow_views, mut light_key_cache, mut specialized_shadow_material_pipeline_cache): (
         Query<&ShadowView>,
@@ -2626,6 +2629,14 @@ pub fn prepare_lights(
             ambient_light_flags: ambient_light_flags.bits(),
             n_rect_lights: 0,
             rect_lights: [GpuRectLight::default(); MAX_RECT_LIGHTS],
+            legacy_directional_rgb: if crate::nvf_renderer() == crate::NvfRenderer::Legacy {
+                core::array::from_fn(|i| crate::cluster::legacy_highlight_rgb(gpu_directional_lights[i].color))
+            } else { [Vec4::ZERO; MAX_DIRECTIONAL_LIGHTS] },
+            legacy_specular_scale: if crate::nvf_renderer() == crate::NvfRenderer::Legacy {
+                let exposure = legacy_cameras.get(entity).map(|c| c.exposure)
+                    .unwrap_or_else(|_| bevy_camera::Exposure::default().exposure());
+                exposure * (exposure / core::f32::consts::PI).max(1e-8).powf(1.2)
+            } else { 0.0 },
         };
 
         // directional lights
