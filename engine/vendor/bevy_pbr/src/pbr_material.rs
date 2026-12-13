@@ -1278,6 +1278,8 @@ bitflags! {
         // LR-001: the extension still decides whether this ordinary unlit
         // transparent base can take the Legacy path.
         const NVF_LEGACY_UNLIT_TRANSPARENT = 0x800000;
+        // Ordinary lit candidate; the extension still excludes special NIF paths.
+        const NVF_LEGACY_LIT_OPAQUE = 0x1000000;
         const DEPTH_BIAS               = 0xffffffff_00000000;
     }
 }
@@ -1309,6 +1311,14 @@ impl NvfRenderer {
             && material.specular_transmission == 0.0
         {
             StandardMaterialKey::NVF_LEGACY_UNLIT_TRANSPARENT
+        } else if self == Self::Legacy
+            && !material.unlit
+            && matches!(material.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_) | AlphaMode::AlphaToCoverage)
+            && material.diffuse_transmission == 0.0 && material.specular_transmission == 0.0
+            && material.clearcoat == 0.0 && material.anisotropy_strength == 0.0
+            && material.metallic == 0.0 && material.metallic_roughness_texture.is_none()
+        {
+            StandardMaterialKey::NVF_LEGACY_LIT_OPAQUE
         } else {
             StandardMaterialKey::empty()
         }
@@ -1521,6 +1531,9 @@ impl Material for StandardMaterial {
             // Candidate marker consumed by NifSurface; other shaders ignore it.
             if key.bind_group_data.contains(StandardMaterialKey::NVF_LEGACY_UNLIT_TRANSPARENT) {
                 shader_defs.push("NVF_LEGACY_UNLIT_CANDIDATE".into());
+            }
+            if key.bind_group_data.contains(StandardMaterialKey::NVF_LEGACY_LIT_OPAQUE) {
+                shader_defs.push("NVF_LEGACY_LIT_CANDIDATE".into());
             }
 
             for (flags, shader_def) in [

@@ -1081,6 +1081,30 @@ fn specialize_legacy_unlit(descriptor: &mut RenderPipelineDescriptor, surface: &
     }
 }
 
+/// LR-005: only the actual lit base key plus an ordinary NIF extension may
+/// select the classical lighting family. Consume the candidate even on fallback.
+fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPipelineKey, surface: &NifSurfaceKey, allowed: bool) -> bool {
+    let prepass = descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"));
+    let blend = mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS);
+    let Some(fragment) = descriptor.fragment.as_mut() else { return false };
+    let marker = ShaderDefVal::from("NVF_LEGACY_LIT_CANDIDATE");
+    let candidate = fragment.shader_defs.contains(&marker);
+    fragment.shader_defs.retain(|d| *d != marker);
+    if !allowed || !candidate || prepass
+        || !(blend == MeshPipelineKey::BLEND_OPAQUE || blend == MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE)
+        || surface.authored_lighting || surface.first_person || surface.shade_light || surface.facegen
+        || surface.skin || surface.eye || surface.hair || surface.outfit || surface.foliage || surface.decal
+        || surface.refract || surface.terrain_layer || surface.anti_tiling || surface.pipboy_screen || surface.add_linear
+    {
+        return false;
+    }
+    // Authored-set IBL is distinct from original NIF env mapping.
+    fragment.shader_defs.retain(|d| *d != ShaderDefVal::from(crate::reflection_cube::REFLECT_DEF)
+        && *d != ShaderDefVal::from(METAL_DEF));
+    fragment.shader_defs.push("NVF_LEGACY_CLASSIC_LIGHT".into());
+    true
+}
+
 fn report_legacy_surface_fade(selected: bool, soft: bool) {
     if bevy::pbr::nvf_renderer() != bevy::pbr::NvfRenderer::Legacy || !soft {
         return;
@@ -1260,28 +1284,14 @@ impl MaterialExtension for NifSurface {
                 REPORTED.call_once(|| info!("LR-005: NVF_LEGACY_SKIP_ZERO_LIGHT selected for ordinary opaque NIF main passes"));
             }
         }
-        // LR-005 stage 1: a distinct classical highlight family for ordinary lit
-        // NIF opaque/cutout geometry; retain shared material sampling and view ABI.
-        // Authored/advanced materials and all special paths remain on the existing shader.
-        if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
-            && !descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"))
-            && (blend == MeshPipelineKey::BLEND_OPAQUE || blend == MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE)
+        // LR-005: independent of global reflection/parallax-mask capability.
+        let classic_allowed = bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
             && !std::env::var("NVF_LEGACY_CLASSIC_LIGHT").is_ok_and(|v| v == "0")
-            && view_defs.is_empty() && physical_def.is_empty() && metallic_def.is_empty()
-            && !surface.authored_lighting
-            && !(surface.first_person || surface.shade_light || surface.facegen || surface.skin
-                || surface.eye || surface.hair || surface.outfit || surface.foliage || surface.decal
-                || surface.refract || surface.terrain_layer || surface.pipboy_screen || surface.add_linear)
-        {
-            if let Some(fragment) = descriptor.fragment.as_mut() {
-                // Reflection-cube IBL is for authored sets, not original NIF env maps.
-                // The original env bindings and parallax-mask rules remain untouched.
-                fragment.shader_defs.retain(|d| *d != ShaderDefVal::from(crate::reflection_cube::REFLECT_DEF)
-                    && *d != ShaderDefVal::from(METAL_DEF));
-                fragment.shader_defs.push("NVF_LEGACY_CLASSIC_LIGHT".into());
-                static REPORTED: std::sync::Once = std::sync::Once::new();
-                REPORTED.call_once(|| info!("LR-005: NVF_LEGACY_CLASSIC_LIGHT selected for ordinary opaque/cutout NIF; fragment_defs={:?}", fragment.shader_defs));
-            }
+            && view_defs.is_empty() && physical_def.is_empty() && metallic_def.is_empty();
+        if specialize_legacy_lit(descriptor, key.mesh_key, surface, classic_allowed) {
+            static REPORTED: std::sync::Once = std::sync::Once::new();
+            REPORTED.call_once(|| info!("LR-005: NVF_LEGACY_CLASSIC_LIGHT selected for ordinary opaque/cutout NIF; fragment_defs={:?}",
+                descriptor.fragment.as_ref().map(|f| &f.shader_defs)));
         }
         if skin_split_applies(crate::authored::screen_sss_enabled(), descriptor, key.mesh_key, &key.bind_group_data, view_defs.is_empty()) {
             if let Some(fragment) = descriptor.fragment.as_mut() {
@@ -1840,6 +1850,54 @@ mod tests {
         for alpha_mode in [AlphaMode::Opaque, AlphaMode::Mask(0.5), AlphaMode::Multiply] {
             let base = StandardMaterial { unlit: true, alpha_mode, ..default() };
             assert!(Renderer::Legacy.candidate_key(&base).is_empty());
+        }
+    }
+
+    #[test]
+    fn legacy_lit_uses_actual_base_key_and_preserves_special_fallbacks() {
+        use bevy::pbr::{NvfRenderer as Renderer, StandardMaterialKey as Key};
+        for alpha_mode in [AlphaMode::Opaque, AlphaMode::Mask(0.5), AlphaMode::AlphaToCoverage] {
+            let base = StandardMaterial { alpha_mode, metallic: 0.0, ..default() };
+            assert_eq!(Renderer::Legacy.candidate_key(&base).bits(), Key::NVF_LEGACY_LIT_OPAQUE.bits());
+            assert!(Renderer::Modern.candidate_key(&base).is_empty());
+            for other in [
+                StandardMaterial { unlit: true, ..base.clone() },
+                StandardMaterial { metallic: 1.0, ..base.clone() },
+                StandardMaterial { clearcoat: 0.1, ..base.clone() },
+                StandardMaterial { specular_transmission: 0.1, ..base.clone() },
+                StandardMaterial { diffuse_transmission: 0.1, ..base.clone() },
+                StandardMaterial { anisotropy_strength: 0.1, ..base.clone() },
+            ] {
+                assert!(Renderer::Legacy.candidate_key(&other).is_empty());
+            }
+        }
+        let key = NifSurfaceKey::with_hdr(&NifSurface::default(), false);
+        let candidate = ShaderDefVal::from("NVF_LEGACY_LIT_CANDIDATE");
+        let classic = ShaderDefVal::from("NVF_LEGACY_CLASSIC_LIGHT");
+        let reflect = ShaderDefVal::from(crate::reflection_cube::REFLECT_DEF);
+        let metal = ShaderDefVal::from(METAL_DEF);
+        let mask = ShaderDefVal::from(PARALLAX_MASK_DEF);
+        for (surface, allowed, marked, prepass, expected) in [
+            (key, true, true, false, true),
+            (key, true, false, false, false),
+            (key, false, true, false, false),
+            (key, true, true, true, false),
+            (NifSurfaceKey { authored_lighting: true, ..key }, true, true, false, false),
+            (NifSurfaceKey { terrain_layer: true, ..key }, true, true, false, false),
+            (NifSurfaceKey { skin: true, ..key }, true, true, false, false),
+            (NifSurfaceKey { refract: true, ..key }, true, true, false, false),
+        ] {
+            let mut d = if prepass { prepass_pipeline(1) } else { main_pipeline(1, None) };
+            let f = d.fragment.as_mut().unwrap();
+            f.shader_defs.extend([reflect.clone(), metal.clone(), mask.clone()]);
+            if marked { f.shader_defs.push(candidate.clone()); }
+            assert_eq!(specialize_legacy_lit(&mut d, MeshPipelineKey::BLEND_OPAQUE, &surface, allowed), expected);
+            let defs = &d.fragment.as_ref().unwrap().shader_defs;
+            assert_eq!(defs.contains(&classic), expected);
+            assert!(!defs.contains(&candidate));
+            assert_eq!(defs.contains(&reflect), !expected);
+            assert_eq!(defs.contains(&metal), !expected);
+            assert!(defs.contains(&mask));
         }
     }
 
