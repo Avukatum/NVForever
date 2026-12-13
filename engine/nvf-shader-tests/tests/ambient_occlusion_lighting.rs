@@ -307,6 +307,44 @@ fn e020_glsl(compiled: &support::Compiled, entry: &str, name: &str) {
     }
 }
 
+// The alternate inherits the real mesh vertex shader and explicit layout.
+// Compare the Naga interfaces, not source names or the number of WESL imports.
+fn check_card_interface(vertex: &Compiled, reference: &Compiled, card: &Compiled, storage: bool) {
+    use naga::{AddressSpace, Binding, ShaderStage, TypeInner};
+    let producer = vertex.module.entry_points.iter().find(|e| e.stage == ShaderStage::Vertex).unwrap();
+    let consumer = card.module.entry_points.iter().find(|e| e.stage == ShaderStage::Fragment).unwrap();
+    let TypeInner::Struct { members: outputs, .. } = &vertex.module.types[producer.function.result.as_ref().unwrap().ty].inner else { panic!("mesh output") };
+    let TypeInner::Struct { members: inputs, .. } = &card.module.types[consumer.function.arguments[0].ty].inner else { panic!("card input") };
+    for input in inputs {
+        if let Some(Binding::Location { location, .. }) = &input.binding {
+            let output = outputs.iter().find(|o| o.binding == input.binding)
+                .unwrap_or_else(|| panic!("location {location} missing or interpolation mismatch"));
+            assert_eq!(vertex.module.types[output.ty].inner, card.module.types[input.ty].inner);
+        }
+    }
+    assert!(inputs.len() < outputs.len());
+    let mut counts = [0; 3];
+    for (_, global) in card.module.global_variables.iter() {
+        let Some(binding) = global.binding.as_ref() else { continue };
+        assert!(binding.group < 4);
+        let old = reference.module.global_variables.iter().find(|(_, g)| g.binding.as_ref() == Some(binding))
+            .unwrap_or_else(|| panic!("new binding {binding:?}")).1;
+        assert_eq!(old.space, global.space);
+        match global.space {
+            AddressSpace::Uniform => counts[0] += 1,
+            AddressSpace::Storage { .. } => assert!(storage, "storage binding on the uniform path"),
+            AddressSpace::Handle => match card.module.types[global.ty].inner {
+                TypeInner::Image { .. } => counts[1] += 1,
+                TypeInner::Sampler { .. } => counts[2] += 1,
+                _ => panic!("unexpected resource at {binding:?}"),
+            },
+            _ => {}
+        }
+    }
+    // Fragment-stage resources actually referenced (not the whole bind group).
+    assert!(counts[0] <= 12 && counts[1] <= 16 && counts[2] <= 16, "{counts:?}");
+}
+
 // E021: exercise the production WESL paths, including the actual SDR clip
 // patch. Compare emitted code against the same E020 variant, not a stub.
 fn compact_display_variants() {
@@ -354,6 +392,9 @@ fn compact_display_variants() {
                 if index < 3 { defs.extend(tone); }
                 defs.extend(extra);
                 let c = compiler.compile_view(shader, &defs, storage);
+                let vertex_defs = if index == 2 { &["VISIBILITY_RANGE_DITHER"][..] } else { &[][..] };
+                let vertex = compiler.compile_view("bevy_pbr/render/mesh.wesl", vertex_defs, storage);
+                check_card_interface(&vertex, &original, &c, storage);
                 for name in ["apply_pbr_lighting", "pbr_input_from_standard_material", "add_display", "soft_fade"] {
                     assert!(!has_fn(&c, name), "{name} in {defs:?}");
                 }

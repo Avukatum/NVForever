@@ -477,10 +477,7 @@ mod tests {
         app.insert_sub_app(RenderApp, bevy::app::SubApp::new());
         app.add_plugins(TaaPlugin);
         let render = app.sub_app_mut(RenderApp);
-        render.world_mut().resource_scope(|world, mut schedules: Mut<Schedules>| {
-            let schedule = schedules.get_mut(Render).expect("TaaPlugin adds systems to Render");
-            assert_drops_before_prepare(world, schedule);
-        });
+        render.world_mut().schedule_scope(Render, assert_drops_before_prepare);
     }
 
     /// `drop_stale::<TaaView>` and `prepare` are both in `schedule`, the first before.

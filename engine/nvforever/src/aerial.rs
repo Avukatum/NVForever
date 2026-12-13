@@ -1150,8 +1150,8 @@ mod tests {
         app.add_plugins(crate::scope_view::ScopeViewPlugin);
         add_systems(&mut app);
         crate::haze::add_systems(&mut app);
-        app.world_mut().resource_scope(|world, mut schedules: Mut<bevy::ecs::schedule::Schedules>| {
-            let update = schedules.get_mut(Update).expect("Update");
+        // Initializing a schedule can access Schedules in Bevy 0.20.
+        app.world_mut().schedule_scope(Update, |world, update| {
             update.initialize(world).expect("the Update schedule builds");
             let names: Vec<String> = update.systems().expect("initialized").map(|(_, s)| s.name().to_string()).collect();
             let at = |n: &str| names.iter().position(|s| s.ends_with(n)).unwrap_or_else(|| panic!("{n} not in {names:?}"));
