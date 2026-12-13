@@ -433,7 +433,7 @@ impl Plugin for MaterialsPlugin {
                     ),
                 );
             if legacy {
-                render_app.add_systems(Render, nvf_prewarm_materials.in_set(RenderSystems::Specialize).after(specialize_material_meshes));
+                render_app.init_gpu_resource::<NvfWarmState>().add_systems(Render, nvf_prewarm_materials.in_set(RenderSystems::Specialize).after(specialize_material_meshes));
             }
         }
     }
@@ -1348,75 +1348,16 @@ pub fn check_entities_needing_specialization<M>(
     }
 }
 
-/// A small, explicit list of rigid mesh/material pairs to specialize for the real
-/// gameplay view. No entities, visibility changes, render-phase entries or draws.
-#[derive(Resource, Clone, Default, ExtractResource)]
-#[extract_app(RenderApp)]
-pub struct NvfLegacyMaterialPrewarm {
-    pub view: Option<MainEntity>,
-    pub pairs: Vec<(AssetId<Mesh>, UntypedAssetId)>,
-}
+mod nvf_prewarm;
+pub use nvf_prewarm::NvfLegacyMaterialPrewarm;
+use nvf_prewarm::{nvf_prewarm_materials, NvfWarmState};
 
-impl NvfLegacyMaterialPrewarm {
-    pub const MAX_PAIRS: usize = 8;
-}
-
-#[derive(SystemParam)]
-struct NvfPrewarmParams<'w, 's> {
-    request: Option<Res<'w, NvfLegacyMaterialPrewarm>>,
-    meshes: Res<'w, RenderAssets<RenderMesh>>,
-    materials: Res<'w, ErasedRenderAssets<PreparedMaterial>>,
-    views: Query<'w, 's, &'static ExtractedView>,
-    view_keys: Res<'w, ViewKeyCache>,
-}
-
-/// Use the very same main-pass specializer and cache as the ordinary draw. Restrict
-/// requests to one actual view and rigid, non-lightmapped, non-dithered meshes supplied
-/// by the caller. Missing assets/view are retried; no GPU wait and no fabricated view.
-fn nvf_prewarm_materials(
-    world: &mut World,
-    state: &mut SystemState<NvfPrewarmParams>,
-    mut seen: Local<HashSet<(AssetId<Mesh>, UntypedAssetId, MeshPipelineKey)>>,
-) {
-    let mut work = Vec::new();
-    {
-        let NvfPrewarmParams { request, meshes, materials, views, view_keys } =
-            state.get_mut(world).unwrap();
-        let Some(request) = request else { return };
-        if request.pairs.is_empty() || request.view.is_none() {
-            seen.clear();
-            return;
-        }
-        for view in &views {
-            if Some(view.retained_view_entity.main_entity) != request.view
-                || view.retained_view_entity.auxiliary_entity.is_some()
-            {
-                continue;
-            }
-            let Some(view_key) = view_keys.get(&view.retained_view_entity) else { continue };
-            for &(mesh_id, material_id) in request.pairs.iter().take(NvfLegacyMaterialPrewarm::MAX_PAIRS) {
-                let (Some(mesh), Some(material)) = (meshes.get(mesh_id), materials.get(material_id)) else { continue };
-                let mut bits: MeshPipelineKey = material.properties.mesh_pipeline_key_bits.downcast();
-                bits.insert(alpha_mode_pipeline_key(material.properties.alpha_mode, &Msaa::from_samples(view_key.msaa_samples())));
-                let mesh_key = *view_key | MeshPipelineKey::from_bits_retain(mesh.key_bits.bits()) | bits;
-                // Bound bookkeeping even if a mod changes view keys repeatedly.
-                if seen.len() >= 32 || !seen.insert((mesh_id, material_id, mesh_key)) { continue; }
-                let key = ErasedMaterialPipelineKey {
-                    type_id: material_id.type_id(),
-                    mesh_key: ErasedMeshPipelineKey::new(mesh_key),
-                    material_key: material.properties.material_key.clone(),
-                };
-                work.push((key, mesh.layout.clone(), material.properties.clone()));
-            }
-        }
-    }
-    for (key, layout, properties) in work {
-        if let Some(specialize) = properties.base_specialize {
-            if let Err(err) = specialize(world, key, &layout, &properties) {
-                error!("Legacy material prewarm: {err}");
-            }
-        }
-    }
+// Shared by real and speculative specialization. The view and material keys
+// for the main pass are not valid keys for the prepass or vice versa.
+fn main_material_key(view: MeshPipelineKey, mesh: &RenderMesh, props: &MaterialProperties) -> MeshPipelineKey {
+    let bits: MeshPipelineKey = props.mesh_pipeline_key_bits.downcast();
+    view | MeshPipelineKey::from_bits_retain(mesh.key_bits.bits()) | bits
+        | alpha_mode_pipeline_key(props.alpha_mode, &Msaa::from_samples(view.msaa_samples()))
 }
 
 pub(crate) struct SpecializationWorkItem {
@@ -1569,15 +1510,7 @@ pub(crate) fn specialize_material_meshes(
                     continue;
                 };
 
-                let mut mesh_pipeline_key_bits: MeshPipelineKey =
-                    material.properties.mesh_pipeline_key_bits.downcast();
-                mesh_pipeline_key_bits.insert(alpha_mode_pipeline_key(
-                    material.properties.alpha_mode,
-                    &Msaa::from_samples(view_key.msaa_samples()),
-                ));
-                let mut mesh_key = *view_key
-                    | MeshPipelineKey::from_bits_retain(mesh.key_bits.bits())
-                    | mesh_pipeline_key_bits;
+                let mut mesh_key = main_material_key(*view_key, mesh, &material.properties);
 
                 if let Some(lightmap) = render_lightmaps.render_lightmaps.get(visible_entity) {
                     mesh_key |= MeshPipelineKey::LIGHTMAPPED;

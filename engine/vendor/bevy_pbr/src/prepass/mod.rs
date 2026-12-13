@@ -934,6 +934,28 @@ pub struct SpecializedPrepassMaterialViewPipelineCache {
 #[derive(Resource, Deref, DerefMut, Default, Clone)]
 pub struct ViewKeyPrepassCache(HashMap<RetainedViewEntity, MeshPipelineKey>);
 
+pub(super) fn prepass_material_key(
+    view: MeshPipelineKey,
+    mesh: MeshPipelineKey,
+    props: &MaterialProperties,
+    msaa: &Msaa,
+    deferred_view: bool,
+) -> Option<MeshPipelineKey> {
+    if !props.prepass_enabled || props.reads_view_transmission_texture
+        || !matches!(props.alpha_mode, AlphaMode::Opaque | AlphaMode::AlphaToCoverage | AlphaMode::Mask(_))
+    {
+        return None;
+    }
+    let mut key = view | mesh | alpha_mode_pipeline_key(props.alpha_mode, msaa);
+    if deferred_view && matches!(props.render_method, OpaqueRendererMethod::Deferred) {
+        key |= MeshPipelineKey::DEFERRED_PREPASS;
+    }
+    if props.prepass_reads_material() {
+        key |= MeshPipelineKey::PREPASS_READS_MATERIAL;
+    }
+    Some(key)
+}
+
 pub fn check_prepass_views_need_specialization(
     mut view_key_cache: ResMut<ViewKeyPrepassCache>,
     mut dirty_specializations: ResMut<DirtySpecializations>,
@@ -1153,43 +1175,15 @@ pub(crate) fn specialize_prepass_material_meshes(
                     continue;
                 };
 
-                let mut mesh_key =
-                    *view_key | MeshPipelineKey::from_bits_retain(mesh.key_bits.bits());
-
-                let alpha_mode = material.properties.alpha_mode;
-                match alpha_mode {
-                    AlphaMode::Opaque | AlphaMode::AlphaToCoverage | AlphaMode::Mask(_) => {
-                        mesh_key |= alpha_mode_pipeline_key(alpha_mode, msaa);
-                    }
-                    AlphaMode::Blend
-                    | AlphaMode::Premultiplied
-                    | AlphaMode::Add
-                    | AlphaMode::Multiply => {
-                        // In case this material was previously in a valid alpha_mode, remove it to
-                        // stop the queue system from assuming its retained cache to be valid.
-                        removals.push((extracted_view.retained_view_entity, *visible_entity));
-                        continue;
-                    }
-                }
-
-                if material.properties.reads_view_transmission_texture {
-                    // No-op: Materials reading from `ViewTransmissionTexture` are not rendered in the `Opaque3d`
-                    // phase, and are therefore also excluded from the prepass much like alpha-blended materials.
+                let Some(mut mesh_key) = prepass_material_key(
+                    *view_key, MeshPipelineKey::from_bits_retain(mesh.key_bits.bits()),
+                    &material.properties, msaa, deferred_prepass.is_some(),
+                ) else {
+                    // A change to a blended/transmissive material invalidates the retained entry.
                     removals.push((extracted_view.retained_view_entity, *visible_entity));
                     continue;
-                }
-
-                let forward = match material.properties.render_method {
-                    OpaqueRendererMethod::Forward => true,
-                    OpaqueRendererMethod::Deferred => false,
-                    OpaqueRendererMethod::Auto => unreachable!(),
                 };
-
-                let deferred = deferred_prepass.is_some() && !forward;
-
-                if deferred {
-                    mesh_key |= MeshPipelineKey::DEFERRED_PREPASS;
-                }
+                let deferred = mesh_key.contains(MeshPipelineKey::DEFERRED_PREPASS);
 
                 if let Some(lightmap) = render_lightmaps.render_lightmaps.get(visible_entity) {
                     // Even though we don't use the lightmap in the forward prepass, the
@@ -1208,10 +1202,6 @@ pub(crate) fn specialize_prepass_material_meshes(
                     .entity_has_crossfading_visibility_ranges(*visible_entity)
                 {
                     mesh_key |= MeshPipelineKey::VISIBILITY_RANGE_DITHER;
-                }
-
-                if material.properties.prepass_reads_material() {
-                    mesh_key |= MeshPipelineKey::PREPASS_READS_MATERIAL;
                 }
 
                 // If the previous frame has skins or morph targets, note that.

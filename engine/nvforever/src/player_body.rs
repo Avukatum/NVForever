@@ -1626,6 +1626,14 @@ pub(crate) struct MaterialRig<'a> {
 }
 
 impl PlayerBody {
+    /// Actual third-person meshes, including those hidden in first person.
+    /// Prioritize the head so a large modded outfit cannot crowd it out.
+    pub(crate) fn creator_shapes(&self) -> Option<(Entity, impl Iterator<Item = Entity> + '_)> {
+        let rig = &self.body.as_ref()?.third;
+        let head = rig.drawn.iter().filter(|d| d.head);
+        Some((rig.root, head.chain(rig.drawn.iter().filter(|d| !d.head)).map(|d| d.entity)))
+    }
+
     /// [design: show_rigs] Add-ons follow the part at their attachment, with the body
     /// as the fallback for an attachment outside the known skeleton.
     pub(crate) fn effect_part(&self, attachment: Entity) -> EffectPart {

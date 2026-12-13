@@ -191,7 +191,7 @@ impl Variants {
 
 /// Queue exactly the alternate and conversion descriptors used on the first
 /// real transparent draw. Never wait for either compilation or submission.
-pub fn prewarm_legacy_display(world: &World, id: Id) -> Option<Id> {
+pub fn prewarm_legacy_display(world: &World, id: Id) -> Option<[Id; 3]> {
     let cache = world.get_resource::<PipelineCache>()?;
     let blit = world.get_resource::<BlitPipeline>()?;
     let descriptor = cache.try_get_render_pipeline_descriptor(id)?;
@@ -202,8 +202,8 @@ pub fn prewarm_legacy_display(world: &World, id: Id) -> Option<Id> {
     }
     let mut variants = world.get_resource::<DisplayPipelines>()?.0.lock().ok()?;
     let (_, alternate) = variants.alternate(cache, id)?;
-    variants.conversions(cache, blit, format, path);
-    Some(alternate)
+    let (encode, decode) = variants.conversions(cache, blit, format, path);
+    Some([alternate, encode, decode])
 }
 
 fn supported(world: &World, path: Path) -> bool {
