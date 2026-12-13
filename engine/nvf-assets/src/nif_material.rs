@@ -954,6 +954,9 @@ impl Default for NifSurface {
 /// The part of [`NifSurface`] that selects the pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NifSurfaceKey {
+    /// LR-001/002. Only vary the Legacy specialization when an authored
+    /// angular or holes mask can require extra interpolation and bindings.
+    pub legacy_coverage: bool,
     /// A non-vanilla authored material or height overlay; only splits Legacy pipelines.
     pub authored_lighting: bool,
     pub decal: bool,
@@ -1003,6 +1006,8 @@ impl NifSurfaceKey {
     /// The key for `surface` with the output's HDR state given.
     fn with_hdr(surface: &NifSurface, hdr: bool) -> Self {
         NifSurfaceKey {
+            legacy_coverage: bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
+                && (surface.falloff != Falloff::NONE.params || (0.0..255.0).contains(&surface.holes.x)),
             authored_lighting: bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
                 && (surface.emissive_rule.w > 0.5 || surface.height_overlay),
             decal: surface.decal,
@@ -1102,6 +1107,9 @@ fn specialize_legacy_hw_blend(descriptor: &mut RenderPipelineDescriptor, surface
                 || surface.refract || surface.terrain_layer || surface.anti_tiling || surface.pipboy_screen || surface.add_linear)
             && !fragment.shader_defs.contains(&ShaderDefVal::from("OIT_ENABLED"))
         {
+            if !surface.legacy_coverage {
+                fragment.shader_defs.push("NVF_LEGACY_CARD_PLAIN".into());
+            }
             fragment.shader_defs.push(eligible.into());
         }
     }
@@ -1968,13 +1976,14 @@ mod tests {
             ("NVF_LEGACY_HW_ALPHA_CANDIDATE", "NVF_LEGACY_HW_ALPHA_ELIGIBLE"),
             ("NVF_LEGACY_HW_MULTIPLY_CANDIDATE", "NVF_LEGACY_HW_MULTIPLY_ELIGIBLE"),
         ] {
-            for (s, expected) in [(surface, true), (NifSurfaceKey { refract: true, ..surface }, false),
+            for (s, expected) in [(surface, true), (NifSurfaceKey { legacy_coverage: true, ..surface }, true), (NifSurfaceKey { refract: true, ..surface }, false),
                 (NifSurfaceKey { hdr: true, ..surface }, false), (NifSurfaceKey { add_linear: true, ..surface }, false)] {
                 let mut d = main_pipeline(1, None);
                 d.fragment.as_mut().unwrap().shader_defs.push(marker.into());
                 specialize_legacy_hw_blend(&mut d, &s, true);
                 let defs = &d.fragment.as_ref().unwrap().shader_defs;
                 assert_eq!(defs.contains(&ShaderDefVal::from(eligible)), expected);
+                assert_eq!(defs.contains(&ShaderDefVal::from("NVF_LEGACY_CARD_PLAIN")), expected && !s.legacy_coverage);
                 assert!(!defs.contains(&ShaderDefVal::from(marker)));
             }
         }
@@ -2042,7 +2051,7 @@ mod tests {
             (NifSurfaceKey { shade_light: true, ..key }, true, false),
             (NifSurfaceKey { skin: true, ..key }, true, false),
             (NifSurfaceKey { eye: true, ..key }, true, false),
-            (NifSurfaceKey { authored_lighting: false, decal: true, ..key }, true, false),
+            (NifSurfaceKey { legacy_coverage: false, authored_lighting: false, decal: true, ..key }, true, false),
         ] {
             let mut pipeline = original.clone();
             specialize_legacy_unlit(&mut pipeline, &surface, legacy, debug);
@@ -2179,7 +2188,7 @@ mod tests {
     #[test]
     fn only_opaque_single_sampled_world_skin_takes_the_skin_split() {
         use bevy::render::render_resource::BlendState;
-        let skin = NifSurfaceKey { authored_lighting: false, decal: false, refract: false, hard_edges: false, shade_light: false, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false };
+        let skin = NifSurfaceKey { legacy_coverage: false, authored_lighting: false, decal: false, refract: false, hard_edges: false, shade_light: false, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false };
         let view = MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::NVF_SKIN_ALBEDO | MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE;
         let main = main_pipeline(1, None);
         assert!(skin_split_applies(true, &main, view, &skin, true), "a face in the world view");
@@ -2454,7 +2463,7 @@ mod tests {
         // Only the switches in `NifSurfaceKey` select the pipeline; the falloff and the
         // alpha cut are uniforms.
         let mut surface = NifSurface::default();
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { authored_lighting: false, decal: false, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { legacy_coverage: false, authored_lighting: false, decal: false, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         assert_eq!(surface.alpha_cut, 0.0);
         assert_eq!(surface.emissive_rule, Vec4::ZERO);
         assert_eq!(NifSurfaceUniform::from(&surface).emissive_rule, Vec4::ZERO);
@@ -2464,19 +2473,19 @@ mod tests {
         assert_eq!(NifSurfaceUniform::from(&surface).emissive_rule, surface.emissive_rule);
         assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey::from(&NifSurface::default()));
         surface.decal = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { authored_lighting: false, decal: true, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { legacy_coverage: false, authored_lighting: false, decal: true, refract: false, hard_edges: false, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         surface.hard_edges = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { authored_lighting: false, decal: true, refract: false, hard_edges: true, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { legacy_coverage: false, authored_lighting: false, decal: true, refract: false, hard_edges: true, shade_light: false, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         surface.shade_light = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { authored_lighting: false, decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { legacy_coverage: false, authored_lighting: false, decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         // The refraction strength is a uniform; whether the shape refracts is the pipeline's.
         surface.refraction = 0.1;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { authored_lighting: false, decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { legacy_coverage: false, authored_lighting: false, decal: true, refract: false, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         surface.refract = true;
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { authored_lighting: false, decal: true, refract: true, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { legacy_coverage: false, authored_lighting: false, decal: true, refract: true, hard_edges: true, shade_light: true, facegen: false, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: false, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         // A FaceGen offset selects the tinting shader and also enables the skin key bit.
         surface.facegen_offset = Some(Handle::default());
-        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { authored_lighting: false, decal: true, refract: true, hard_edges: true, shade_light: true, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
+        assert_eq!(NifSurfaceKey::from(&surface), NifSurfaceKey { legacy_coverage: false, authored_lighting: false, decal: true, refract: true, hard_edges: true, shade_light: true, facegen: true, depth_write: false, first_person: false, add_linear: false, pipboy_screen: false, anti_tiling: false, terrain_layer: false, skin: true, foliage: false, eye: false, hair: false, outfit: false, soft: false, hdr: false, shadow_both_sides: false });
         assert!(NifSurfaceKey::from(&NifSurface { skin: true, ..default() }).skin);
         assert!(NifSurfaceKey::from(&NifSurface { foliage: true, ..default() }).foliage);
         assert!(NifSurfaceKey::from(&NifSurface { eye: true, ..default() }).eye);

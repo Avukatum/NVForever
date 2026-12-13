@@ -1285,6 +1285,7 @@ bitflags! {
         const NVF_LEGACY_HW_ADD = 0x4000000;
         const NVF_LEGACY_HW_ALPHA = 0x8000000;
         const NVF_LEGACY_HW_MULTIPLY = 0x10000000;
+        const NVF_LEGACY_CARD_UNTEXTURED = 0x20000000;
         const DEPTH_BIAS               = 0xffffffff_00000000;
     }
 }
@@ -1345,13 +1346,19 @@ impl From<&StandardMaterial> for StandardMaterialKey {
         // Only exact alpha modes qualify. Premultiplied glass, water and
         // arbitrary linear additive effects are not equivalent to straight alpha.
         if nvf_renderer() == NvfRenderer::Legacy && material.unlit
-            && material.specular_transmission == 0.0 && material.diffuse_transmission == 0.0 {
+            && material.specular_transmission == 0.0 && material.diffuse_transmission == 0.0
+            && material.depth_map.is_none() {
             key |= match material.alpha_mode {
                 AlphaMode::Add => StandardMaterialKey::NVF_LEGACY_HW_ADD,
                 AlphaMode::Blend => StandardMaterialKey::NVF_LEGACY_HW_ALPHA,
                 AlphaMode::Multiply => StandardMaterialKey::NVF_LEGACY_HW_MULTIPLY,
                 _ => StandardMaterialKey::empty(),
             };
+        }
+        if key.intersects(StandardMaterialKey::NVF_LEGACY_HW_ADD | StandardMaterialKey::NVF_LEGACY_HW_ALPHA | StandardMaterialKey::NVF_LEGACY_HW_MULTIPLY)
+            && material.base_color_texture.is_none()
+        {
+            key.insert(StandardMaterialKey::NVF_LEGACY_CARD_UNTEXTURED);
         }
         key.set(
             StandardMaterialKey::CULL_FRONT,
@@ -1546,6 +1553,9 @@ impl Material for StandardMaterial {
     ) -> Result<(), SpecializedMeshPipelineError> {
         if let Some(fragment) = descriptor.fragment.as_mut() {
             let shader_defs = &mut fragment.shader_defs;
+            if key.bind_group_data.contains(StandardMaterialKey::NVF_LEGACY_CARD_UNTEXTURED) {
+                shader_defs.push("NVF_LEGACY_CARD_UNTEXTURED".into());
+            }
             // Candidate marker consumed by NifSurface; other shaders ignore it.
             if key.bind_group_data.contains(StandardMaterialKey::NVF_LEGACY_UNLIT_TRANSPARENT) {
                 shader_defs.push("NVF_LEGACY_UNLIT_CANDIDATE".into());

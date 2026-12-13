@@ -147,6 +147,7 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
             ).expect("production additive fragment translates to SPIR-V");
         }
     }
+    compact_display_variants();
     // LR-005: exercise the actual opaque fragment and production display-lighting hook
     // in the existing workflow test, including the unchanged Modern path.
     fn continues(block: &naga::Block) -> usize {
@@ -303,5 +304,72 @@ fn e020_glsl(compiled: &support::Compiled, entry: &str, name: &str) {
         let result = std::process::Command::new("glslangValidator").arg("-S").arg("frag").arg(&path).output().expect("GLSL validator");
         let _ = std::fs::remove_file(path);
         assert!(result.status.success(), "{}\n{}\n{source}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+    }
+}
+
+// E021: exercise the production WESL paths, including the actual SDR clip
+// patch. Compare emitted code against the same E020 variant, not a stub.
+fn compact_display_variants() {
+    fn spirv(shader: &Compiled, entry: &str) -> usize {
+        naga::back::spv::write_vec(
+            &shader.module, &shader.info, &naga::back::spv::Options::default(),
+            Some(&naga::back::spv::PipelineOptions {
+                shader_stage: naga::ShaderStage::Fragment, entry_point: entry.into(),
+            }),
+        ).expect("E021 production SPIR-V").len()
+    }
+    let mut compiler = Compiler::with_legacy_display_lighting();
+    for def in ["NVF_LEGACY_SDR_ENCODE", "NVF_LEGACY_SDR_DECODE", "NVF_LEGACY_DISPLAY_ENCODE", "NVF_LEGACY_DISPLAY_DECODE"] {
+        let blit = compiler.compile_view("bevy_core_pipeline/blit/blit.wesl", &[def], false);
+        assert!(binds(&blit, 0));
+        spirv(&blit, "fs_main");
+        #[cfg(feature = "legacy-gl-depth")]
+        e020_glsl(&blit, "fs_main", def);
+    }
+    for storage in [false, true] {
+        for kind in ["NVF_LEGACY_HW_DISPLAY_ADD", "NVF_LEGACY_HW_DISPLAY_ALPHA", "NVF_LEGACY_HW_DISPLAY_MULTIPLY"] {
+            let mut base = vec![kind, "VIEW_PROJECTION_PERSPECTIVE", "DEPTH_PREPASS", "VIEW_TRANSMISSION_TEXTURE"];
+            if !storage { base.push("LEGACY_GL_PCF"); }
+            if kind.ends_with("MULTIPLY") {
+                base.extend(["PREMULTIPLY_ALPHA", "BLEND_MULTIPLY"]);
+            } else {
+                base.extend(["NVF_LEGACY_STATIC_UNLIT", "NVF_LEGACY_NO_FADE"]);
+                if kind.ends_with("ADD") { base.extend(["PREMULTIPLY_ALPHA", "BLEND_PREMULTIPLIED_ALPHA"]); }
+            }
+            let tone = ["DISTANCE_FOG", "TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"];
+            let mut reference = base.clone();
+            reference.extend(tone);
+            let shader = "nvf_assets/nif_material.wesl";
+            let original = compiler.compile_view(shader, &reference, storage);
+            let words = spirv(&original, "fragment");
+            for (index, extra) in [
+                vec!["NVF_LEGACY_CARD_PLAIN"],
+                vec!["NVF_LEGACY_CARD_PLAIN", "NVF_LEGACY_CARD_UNTEXTURED"],
+                vec!["DEBAND_DITHER", "VISIBILITY_RANGE_DITHER", "STANDARD_MATERIAL_BASE_COLOR_UV_B"],
+                vec!["DISTANCE_FOG"],
+                vec!["NVF_LEGACY_CARD_PLAIN"],
+            ].into_iter().enumerate() {
+                let mut defs = base.clone();
+                defs.push("NVF_LEGACY_DISPLAY_COMPACT");
+                if index < 3 { defs.extend(tone); }
+                defs.extend(extra);
+                let c = compiler.compile_view(shader, &defs, storage);
+                for name in ["apply_pbr_lighting", "pbr_input_from_standard_material", "add_display", "soft_fade"] {
+                    assert!(!has_fn(&c, name), "{name} in {defs:?}");
+                }
+                assert!(!binds(&c, 24) && !binds(&c, 20));
+                assert_eq!(has_fn(&c, "falloff_opacity"), !defs.contains(&"NVF_LEGACY_CARD_PLAIN"));
+                assert_eq!(has_fn(&c, "holes_alpha"), !defs.contains(&"NVF_LEGACY_CARD_PLAIN"));
+                assert_eq!(has_fn(&c, "base_color_texel"), !defs.contains(&"NVF_LEGACY_CARD_UNTEXTURED"));
+                if kind.ends_with("MULTIPLY") { assert!(!has_fn(&c, "apply_fog") && !has_fn(&c, "tone_mapping")); }
+                let actual = spirv(&c, "fragment");
+                if index == 0 {
+                    eprintln!("E021 {kind} storage={storage} fragment SPIR-V words {words} -> {actual}");
+                    assert!(actual < words, "{defs:?}");
+                }
+                #[cfg(feature = "legacy-gl-depth")]
+                if !storage { e020_glsl(&c, "fragment", kind); }
+            }
+        }
     }
 }

@@ -87,8 +87,12 @@ import bevy_pbr::{
     render::mesh_view_types::FOG_MODE_ATMOSPHERIC,
 };
 @if(!PREPASS_PIPELINE && NVF_LEGACY_WORLD_LIT) import bevy_pbr::render::legacy_world_lit::{LegacySurface, shade_world};
-@if(!PREPASS_PIPELINE && BLEND_MULTIPLY && DISTANCE_FOG && NVF_PHYSICAL_PBR) import bevy_pbr::render::pbr_functions::apply_fog;
-@if(!PREPASS_PIPELINE && NVF_LEGACY_STATIC_UNLIT && !TONEMAP_IN_SHADER && DISTANCE_FOG) import bevy_pbr::render::mesh_view_types::{FOG_MODE_LINEAR, FOG_MODE_EXPONENTIAL, FOG_MODE_EXPONENTIAL_SQUARED};
+@if(NVF_LEGACY_DISPLAY_COMPACT) import bevy_render::color_operations::linear_to_srgb;
+@if(NVF_LEGACY_DISPLAY_COMPACT && !NVF_LEGACY_CARD_PLAIN) import bevy_pbr::render::pbr_functions::calculate_view;
+@if(NVF_LEGACY_DISPLAY_COMPACT && TONEMAP_IN_SHADER) import bevy_core_pipeline::tonemapping::{tone_mapping, screen_space_dither};
+@if(NVF_LEGACY_DISPLAY_COMPACT && TONEMAP_IN_SHADER && DEBAND_DITHER) import bevy_render::maths::powsafe;
+@if(!PREPASS_PIPELINE && DISTANCE_FOG && ((BLEND_MULTIPLY && NVF_PHYSICAL_PBR) || NVF_LEGACY_DISPLAY_COMPACT)) import bevy_pbr::render::pbr_functions::apply_fog;
+@if(!PREPASS_PIPELINE && NVF_LEGACY_STATIC_UNLIT && (!TONEMAP_IN_SHADER || NVF_LEGACY_DISPLAY_COMPACT) && DISTANCE_FOG) import bevy_pbr::render::mesh_view_types::{FOG_MODE_LINEAR, FOG_MODE_EXPONENTIAL, FOG_MODE_EXPONENTIAL_SQUARED};
 @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) import bevy_pbr::prepass::utils as prepass_utils;
 @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) import bevy_pbr::render::view_transformations::{position_ndc_to_world, depth_ndc_to_view_z};
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::mesh_functions::get_world_from_local;
@@ -388,7 +392,7 @@ fn fogged_addition(fogged: vec3<f32>, fogged_black: vec3<f32>) -> vec3<f32> {
 // LR-003: without in-shader tonemapping, fog(C) - fog(0) = C * T.
  // The inscattering term (including directional shadow sampling) cancels.
  // Keep the original two evaluations when the nonlinear tonemapper follows fog.
-@if(!PREPASS_PIPELINE && NVF_LEGACY_STATIC_UNLIT && !TONEMAP_IN_SHADER)
+@if(!PREPASS_PIPELINE && NVF_LEGACY_STATIC_UNLIT && (!TONEMAP_IN_SHADER || NVF_LEGACY_DISPLAY_COMPACT))
 fn legacy_additive_fog(colour: vec3<f32>, flags: u32, world_position: vec3<f32>) -> vec3<f32> {
     var transmission = vec3(1.0);
     @if(DISTANCE_FOG) if (flags & STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u {
@@ -835,7 +839,109 @@ fn fragment(
     let out = nif_fragment(in, is_front);
     return FirstPersonOutput(out.color, first_person_depth::squeeze(in.position.z));
 }
-@if(!FIRST_PERSON_DEPTH) @fragment
+// E021 LR-001/002. Same vertex producer and bind group ABI, only consume
+// the interpolants of this family. No PbrInput, scene copy or normal map.
+@if(NVF_LEGACY_DISPLAY_COMPACT)
+struct LegacyCard {
+    @builtin(position) position: vec4<f32>,
+    @if(!NVF_LEGACY_CARD_PLAIN || (DISTANCE_FOG && !NVF_LEGACY_HW_DISPLAY_MULTIPLY))
+    @location(0) world_position: vec4<f32>,
+    @if(!NVF_LEGACY_CARD_PLAIN) @location(1) world_normal: vec3<f32>,
+    @if(VERTEX_UVS_A && (!NVF_LEGACY_CARD_PLAIN || (!NVF_LEGACY_CARD_UNTEXTURED && !STANDARD_MATERIAL_BASE_COLOR_UV_B)))
+    @location(2) uv: vec2<f32>,
+    @if(VERTEX_UVS_B && STANDARD_MATERIAL_BASE_COLOR_UV_B && !NVF_LEGACY_CARD_UNTEXTURED)
+    @location(3) uv_b: vec2<f32>,
+    @if(VERTEX_COLORS) @location(5) color: vec4<f32>,
+    @location(6) @interpolate(flat) instance_index: u32,
+    @if(VISIBILITY_RANGE_DITHER) @location(7) @interpolate(flat) visibility_range_dither: i32,
+}
+
+@if(NVF_LEGACY_DISPLAY_COMPACT && !NVF_LEGACY_HW_DISPLAY_MULTIPLY)
+fn card_tone(rgb: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
+    @if(TONEMAP_IN_SHADER) let mapped = tone_mapping(vec4(rgb, 1.0), view.color_grading).rgb;
+    @if(TONEMAP_IN_SHADER && DEBAND_DITHER)
+    return powsafe(powsafe(mapped, 1.0 / 2.2) + screen_space_dither(pixel), 2.2);
+    @if(TONEMAP_IN_SHADER && !DEBAND_DITHER) return mapped;
+    @if(!TONEMAP_IN_SHADER) return rgb;
+}
+
+// Fog is affine before tone mapping. Evaluate the inscattering (including
+// directional shadows) only once. The second nonlinear evaluation is needed
+// for additive light: clipping C*T+S then subtracting clipped S differs from
+// clipping C*T. No black evaluation at all in the no-tonemap variant.
+@if(NVF_LEGACY_DISPLAY_COMPACT && NVF_LEGACY_HW_DISPLAY_ADD)
+fn card_added_light(rgb: vec3<f32>, flags: u32, input: LegacyCard) -> vec3<f32> {
+    @if(DISTANCE_FOG) let light = legacy_additive_fog(rgb, flags, input.world_position.xyz);
+    @if(!DISTANCE_FOG) let light = max(rgb, vec3(0.0));
+    @if(!TONEMAP_IN_SHADER) return light;
+    @if(TONEMAP_IN_SHADER) var scatter = vec3(0.0);
+    @if(TONEMAP_IN_SHADER && DISTANCE_FOG) if (flags & STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u {
+        scatter = apply_fog(fog, vec4(0.0, 0.0, 0.0, 1.0), input.world_position.xyz,
+            view.world_position.xyz, input.position.xy).rgb;
+    }
+    @if(TONEMAP_IN_SHADER)
+    return fogged_addition(card_tone(light + scatter, input.position.xy), card_tone(scatter, input.position.xy));
+}
+
+@if(NVF_LEGACY_DISPLAY_COMPACT) @fragment
+fn fragment(in: LegacyCard) -> FragmentOutput {
+    @if(VISIBILITY_RANGE_DITHER) visibility_range_dither(in.position, in.visibility_range_dither);
+    let surface = nif_surface(in.instance_index);
+    let material = standard_material(in.instance_index);
+    var base = material.base_color;
+    @if(VERTEX_COLORS) base *= vec4(select(in.color.rgb, display_to_linear(in.color.rgb), surface.emissive_rule.z > 0.5), in.color.a);
+    @if(!NVF_LEGACY_CARD_UNTEXTURED && ((VERTEX_UVS_A && !STANDARD_MATERIAL_BASE_COLOR_UV_B) || (VERTEX_UVS_B && STANDARD_MATERIAL_BASE_COLOR_UV_B)))
+    if (material.flags & STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u {
+        @if(STANDARD_MATERIAL_BASE_COLOR_UV_B && VERTEX_UVS_B) let uv = in.uv_b;
+        @else let uv = in.uv;
+        base *= base_color_texel(in.instance_index, (material.uv_transform * vec3(uv, 1.0)).xy, view.mip_bias);
+    }
+    var edge = 0.0;
+    @if(!NVF_LEGACY_CARD_PLAIN && VERTEX_UVS_A) if surface.holes.x >= 0.0 && surface.holes.x < 255.0 {
+        let h = holes_alpha(in.instance_index, in.uv) * 255.0;
+        let cut_out = surface.holes.z > 0.5;
+        if select(h >= surface.holes.x, h < surface.holes.x, cut_out) { discard; }
+        edge = select(0.0, 1.0, !cut_out && h >= surface.holes.x - surface.holes.y);
+    }
+    var opacity = 1.0;
+    // The absolute dot product is independent of the back-face normal flip.
+    // Normalize per fragment. Vertex interpolation cannot preserve this curve.
+    @if(!NVF_LEGACY_CARD_PLAIN) if any(surface.falloff != vec4(1.0, 0.0, 1.0, 1.0)) {
+        let v = calculate_view(in.world_position, view.clip_from_view[3].w == 1.0);
+        opacity = falloff_opacity(abs(dot(normalize(in.world_normal), v)), surface.falloff);
+    }
+    base.a *= opacity;
+    if base.a < surface.alpha_cut { discard; }
+
+    @if(NVF_LEGACY_HW_DISPLAY_ADD) let scale = 1.0;
+    @else let scale = select(view_emissive_scale(), 1.0, surface.emissive_rule.x > 0.5);
+    let emissive = material.emissive.rgb * scale * base.rgb;
+    @if(NVF_LEGACY_HW_DISPLAY_MULTIPLY) let lit = base.rgb;
+    @else let lit = unlit_surface_colour(base, emissive, material.flags, surface.emissive_rule.y).rgb;
+    let rgb = mix(lit, surface.holes_edge.rgb, edge);
+    var out: FragmentOutput;
+    @if(NVF_LEGACY_HW_DISPLAY_ADD) {
+        let a = saturate(select(base.a, opacity, surface.add_whole > 0.5));
+        out.color = vec4(0.0);
+        if a > 0.0 && any(rgb != vec3(0.0)) {
+            out.color = vec4(linear_to_srgb(card_added_light(rgb, material.flags, in)) * a, 0.0);
+        }
+    }
+    @if(NVF_LEGACY_HW_DISPLAY_ALPHA) {
+        var colour = rgb;
+        @if(DISTANCE_FOG) if (material.flags & STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u {
+            colour = apply_fog(fog, vec4(rgb, base.a), in.world_position.xyz, view.world_position.xyz, in.position.xy).rgb;
+        }
+        out.color = vec4(saturate(linear_to_srgb(card_tone(colour, in.position.xy))), base.a);
+    }
+    @if(NVF_LEGACY_HW_DISPLAY_MULTIPLY) {
+        let factor = saturate(linear_to_srgb(max(rgb, vec3(0.0))) + linear_to_srgb(max(emissive, vec3(0.0))));
+        out.color = vec4(factor * base.a, base.a);
+    }
+    return out;
+}
+
+@if(!FIRST_PERSON_DEPTH && !NVF_LEGACY_DISPLAY_COMPACT) @fragment
 fn fragment(
     in: VertexOutput,
     @builtin(front_facing) is_front: bool,
