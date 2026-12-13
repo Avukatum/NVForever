@@ -1,5 +1,7 @@
 #[path = "legacy_transparent_windows.rs"]
 mod legacy_transparent_windows;
+#[path = "legacy_display_blend.rs"]
+mod legacy_display_blend;
 
 use std::collections::HashMap;
 use crate::{
@@ -35,6 +37,7 @@ pub fn main_transparent_pass_3d(
     transparent_phases: Res<ViewSortedRenderPhases<Transparent3d>>,
     mut ctx: RenderContext,
     mut cursors: Local<HashMap<Entity, usize>>,
+    mut display: Local<legacy_display_blend::DisplayBlendCache>,
 ) {
     let view_entity = view.entity();
 
@@ -74,6 +77,18 @@ pub fn main_transparent_pass_3d(
             {
                 return;
             }
+        }
+
+        // The helper uses the original sorted list, draws each batch once and
+        // changes encoding only across contiguous compatible runs. If an
+        // alternate pipeline is cold/unsupported it draws the reference.
+        if !has_oit && !camera.hdr && camera.viewport.is_none()
+            && resolution_override.is_none()
+            && legacy_display_blend::render(
+                &mut display, world, &mut ctx, view_entity, target, depth, transparent_phase,
+            )
+        {
+            return;
         }
 
         let mut render_pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
