@@ -28,4 +28,4 @@
 
 - [E018](experiments/E018.md) — package PASS (49043518090), hardware PARTIAL PASS: no material FPS gain, classic marker absent, mirror 4.84s, initial cover 5.94s, Russian core prompts confirmed; owner visual report: mirror absent, coherent initial preview slower, room flash after skip remains. E019 source work READY.
 
-- [E019](experiments/E019.md) — consolidated source candidate AWAITING_CI, 0aba49069b54b399f3a8168d67a057e218af3f54; actual compile/package/hardware UNTESTED.
+- [E019](experiments/E019.md) — run 49050001077 FAILED (Naga type mismatch from local name collision); corrected source 86ea45b2a295a327bff20517af4da6fe45383216 AWAITING_CI_RETRY; hardware UNTESTED.
