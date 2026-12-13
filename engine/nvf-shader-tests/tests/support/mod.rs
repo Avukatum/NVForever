@@ -59,8 +59,15 @@ impl Compiler {
     /// Legacy's direct lighting with production display attenuation and light-colour patches.
     /// Include the real core tonemapping library for the SDR shader variants.
     pub fn with_legacy_display_lighting() -> Self {
-        let mut compiler = Self::with_ambient_occlusion_hook();
+        let mut compiler = Self::with_reflection_gate();
         let engine = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let functions = fs::read_to_string(engine.join("vendor/bevy_pbr/src/render/pbr_functions.wesl"))
+            .expect("production lighting functions");
+        let functions = production_display_shader::display_patched(&production_display_shader::unix_lines(&functions)).expect("display hook");
+        let functions = production_ambient_occlusion_hook::hook_patched(&functions).expect("AO hook");
+        let functions = production_reflection_gate::gate_patched(&functions).expect("reflection gate");
+        let functions = production_display_shader::legacy_fused_patched(&functions).expect("Legacy Lit adapter anchors");
+        compiler.register("bevy_pbr/render/pbr_functions.wesl", functions);
         let lighting = fs::read_to_string(engine.join("vendor/bevy_pbr/src/render/pbr_lighting.wesl"))
             .expect("production lighting shader");
         let lighting = production_display_shader::lighting_patched(&lighting, false)

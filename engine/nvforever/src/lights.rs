@@ -348,6 +348,18 @@ fn patch_display_sum(mut state: ResMut<FunctionsShader>, mut shaders: ResMut<Ass
             None => (patched, false),
         }
     };
+    let patched = if !physical && bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy {
+        match display_shader::legacy_fused_patched(&patched) {
+            Some(fused) => {
+                info!("LR-005: fused Legacy Lit direct-light source installed");
+                fused
+            }
+            None => {
+                error!("LR-005: fused Legacy Lit anchors not found; retain classical candidate");
+                patched
+            }
+        }
+    } else { patched };
     let patched = crate::fog::with_source(shader, patched);
     // Nothing is published as installed unless the patched shader is in place: a gate
     // reported installed over Bevy's ungated text would hand the cube to every lit shader.

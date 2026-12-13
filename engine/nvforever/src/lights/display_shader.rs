@@ -591,6 +591,111 @@ const PHYSICAL_EDITS: [(&str, &str); 8] = [
     ),
 ];
 
+
+/// LR-005: after the existing display/shadow/AO/reflection hooks, route ordinary
+/// Legacy lights through a pair-valued kernel. Keep the exact existing shadow
+/// and AO expressions and preserve the original source for every other variant.
+/// A missing anchor leaves the previous classical candidate available.
+pub(crate) fn legacy_fused_patched(source: &str) -> Option<String> {
+    const GUARD: &str = "NVF_LEGACY_CLASSIC_LIGHT && !NVF_PHYSICAL_PBR && !STANDARD_MATERIAL_CLEARCOAT && !STANDARD_MATERIAL_ANISOTROPY && !STANDARD_MATERIAL_DIFFUSE_TRANSMISSION && !STANDARD_MATERIAL_SPECULAR_TRANSMISSION && !FIRST_PERSON_DEPTH";
+    const HELPERS: &str = r#"
+// The adapter retains the existing light list, shadows and exceptional-light fallback.
+// The ordinary direct calculation uses only the compact Legacy input.
+@if(LEGACY_GUARD)
+fn nvf_legacy_pair_local(light_id: u32, pbr: ptr<function, lighting::LightingInput>, lit: legacy_lit::LitInput, enable_diffuse: bool, spot: bool) -> legacy_lit::LightPair {
+    let light = &view_bindings::clustered_lights.data[light_id];
+    let to_light = (*light).position_radius.xyz - (*pbr).P;
+    let d2 = dot(to_light, to_light);
+    @if(LIGHT_TEXTURES)
+    let plain = (*light).decal_index == 0xFFFFFFFFu;
+    @else
+    let plain = true;
+    // The existing diffuse path clamps d2 to 0.0001 for direction; keep its
+    // distinct near-zero behaviour and textured/area-light semantics via fallback.
+    if plain && view_bindings::lights.ambient_color.a < 0.0
+            && all((*pbr).diffuse_color == vec3(0.0))
+            && (*light).position_radius.w == 0.0 && d2 >= 0.0001 {
+        let L = to_light * inverseSqrt(d2);
+        let attenuation = lighting::getDistanceAttenuation(d2, (*light).color_inverse_square_range.w);
+        var pair = legacy_lit::evaluate_light(lit, L, (*light).color_inverse_square_range.rgb, attenuation);
+        if spot {
+            var dir = vec3<f32>((*light).light_custom_data.x, 0.0, (*light).light_custom_data.y);
+            dir.y = sqrt(max(0.0, 1.0 - dir.x * dir.x - dir.z * dir.z));
+            if ((*light).flags & mesh_view_types::POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u {
+                dir.y = -dir.y;
+            }
+            let c = saturate(dot(-dir, L) * (*light).light_custom_data.z + (*light).light_custom_data.w);
+            pair.highlight *= c * c;
+            pair.diffuse *= c * c;
+        }
+        return pair;
+    }
+    var diffuse = vec3(0.0);
+    if spot {
+        if view_bindings::lights.ambient_color.a < 0.0 { diffuse = nvf_spot_display(light_id, (*pbr).P, lit.normal); }
+        return legacy_lit::LightPair(lighting::spot_light(light_id, pbr, enable_diffuse), diffuse);
+    }
+    if view_bindings::lights.ambient_color.a < 0.0 { diffuse = nvf_point_display(light_id, (*pbr).P, lit.normal); }
+    return legacy_lit::LightPair(lighting::point_light(light_id, pbr, enable_diffuse, true), diffuse);
+}
+
+@if(LEGACY_GUARD)
+fn nvf_legacy_pair_directional(light_id: u32, pbr: ptr<function, lighting::LightingInput>, lit: legacy_lit::LitInput, enable_diffuse: bool) -> legacy_lit::LightPair {
+    let light = &view_bindings::lights.directional_lights[light_id];
+    @if(ATMOSPHERE)
+    let plain = false;
+    @elif(LIGHT_TEXTURES)
+    let plain = (*light).decal_index == 0xFFFFFFFFu;
+    @else
+    let plain = true;
+    if plain && view_bindings::lights.ambient_color.a < 0.0 && all((*pbr).diffuse_color == vec3(0.0)) {
+        return legacy_lit::evaluate_light(lit, (*light).direction_to_light.xyz, (*light).color.rgb, 1.0);
+    }
+    var diffuse = vec3(0.0);
+    if view_bindings::lights.ambient_color.a < 0.0 { diffuse = nvf_directional_display(light_id, lit.normal); }
+    return legacy_lit::LightPair(lighting::directional_light(light_id, pbr, enable_diffuse), diffuse);
+}
+
+"#;
+    let anchor = "@if(!PREPASS_FRAGMENT)\nfn apply_pbr_lighting(";
+    if source.matches(anchor).count() != 1 { return None; }
+    let mut out = format!("@if({GUARD}) import package::render::legacy_lit;\n{source}");
+    out = out.replacen(anchor, &(HELPERS.replace("LEGACY_GUARD", GUARD) + anchor), 1);
+    let anchor = "    var nvf_direct = vec3(0.0);";
+    if out.matches(anchor).count() != 1 { return None; }
+    out = out.replacen(anchor, &format!("{anchor}\n    @if({GUARD})\n    let nvf_lit = legacy_lit::prepare_lit(in.N, in.V, F0, perceptual_roughness, view_bindings::view.exposure);"), 1);
+    for (old, pair, decl, display) in [
+        ("let light_contrib = lighting::point_light(light_id, &lighting_input, enable_diffuse, true);",
+         "nvf_legacy_pair_local(light_id, &lighting_input, nvf_lit, enable_diffuse, false)", "let",
+         "nvf_point_display(light_id, in.world_position.xyz, in.N)"),
+        ("let light_contrib = lighting::spot_light(light_id, &lighting_input, enable_diffuse);",
+         "nvf_legacy_pair_local(light_id, &lighting_input, nvf_lit, enable_diffuse, true)", "let",
+         "nvf_spot_display(light_id, in.world_position.xyz, in.N)"),
+        ("var light_contrib = lighting::directional_light(i, &lighting_input, enable_diffuse);",
+         "nvf_legacy_pair_directional(i, &lighting_input, nvf_lit, enable_diffuse)", "var",
+         "nvf_directional_display(i, in.N)"),
+    ] {
+        if out.matches(old).count() != 1 { return None; }
+        out = out.replacen(old, &format!("@if({GUARD})\n        let nvf_pair = {pair};\n        @if({GUARD})\n        {decl} light_contrib = nvf_pair.highlight;\n        @else\n        {old}"), 1);
+        let mut count = 0;
+        let mut next = String::with_capacity(out.len() + 512);
+        for line in out.split_inclusive('\n') {
+            if !line.contains(display) {
+                next.push_str(line);
+                continue;
+            }
+            let stmt = line.trim().strip_prefix("if nvf_display { ")?.strip_suffix(" }")?;
+            if !stmt.starts_with("nvf_direct += ") || !stmt.ends_with(';') { return None; }
+            let legacy = stmt.replace(display, "nvf_pair.diffuse");
+            next.push_str(&format!("        if nvf_display {{\n            @if({GUARD})\n            {legacy}\n            @else\n            {stmt}\n        }}\n"));
+            count += 1;
+        }
+        if count == 0 { return None; }
+        out = next;
+    }
+    Some(out)
+}
+
 fn apply_sequential(source: &str, edits: &[(&str, &str)], extra_cap: usize) -> Option<String> {
     let mut out = String::with_capacity(source.len() + extra_cap);
     let mut rest = source;

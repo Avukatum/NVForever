@@ -189,6 +189,8 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
     // NIF shader, including ordinary alpha-test and the observed in-shader tonemap path.
     // Use the display-colour lighting patch too, not the unpatched Bevy attenuation.
     let mut compiler = Compiler::with_legacy_display_lighting();
+    let modern = compiler.compile("nvf_assets/nif_material.wesl", &["VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG"]);
+    assert!(!has_fn(&modern, "evaluate_light"), "Modern has no Legacy Lit kernel");
     for extra in [vec![], vec!["MAY_DISCARD"], vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_LINEAR"], vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_REINHARD"], vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"]] {
         let mut defs = vec!["VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG", "NVF_LEGACY_CLASSIC_LIGHT"];
         defs.extend(extra);
@@ -196,10 +198,12 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
         assert!(has_fn(&compiled, "nvf_legacy_classic_highlight"), "{defs:?}");
         // The selected ambient function has no specular BRDF or cancellation; its only
         // remaining approximation is the diffuse non-world fallback.
+        assert!(has_fn(&compiled, "evaluate_light"), "the standalone direct kernel composes: {defs:?}");
         let (_, ambient) = compiled.module.functions.iter().find(|(_, f)|
-            f.name.as_deref().is_some_and(|n| n.ends_with("ambient_light")))
+            f.name.as_deref().is_some_and(|n| n.contains("ambient_light")))
             .expect("ordinary lighting ambient function");
-        assert!(!ambient.local_variables.iter().any(|(_, v)| v.name.as_deref().is_some_and(|n| n.contains("specular_ambient") || n.contains("specular_occlusion"))));
+        let ambient_brdf_calls = ambient.body.iter().filter(|stmt| matches!(stmt, naga::Statement::Call { function, .. } if compiled.module.functions[*function].name.as_deref().is_some_and(|n| n.contains("F_AB")))).count();
+        assert_eq!(ambient_brdf_calls, 1, "only diffuse ambient BRDF remains");
         naga::back::spv::write_vec(
             &compiled.module, &compiled.info, &naga::back::spv::Options::default(),
             Some(&naga::back::spv::PipelineOptions { shader_stage: naga::ShaderStage::Fragment, entry_point: "fragment".into() }),
