@@ -28,4 +28,4 @@
 
 - [E018](experiments/E018.md) — package PASS (49043518090), hardware PARTIAL PASS: no material FPS gain, classic marker absent, mirror 4.84s, initial cover 5.94s, Russian core prompts confirmed; owner visual report: mirror absent, coherent initial preview slower, room flash after skip remains. E019 source work READY.
 
-- [E019](experiments/E019.md) — source IN_PROGRESS, not dispatch-ready; compact Legacy Lit kernel and ordinary-material specialization, static anchor check only; actual shader compile, package, hardware UNTESTED.
+- [E019](experiments/E019.md) — consolidated source candidate AWAITING_CI, 0aba49069b54b399f3a8168d67a057e218af3f54; actual compile/package/hardware UNTESTED.
