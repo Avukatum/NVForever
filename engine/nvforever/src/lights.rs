@@ -348,7 +348,9 @@ fn patch_display_sum(mut state: ResMut<FunctionsShader>, mut shaders: ResMut<Ass
             None => (patched, false),
         }
     };
-    let (patched, legacy_fused) = if !physical && bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy {
+    // E020: do not inject the regressed hybrid into the default shader source.
+    let (patched, legacy_fused) = if !physical && bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
+        && std::env::var("NVF_LEGACY_CLASSIC_LIGHT").is_ok_and(|v| v == "1") {
         match display_shader::legacy_fused_patched(&patched) {
             Some(fused) => (fused, true),
             None => {

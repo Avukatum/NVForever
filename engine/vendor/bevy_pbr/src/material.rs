@@ -378,8 +378,11 @@ pub struct MaterialsPlugin {
 impl Plugin for MaterialsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((PrepassPipelinePlugin, PrepassPlugin::new(self.debug_flags)));
-        app.init_resource::<NvfLegacyMaterialPrewarm>()
-            .add_plugins(bevy_render::extract_resource::ExtractResourcePlugin::<NvfLegacyMaterialPrewarm>::default());
+        let legacy = crate::nvf_renderer() == crate::NvfRenderer::Legacy;
+        if legacy {
+            app.init_resource::<NvfLegacyMaterialPrewarm>()
+                .add_plugins(bevy_render::extract_resource::ExtractResourcePlugin::<NvfLegacyMaterialPrewarm>::default());
+        }
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app
                 .init_gpu_resource::<SpecializedMaterialPipelineCache>()
@@ -412,9 +415,6 @@ impl Plugin for MaterialsPlugin {
                             .after(prepare_assets::<RenderMesh>)
                             .after(collect_meshes_for_gpu_building)
                             .after(set_mesh_motion_vector_flags),
-                        nvf_prewarm_materials
-                            .in_set(RenderSystems::Specialize)
-                            .after(specialize_material_meshes),
                         queue_material_meshes.in_set(RenderSystems::QueueMeshes),
                     ),
                 )
@@ -432,6 +432,9 @@ impl Plugin for MaterialsPlugin {
                         queue_shadows.in_set(RenderSystems::QueueMeshes),
                     ),
                 );
+            if legacy {
+                render_app.add_systems(Render, nvf_prewarm_materials.in_set(RenderSystems::Specialize).after(specialize_material_meshes));
+            }
         }
     }
 }
