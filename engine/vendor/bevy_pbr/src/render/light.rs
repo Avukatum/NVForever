@@ -234,6 +234,9 @@ pub struct GpuLights {
     rect_lights: [GpuRectLight; MAX_RECT_LIGHTS],
     legacy_directional_rgb: [Vec4; MAX_DIRECTIONAL_LIGHTS],
     legacy_specular_scale: f32,
+    // GL index-aligned colours in the existing per-view uniform, not the
+    // nearly full clustered-light UBO. Vulkan uses a separate storage buffer.
+    legacy_local_rgb: [Vec4; crate::cluster::MAX_UNIFORM_BUFFER_CLUSTERABLE_OBJECTS],
 }
 
 // NOTE: When running bevy on Adreno GPU chipsets in WebGL, any value above 1 will result in a crash
@@ -1952,6 +1955,7 @@ pub fn prepare_lights(
     global_clusterable_object_meta
         .gpu_clustered_lights
         .write_buffer(&render_device, &render_queue);
+    let legacy_local_rgb = global_clusterable_object_meta.gpu_clustered_lights.legacy_uniform_rgb();
     // NVForever light view counts.
     nvf_lap.lap(NVF_GPU_LIGHTS);
 
@@ -2632,6 +2636,7 @@ pub fn prepare_lights(
             legacy_directional_rgb: if crate::nvf_renderer() == crate::NvfRenderer::Legacy {
                 core::array::from_fn(|i| crate::cluster::legacy_highlight_rgb(gpu_directional_lights[i].color))
             } else { [Vec4::ZERO; MAX_DIRECTIONAL_LIGHTS] },
+            legacy_local_rgb,
             legacy_specular_scale: if crate::nvf_renderer() == crate::NvfRenderer::Legacy {
                 let exposure = legacy_cameras.get(entity).map(|c| c.exposure)
                     .unwrap_or_else(|_| bevy_camera::Exposure::default().exposure());
@@ -5057,4 +5062,13 @@ pub fn extract_shadow_lod_origin(
         }
         None => render_shadow_lod_origin.0 = Default::default(),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_light_uniform_fits_gl_and_preserves_cluster_capacity() {
+    // encase ShaderType reports the actual GPU layout, not Rust's struct size.
+    assert!(u64::from(GpuLights::min_size()) <= 16384);
+    assert_eq!(crate::cluster::MAX_UNIFORM_BUFFER_CLUSTERABLE_OBJECTS, 204);
+    assert_eq!(crate::cluster::MAX_UNIFORM_BUFFER_CLUSTERABLE_OBJECTS * 16, 3264);
 }

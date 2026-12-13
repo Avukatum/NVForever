@@ -18,7 +18,7 @@ enum Mode { Linear, Add, AlphaMultiply }
 
 #[derive(Default)]
 pub(super) struct DisplayBlendCache {
-    variants: HashMap<CachedRenderPipelineId, (Mode, CachedRenderPipelineId)>,
+    variants: HashMap<CachedRenderPipelineId, Option<(Mode, CachedRenderPipelineId)>>,
     conversions: HashMap<TextureFormat, (CachedRenderPipelineId, CachedRenderPipelineId)>,
     texture: Option<(Extent3d, Texture, TextureView)>,
 }
@@ -28,9 +28,9 @@ fn has(f: &FragmentState, def: &str) -> bool {
 }
 
 fn alternate(cache: &PipelineCache, state: &mut DisplayBlendCache, id: CachedRenderPipelineId) -> Option<(Mode, CachedRenderPipelineId)> {
-    if let Some(&v) = state.variants.get(&id) { return Some(v); }
-    let mut d = cache.try_get_render_pipeline_descriptor(id)?.clone();
-    let f = d.fragment.as_mut()?;
+    if let Some(&v) = state.variants.get(&id) { return v; }
+    let descriptor = cache.try_get_render_pipeline_descriptor(id)?;
+    let f = descriptor.fragment.as_ref()?;
     // The marker is emitted by NifSurface only after its real base-material
     // and extension keys are checked, not inferred from a generic blend state.
     let (mode, def) = if has(f, "NVF_LEGACY_HW_ADD_ELIGIBLE") && has(f, "NVF_LEGACY_STATIC_UNLIT") {
@@ -39,8 +39,16 @@ fn alternate(cache: &PipelineCache, state: &mut DisplayBlendCache, id: CachedRen
         (Mode::AlphaMultiply, "NVF_LEGACY_HW_DISPLAY_ALPHA")
     } else if has(f, "NVF_LEGACY_HW_MULTIPLY_ELIGIBLE") && has(f, "BLEND_MULTIPLY") {
         (Mode::AlphaMultiply, "NVF_LEGACY_HW_DISPLAY_MULTIPLY")
-    } else { return None; };
-    if d.multisample.count != 1 || f.targets.len() != 1 { return None; }
+    } else {
+        state.variants.insert(id, None);
+        return None;
+    };
+    if descriptor.multisample.count != 1 || f.targets.len() != 1 {
+        state.variants.insert(id, None);
+        return None;
+    }
+    let mut d = descriptor.clone();
+    let f = d.fragment.as_mut()?;
     let t = f.targets[0].as_mut()?;
     let old_blend = t.blend?;
     t.format = TextureFormat::Rgba16Float;
@@ -53,7 +61,7 @@ fn alternate(cache: &PipelineCache, state: &mut DisplayBlendCache, id: CachedRen
     f.shader_defs.push(def.into());
     d.label = Some(format!("legacy-display-{def}").into());
     let v = (mode, cache.queue_render_pipeline(d));
-    state.variants.insert(id, v);
+    state.variants.insert(id, Some(v));
     Some(v)
 }
 
@@ -86,8 +94,8 @@ fn convert(ctx: &mut RenderContext, pipeline: &RenderPipeline, bind: &BindGroup,
 // additive runs from alpha/multiply: on an SDR UNORM destination addition
 // saturates at 1 before a later nonadditive draw. For positive additions,
 // saturating at the run boundary gives the same result as per-draw saturation.
-pub(super) fn render(
-    state: &mut DisplayBlendCache, world: &World, ctx: &mut RenderContext,
+pub(super) fn render<'w>(
+    state: &mut DisplayBlendCache, world: &'w World, ctx: &mut RenderContext<'w>,
     view: Entity, target: &ViewTarget, depth: &ViewDepthStencilTexture,
     phase: &SortedRenderPhase<Transparent3d>,
 ) -> bool {

@@ -286,7 +286,9 @@ pub(crate) fn legacy_rgb_binding_enabled(device: &RenderDevice, ty: BufferBindin
         || std::env::var("NVF_LEGACY_CLASSIC_LIGHT").is_ok_and(|v| v == "0") { return false; }
     let limits = device.limits();
     match ty {
-        BufferBindingType::Uniform => limits.max_uniform_buffers_per_shader_stage >= 12,
+        // GL uses the spare capacity of the existing per-view Lights UBO,
+        // not another fragment binding (the GL stage binding budget is tight).
+        BufferBindingType::Uniform => false,
         BufferBindingType::Storage { .. } => limits.max_storage_buffers_per_shader_stage >= 8,
     }
 }
@@ -359,8 +361,20 @@ impl GpuClusteredLights {
         self.data.write_buffer(render_device, render_queue);
         if let Some(rgb) = &mut self.legacy_rgb {
             while rgb.len() < self.data.len() { rgb.push(Vec4::ZERO); }
-            rgb.write_buffer(render_device, render_queue);
+            rgb.write_buffer_if_changed(render_device, render_queue);
         }
+    }
+
+    pub(crate) fn legacy_uniform_rgb(&self) -> [Vec4; MAX_UNIFORM_BUFFER_CLUSTERABLE_OBJECTS] {
+        let mut rgb = [Vec4::ZERO; MAX_UNIFORM_BUFFER_CLUSTERABLE_OBJECTS];
+        if !self.is_storage_buffer && crate::nvf_renderer() == crate::NvfRenderer::Legacy {
+            for (i, dst) in rgb.iter_mut().enumerate() {
+                if let Some(light) = self.data.get(i as u32) {
+                    *dst = legacy_highlight_rgb(light.color_inverse_square_range);
+                }
+            }
+        }
+        rgb
     }
 
     pub(crate) fn legacy_rgb_binding(&self) -> Option<BindingResource<'_>> {
