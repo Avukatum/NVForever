@@ -34,4 +34,4 @@
 
 - [E021](experiments/E021.md) — `dfe13be5e`, единая цель SDR и прогрев зеркала и редактора, CI PASS [49132549479](https://github.com/Avukatum/NVForever/actions/runs/49132549479), AWAITING_TEST.
 
-- [E022](experiments/E022.md) — этап B, исходники `375273009` опубликованы. Глубина отражений и масок, освещение мира и меню, прозрачность, прогрев и загрузка ячеек. Идут проверки.
+- [E022](experiments/E022.md) — [CI PASS 49167215804](https://github.com/Avukatum/NVForever/actions/runs/49167215804), исходники `375273009`. Глубина отражений и масок, освещение мира и меню, прозрачность, прогрев и загрузка ячеек. AWAITING_TEST.
