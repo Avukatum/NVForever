@@ -78,9 +78,9 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
         let range = d2 * (*light).color_inverse_square_range.w;
         let raw_nl = dot(s.normal, delta);
         if range >= 1.0 || raw_nl <= 0.0 { continue; }
-        let inverse_distance = inverseSqrt(max(d2, 0.0001));
+        let inverse_distance = inverseSqrt(max(d2, 1e-20));
         let L = delta * inverse_distance;
-        let ndotl = saturate(raw_nl * inverse_distance);
+        let ndotl = saturate(raw_nl * min(inverse_distance, 100.0));
         // Match the production display-light patch (GAME_ATTENUATION), not Bevy inverse square.
         var attenuation = saturate(1.0 - range);
         let spot = index >= ranges.first_spot_light_index_offset;
@@ -88,7 +88,7 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
             var dir = vec3((*light).light_custom_data.x, 0.0, (*light).light_custom_data.y);
             dir.y = sqrt(max(0.0, 1.0 - dir.x * dir.x - dir.z * dir.z));
             if ((*light).flags & mt::POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u { dir.y = -dir.y; }
-            let cone = saturate(dot(-dir, delta * inverseSqrt(max(d2, 1e-20))) * (*light).light_custom_data.z + (*light).light_custom_data.w);
+            let cone = saturate(dot(-dir, L) * (*light).light_custom_data.z + (*light).light_custom_data.w);
             attenuation *= cone * cone;
         }
         if attenuation <= 0.0 { continue; }
