@@ -4,6 +4,12 @@
 
 ## Точка продолжения
 
+[код 2026-12-13] **E022, этап A сохранён локально.** Исходники legacy-opengl на `375273009318ce54d4d17cec936bf95f9504f6a9`, документы на work от main. Проверены отдельные варианты шейдеров и 16 тестов планировщика и измерений. Полная компиляция приложения, публикация и GitHub Actions ещё не проводились. CI и аппаратные результаты E021 относятся только к E021.
+
+[план] Остановка по поручению владельца до перехода на Medium. После команды продолжить по [журналу E022](experiments/E022.md) с этапа B. При обычных ошибках исправлять и повторять E022. Новое архитектурное решение сначала обсудить с владельцем. База сравнения и результаты E021 сохранены ниже.
+
+## Предыдущие результаты и решения
+
 [наблюдение 2026-12-13] E021 hardware PARTIAL PASS, owner log 4713 physical lines, source dfe13be5e9cdef9a52d903537ed850c55f2af5d0, CI 49132549479; executable/launcher checksums OK, hardware P5200 GL 4.6 Mesa 26.2.4, Vanilla Low 1280×800 ru, Vsync/Fifo only, exit 0 L4712, no ERROR/panic. First extended gameplay test through creator, Vigor Tester and Mojave exterior; visual parity/flash/mirror actual visibility not reported, natural intro end untested. Skip 2.6s L376; camera restored L387, modifiers L431 ~167ms later. No uncapped or matched-camera/Wine comparison.
 
 **Interior**: L929–1028 early light view 60FPS, GPU wall 14–15ms; L1102–1234 dialogue 22–25FPS, L1176/1190/1215/1229 wall 38.68–41.61ms, opaque 9.66–11.44ms, transparent 26.25–27.55ms vs E020 41.24–46.61 / 8.93–9.96 / 29.80–34.21ms (indicative, not matched views). Later heavy L1251/1268 wall 49.31/58.68ms, opaque 16.13/20.83, transparent 29.20/32.39; FPS 18/15 L1250/1265. L1642–1805 39–60FPS, L1922–2967 after tester 36–60, many 46–53. L2759/2812/2844 wall 13.63–13.77ms, transparent 2.63–2.66ms, conversion 1.53–1.59ms. L1143–1267 ~242–243 Lit vs 13 reference commands (2 base, 11 surface/shader), ~95% of classified commands, not pixel/time coverage. Compact L1178 etc 65 batches, hw24 (7 Add/16 Alpha/1 Multiply), ref41, cold0, 40 conversions/switches, 41 passes, E020 planned 22 pairs (44 conversions) same order, not measured historical count. Full conversion sum unavailable in these windows: partial 4.21–4.44ms L1176–1229, not total; no extrapolation. Compact successful, but 40 transitions is excessive; audit reference reasons and equivalent blend eligibility, persistent target with safe boundaries, no sorting change. Do not blanket convert special/refraction/UI effects. Preserve Lit and original visual requirements.
