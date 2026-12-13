@@ -1832,7 +1832,7 @@ impl PlayerBody {
         commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &mut ActorCtx,
         worn: &[FormId], look: Option<&fnv_actor::Look>,
     ) -> Result<Self, String> {
-        Ok(Self { body: Some(build(commands,parent,world,ctx,worn,look)?), ..Self::default() })
+        Ok(Self { body: Some(build(commands,parent,world,ctx,worn,look,false)?), ..Self::default() })
     }
 
     /// The clips heard (`anim_sounds.rs`): the animator of the rig in view (the
@@ -2287,6 +2287,13 @@ fn default_eye(skel: &PreparedSkeleton, head: usize) -> Vec3 {
     bind.inverse().transform_point3(world.into())
 }
 
+// first_person::appearance strips all face shape coefficients and head
+// parts. FGTS still tints the arms. Keep their live animation and bindings
+// only for a head edit with unchanged rig, outfit and skin inputs.
+fn same_arms(old: &fnv_actor::Look, new: &fnv_actor::Look) -> bool {
+    old.race == new.race && old.female == new.female && old.facegen.fgts == new.facegen.fgts
+}
+
 #[allow(clippy::too_many_arguments)]
 fn ensure_body(
     mut commands: Commands,
@@ -2346,22 +2353,21 @@ fn ensure_body(
         if creator_trace {
             info!("PERF-009 player rebuild begin: t={:.3}s look_changed={look_changed} look_due={look_due} forced={force_body} has_old={}", real.elapsed_secs_f64(), state.body.is_some());
         }
-        let old = state.body.take();
-        if let Some(old) = &old {
-            commands.entity(old.third.root).despawn();
-            if let Some(f) = &old.first {
-                commands.entity(f.lens.map_or(f.root, |[outer, _]| outer)).despawn();
-            }
-        }
+        let reuse_first = coalesce && !force_weapon && state.body.as_ref().is_some_and(|b| {
+            b.first.is_some() && b.worn == worn && b.change == change
+                && b.look.as_ref().zip(look.as_ref()).is_some_and(|(o, n)| same_arms(o, n))
+        });
+        // Keep the previous entity tree intact until preparation succeeds.
+        // Both the replacement and retirement are deferred in this system.
         let mut ctx = ActorCtx { cache: &mut parts, models: &mut models };
-        let built = build(&mut commands, world_root, &world, &mut ctx, &worn, look.as_ref());
+        let built = build(&mut commands, world_root, &world, &mut ctx, &worn, look.as_ref(), reuse_first);
         if let Some(began) = rebuild_began {
             let elapsed = began.elapsed();
             if coalesce {
                 *last_look += elapsed.as_secs_f32();
             }
             if creator_trace {
-                info!("PERF-009 player rebuild prepared: t={:.3}s cpu_wall_ms={:.2} ok={} (deferred entity commands, GPU not measured)", real.elapsed_secs_f64(), elapsed.as_secs_f64() * 1000.0, built.is_ok());
+                info!("PERF-009 player rebuild prepared: t={:.3}s cpu_wall_ms={:.2} ok={} reuse_first={reuse_first} (deferred entity commands, GPU not measured)", real.elapsed_secs_f64(), elapsed.as_secs_f64() * 1000.0, built.is_ok());
             }
         }
         match built {
@@ -2369,7 +2375,14 @@ fn ensure_body(
                 // The new body goes on with the old one's clips and pose: no T-pose while
                 // its clips would fade in [owner 2026-10-17: "a few frames where the model
                 // is t posing"].
-                if let Some(old) = &old {
+                if let Some(mut old) = state.body.take() {
+                    commands.entity(old.third.root).despawn();
+                    if reuse_first {
+                        b.first = old.first.take();
+                        b.first_addons = old.first_addons;
+                    } else if let Some(f) = &old.first {
+                        commands.entity(f.lens.map_or(f.root, |[outer, _]| outer)).despawn();
+                    }
                     b.third.animator.continue_from(&old.third.animator);
                     info!("player body: rebuilt; it goes on with the old body's {} clips and pose", b.third.animator.layers.len());
                     if let (Some(n), Some(o)) = (b.first.as_mut(), old.first.as_ref()) {
@@ -2391,7 +2404,7 @@ fn ensure_body(
                 rebuilt = true;
             }
             Err(e) => {
-                warn!("player body: {e}; playing without one");
+                warn!("player body: {e}; replacement failed, retained_previous={}", state.body.is_some());
                 state.failed = Some(e);
                 return;
             }
@@ -2595,7 +2608,7 @@ fn weapon_zero_shapes_warning(view: View, path: &str, shapes: usize) -> Option<S
 /// The least time between two body rebuilds for a changed look, seconds.
 const LOOK_REBUILD: f32 = 0.1;
 
-fn build(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &mut ActorCtx, worn: &[FormId], look: Option<&fnv_actor::Look>) -> Result<Body, String> {
+fn build(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &mut ActorCtx, worn: &[FormId], look: Option<&fnv_actor::Look>, reuse_first: bool) -> Result<Body, String> {
     let a = world.resolve_as(FormId::PLAYER_BASE.0, FormId::PLAYER_REF.0, Some(worn), look)?;
     // The armour pieces drawn (an addon in the Backpack slot is left out while a weapon
     // with Hide Backpack is held).
@@ -2608,15 +2621,20 @@ fn build(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &mut 
     }
     info!("player body: armour drawn {drawn:?}");
     let scale = a.race_height as f32;
-    let third = build_rig(commands, parent, world, ctx, &a, View::Third, None)?;
     let vfs = ctx.models.data.vfs.clone();
     // A held weapon's own addons (WEAP BIPL, `equipped`) are worn by the first-person
     // arms only when the weapon has no model of its own for that view: the Bladed
     // Gauntlet's or the knuckles' hand model is all there is of them (#3226). The power
     // fist's metal hand stays the third-person body's: its rigid model is drawn over the
     // arms' bare hand (`first_person::wears_weapon_addons`).
-    let first_worn = first_person::first_person_worn(&world.actors, worn);
-    let first_a = if first_worn.len() == worn.len() { None } else { Some(world.resolve_as(FormId::PLAYER_BASE.0, FormId::PLAYER_REF.0, Some(&first_worn), look)?) };
+    let first_worn = if reuse_first { Vec::new() } else { first_person::first_person_worn(&world.actors, worn) };
+    // Finish all fallible appearance resolution before spawning anything.
+    let first_a = if reuse_first || first_worn.len() == worn.len() { None } else { Some(world.resolve_as(FormId::PLAYER_BASE.0, FormId::PLAYER_REF.0, Some(&first_worn), look)?) };
+    let third = build_rig(commands, parent, world, ctx, &a, View::Third, None)?;
+    if reuse_first {
+        return Ok(Body { worn: worn.to_vec(), look: look.cloned(), change: world.change(FormId::PLAYER_REF.0),
+            female: a.female, scale, third, first: None, first_addons: Vec::new() });
+    }
     let (fa, shows) = first_person::appearance(&world.actors, first_a.as_ref().unwrap_or(&a), |p| vfs.exists(p));
     let first = match build_rig(commands, parent, world, ctx, &fa, View::First, Some(&shows)) {
         Ok(r) => Some(r),
@@ -5274,6 +5292,20 @@ fn drive_body(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creator_reuses_arms_only_for_unchanged_race_sex_and_tint() {
+        let old = fnv_actor::Look { race: FormId(1), female: false, hair: None, hair_color: None,
+            eyes: None, head_parts: vec![], facegen: Default::default() };
+        let mut new = old.clone();
+        new.facegen.fggs.push(0.1);
+        new.hair = Some(FormId(2));
+        assert!(same_arms(&old, &new));
+        new.facegen.fgts.push(0.1);
+        assert!(!same_arms(&old, &new));
+        assert!(!same_arms(&old, &fnv_actor::Look { female: true, ..old.clone() }));
+        assert!(!same_arms(&old, &fnv_actor::Look { race: FormId(3), ..old.clone() }));
+    }
 
     #[test]
     fn first_person_pistol_steps_at_the_originals_pace() {
