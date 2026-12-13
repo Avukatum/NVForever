@@ -66,7 +66,7 @@ impl Compiler {
         let functions = production_display_shader::display_patched(&production_display_shader::unix_lines(&functions)).expect("display hook");
         let functions = production_ambient_occlusion_hook::hook_patched(&functions).expect("AO hook");
         let functions = production_reflection_gate::gate_patched(&functions).expect("reflection gate");
-        let functions = production_display_shader::legacy_fused_patched(&functions).expect("Legacy Lit adapter anchors");
+        // E020 production no longer installs the E019 hybrid adapter.
         compiler.register("bevy_pbr/render/pbr_functions.wesl", functions);
         let lighting = fs::read_to_string(engine.join("vendor/bevy_pbr/src/render/pbr_lighting.wesl"))
             .expect("production lighting shader");

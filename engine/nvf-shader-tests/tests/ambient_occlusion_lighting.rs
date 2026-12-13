@@ -185,35 +185,64 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
             }),
         ).expect("production opaque fragment translates to SPIR-V");
     }
-    // The independently selected classical direct-light path must compose in the actual
-    // NIF shader, including ordinary alpha-test and the observed in-shader tonemap path.
-    // Use the display-colour lighting patch too, not the unpatched Bevy attenuation.
+    // E020: compile the actual selected ordinary NIF fragment with the same
+    // display hook as production; never inject the rejected E019 hybrid here.
     let mut compiler = Compiler::with_legacy_display_lighting();
-    let modern = compiler.compile("nvf_assets/nif_material.wesl", &["VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG"]);
-    assert!(!has_fn(&modern, "evaluate_light"), "Modern has no Legacy Lit kernel");
-    for (storage, extra) in [(true, vec![]), (true, vec!["MAY_DISCARD"]), (true, vec!["NVF_LEGACY_SKIP_ZERO_LIGHT"]), (true, vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_LINEAR"]), (true, vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_REINHARD"]), (true, vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"]), (true, vec!["MAY_DISCARD", "STANDARD_MATERIAL_NORMAL_MAP", "NVF_AMBIENT_OCCLUSION", "NVF_LEGACY_SKIP_ZERO_LIGHT", "TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"]), (false, vec!["MAY_DISCARD", "STANDARD_MATERIAL_NORMAL_MAP", "NVF_LEGACY_SKIP_ZERO_LIGHT", "TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"])] {
-        let mut defs = vec!["VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG", "NVF_LEGACY_CLASSIC_LIGHT"];
-        defs.extend(extra);
-        let compiled = compiler.compile_view("nvf_assets/nif_material.wesl", &defs, storage);
-        assert!(has_fn(&compiled, "nvf_legacy_classic_highlight"), "{defs:?}");
-        // The selected ambient function has no specular BRDF or cancellation; its only
-        // remaining approximation is the diffuse non-world fallback.
-        assert!(has_fn(&compiled, "evaluate_light"), "the standalone direct kernel composes: {defs:?}");
-        let (_, ambient) = compiled.module.functions.iter().find(|(_, f)|
-            f.name.as_deref().is_some_and(|n| n.contains("ambient_light")))
-            .expect("ordinary lighting ambient function");
-        let ambient_brdf_calls = ambient.body.iter().filter(|stmt| matches!(stmt, naga::Statement::Call { function, .. } if compiled.module.functions[*function].name.as_deref().is_some_and(|n| n.contains("F_AB")))).count();
-        assert_eq!(ambient_brdf_calls, 1, "only diffuse ambient BRDF remains");
-        naga::back::spv::write_vec(
-            &compiled.module, &compiled.info, &naga::back::spv::Options::default(),
-            Some(&naga::back::spv::PipelineOptions { shader_stage: naga::ShaderStage::Fragment, entry_point: "fragment".into() }),
-        ).expect("classical direct lighting fragment translates to SPIR-V");
-        // Inspect the actual Naga output of the paired kernel, not just its name.
-        let (_, prepare) = compiled.module.functions.iter().find(|(_, f)| f.name.as_deref().is_some_and(|n| n.contains("prepare_lit"))).expect("material-side lobe preparation");
-        assert_eq!(prepare.arguments.len(), 6, "CPU lobe reaches the direct kernel");
-        if defs.contains(&"STANDARD_MATERIAL_NORMAL_MAP") {
-            assert!(has_fn(&compiled, "apply_normal_mapping"), "normal map remains active");
+    let reference = compiler.compile_view("nvf_assets/nif_material.wesl",
+        &["VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG"], false);
+    assert!(has_fn(&reference, "apply_pbr_lighting"));
+    assert!(!has_fn(&reference, "shade_world"));
+    for storage in [false, true] {
+        for extra in [
+            vec![],
+            vec!["MAY_DISCARD", "STANDARD_MATERIAL_NORMAL_MAP"],
+            vec!["MAY_DISCARD", "STANDARD_MATERIAL_NORMAL_MAP", "DEPTH_PREPASS", "TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"],
+            vec!["STANDARD_MATERIAL_NORMAL_MAP", "NVF_AMBIENT_OCCLUSION", "NVF_SUN_VISIBILITY", "NVF_CLOUD_VISIBILITY", "DEPTH_PREPASS"],
+        ] {
+            let mut defs = vec!["VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG", "NVF_LEGACY_WORLD_LIT"];
+            defs.extend(extra);
+            let compiled = compiler.compile_view("nvf_assets/nif_material.wesl", &defs, storage);
+            assert!(has_fn(&compiled, "shade_world"), "{defs:?}");
+            for rejected in ["apply_pbr_lighting", "nvf_apply_pbr_lighting", "evaluate_light", "prepare_lit", "EnvBRDFApprox", "D_GGX", "F_AB"] {
+                assert!(!has_fn(&compiled, rejected), "unexpected {rejected}: {defs:?}");
+            }
+            assert!(!compiled.module.types.iter().any(|(_, t)| t.name.as_deref().is_some_and(|n| n.contains("LightingInput"))), "{defs:?}");
+            assert!(compiled.module.types.iter().any(|(_, t)| t.name.as_deref().is_some_and(|n| n.contains("LegacyMaterialSample"))), "{defs:?}");
+            if defs.contains(&"STANDARD_MATERIAL_NORMAL_MAP") {
+                assert!(has_fn(&compiled, "apply_normal_mapping"), "normal map remains active");
+            }
+            naga::back::spv::write_vec(
+                &compiled.module, &compiled.info, &naga::back::spv::Options::default(),
+                Some(&naga::back::spv::PipelineOptions { shader_stage: naga::ShaderStage::Fragment, entry_point: "fragment".into() }),
+            ).expect("E020 actual selected Lit fragment translates to SPIR-V");
+            // Desktop GL's uniform-buffer variant, without optional contact-depth
+            // sampling. Full hardware pipeline validation remains a separate gate.
+            #[cfg(feature = "legacy-gl-depth")]
+            if !storage && !defs.contains(&"NVF_AMBIENT_OCCLUSION") {
+                use naga::{back::glsl, proc::BoundsCheckPolicies};
+                let mut source = String::new();
+                let options = glsl::Options { version: glsl::Version::Desktop(450), ..Default::default() };
+                let pipeline = glsl::PipelineOptions { shader_stage: naga::ShaderStage::Fragment, entry_point: "fragment".into(), multiview: None };
+                glsl::Writer::new(&mut source, &compiled.module, &compiled.info, &options, &pipeline, BoundsCheckPolicies::default())
+                    .expect("E020 desktop GL writer").write().expect("E020 desktop GLSL");
+                assert!(source.contains("shade_world") && !source.contains("apply_pbr_lighting"));
+                if std::env::var_os("NVF_LEGACY_GLSLANG").is_some() {
+                    let path = std::env::temp_dir().join(format!("nvf-e020-lit-{}.frag", std::process::id()));
+                    std::fs::write(&path, &source).expect("write selected GLSL");
+                    let result = std::process::Command::new("glslangValidator").arg("-S").arg("frag").arg(&path).output().expect("GLSL validator");
+                    let _ = std::fs::remove_file(path);
+                    assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+                }
+            }
         }
     }
-
+    // Exercise the actual hot SDR additive path, not only the no-tonemap variant.
+    for storage in [false, true] {
+        let defs = ["NVF_LEGACY_STATIC_UNLIT", "NVF_LEGACY_NO_FADE", "VIEW_TRANSMISSION_TEXTURE", "VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG", "PREMULTIPLY_ALPHA", "BLEND_PREMULTIPLIED_ALPHA", "TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"];
+        let compiled = compiler.compile_view("nvf_assets/nif_material.wesl", &defs, storage);
+        assert!(!has_fn(&compiled, "apply_pbr_lighting"));
+        assert!(has_fn(&compiled, "add_display") && binds(&compiled, 24));
+        naga::back::spv::write_vec(&compiled.module, &compiled.info, &naga::back::spv::Options::default(),
+            Some(&naga::back::spv::PipelineOptions { shader_stage: naga::ShaderStage::Fragment, entry_point: "fragment".into() })).expect("E020 SDR additive SPIR-V");
+    }
 }

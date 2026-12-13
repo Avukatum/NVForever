@@ -1382,7 +1382,7 @@ fn nif_fragment(
     // Bevy's pbr_input_from_standard_material fills the emissive light in only for lit
     // materials, so an unlit shape's stays black: it is read from the material here
     // (without the glow map, which unlit effect shapes do not use).
-    @if(!NVF_LEGACY_STATIC_UNLIT) if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u {
+    @if(!NVF_LEGACY_STATIC_UNLIT && !NVF_LEGACY_WORLD_LIT) if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u {
         pbr_input.material.emissive = standard_material(in.instance_index).emissive;
     }
     @if(NVF_LEGACY_STATIC_UNLIT) pbr_input.material.emissive = standard_material(in.instance_index).emissive;
@@ -1410,7 +1410,9 @@ fn nif_fragment(
 
     @if(PREPASS_PIPELINE) let out = deferred_output(in, pbr_input);
     @if(!PREPASS_PIPELINE) var out: FragmentOutput;
-    @if(!PREPASS_PIPELINE && !NVF_LEGACY_STATIC_UNLIT) if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
+    @if(!PREPASS_PIPELINE && NVF_LEGACY_WORLD_LIT) let lit_surface = true;
+    @if(!PREPASS_PIPELINE && !NVF_LEGACY_WORLD_LIT) let lit_surface = (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u;
+    @if(!PREPASS_PIPELINE && !NVF_LEGACY_STATIC_UNLIT) if lit_surface {
         // Hot light source (hot_light): the emitted light is added after the lighting.
         @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY) let hot_e = pbr_input.material.emissive.rgb;
         @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY) pbr_input.material.emissive = vec4(vec3(0.0), pbr_input.material.emissive.a);
@@ -1533,7 +1535,7 @@ fn nif_fragment(
             out.color = vec4(out.color.rgb + reflection, out.color.a);
         }
     } else {
-        out.color = unlit_surface_colour(pbr_input.material.base_color, pbr_input.material.emissive.rgb, pbr_input.material.flags, surface.emissive_rule.y);
+        @if(!NVF_LEGACY_WORLD_LIT) out.color = unlit_surface_colour(pbr_input.material.base_color, pbr_input.material.emissive.rgb, pbr_input.material.flags, surface.emissive_rule.y);
     }
     @if(!PREPASS_PIPELINE && NVF_LEGACY_STATIC_UNLIT) out.color = unlit_surface_colour(pbr_input.material.base_color, pbr_input.material.emissive.rgb, pbr_input.material.flags, surface.emissive_rule.y);
     @if(!PREPASS_PIPELINE) out.color = vec4(mix(out.color.rgb, surface.holes_edge.rgb, holes_band), out.color.a);
