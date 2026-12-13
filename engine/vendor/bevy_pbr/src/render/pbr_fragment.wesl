@@ -236,6 +236,7 @@ pbr_input.material.uv_transform = uv_transform;
     // Keep the shared base-colour, UV, parallax, alpha and view/normal setup.
     @if(!NVF_LEGACY_STATIC_UNLIT)
     if ((flags & pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u) {
+@if(!NVF_LEGACY_WORLD_LIT) {
 @if(BINDLESS) {
         pbr_input.material.ior = pbr_bindings::material_array[material_indices[slot].material].ior;
         pbr_input.material.attenuation_color =
@@ -249,6 +250,7 @@ pbr_input.material.uv_transform = uv_transform;
         pbr_input.material.attenuation_distance = pbr_bindings::material.attenuation_distance;
 }
 
+}
         // reflectance
 @if(BINDLESS)
         pbr_input.material.reflectance =
@@ -331,6 +333,8 @@ pbr_input.material.uv_transform = uv_transform;
         }
         pbr_input.material.emissive = emissive;
 
+        // Legacy's actual base-material key excludes metallic/ORM.
+@if(!NVF_LEGACY_WORLD_LIT) {
         // metallic and perceptual roughness
 @if(BINDLESS)
         var metallic: f32 = pbr_bindings::material_array[material_indices[slot].material].metallic;
@@ -516,6 +520,13 @@ pbr_input.material.uv_transform = uv_transform;
         }
         pbr_input.material.diffuse_transmission = diffuse_transmission;
 
+}
+@if(NVF_LEGACY_WORLD_LIT) {
+        @if(BINDLESS)
+        pbr_input.material.perceptual_roughness = pbr_bindings::material_array[material_indices[slot].material].perceptual_roughness;
+        @else
+        pbr_input.material.perceptual_roughness = pbr_bindings::material.perceptual_roughness;
+}
         var diffuse_occlusion: vec3<f32> = vec3(1.0);
         var specular_occlusion: f32 = 1.0;
 @if(VERTEX_UVS)

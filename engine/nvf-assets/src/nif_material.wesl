@@ -1570,22 +1570,27 @@ fn nif_fragment(
         // Fogged as a surface, black vertex colour still added the room's fog colour, and
         // a ONE / ONE glow card with no texture (Gomorrah's wall sconces) was a flat,
         // hard-edged board of fog colour.
-        @if(!NVF_LEGACY_STATIC_UNLIT || TONEMAP_IN_SHADER) let fogged_black = main_pass_post_lighting_processing(pbr_input, vec4(0.0, 0.0, 0.0, 1.0));
-        @if(!NVF_LEGACY_STATIC_UNLIT || TONEMAP_IN_SHADER) let fogged = vec4(fogged_addition(main_pass_post_lighting_processing(pbr_input, vec4(out.color.rgb, 1.0)).rgb, fogged_black.rgb), 1.0);
-        @if(NVF_LEGACY_STATIC_UNLIT && !TONEMAP_IN_SHADER) let fogged = vec4(legacy_additive_fog(out.color.rgb, pbr_input.material.flags, pbr_input.world_position.xyz), 1.0);
-        @if(!ADD_LINEAR && !NVF_LEGACY_STATIC_UNLIT) let behind = textureSampleLevel(view_transmission_texture, view_transmission_sampler, transmission_uv(frag_coord_to_uv(in.position.xy)), 0.0).rgb;
-        @if(!ADD_LINEAR && !NVF_LEGACY_STATIC_UNLIT) out.color = vec4(add_display(fogged.rgb, add_a, behind), 0.0);
-        // Zero contribution is exactly a no-op in the additive blend. Do not fetch
-        // opaque colour or evaluate the display powers for those texels.
-        @if(!ADD_LINEAR && NVF_LEGACY_STATIC_UNLIT) {
+        @if(NVF_LEGACY_STATIC_UNLIT && !ADD_LINEAR) {
+            let source = out.color.rgb;
             out.color = vec4(0.0);
-            if saturate(add_a) > 0.0 && any(fogged.rgb > vec3(0.0)) {
-                let behind = textureSampleLevel(view_transmission_texture, view_transmission_sampler, transmission_uv(frag_coord_to_uv(in.position.xy)), 0.0).rgb;
-                out.color = vec4(add_display(fogged.rgb, add_a, behind), 0.0);
+            if saturate(add_a) > 0.0 && any(source != vec3(0.0)) {
+                @if(TONEMAP_IN_SHADER) let fogged_black = main_pass_post_lighting_processing(pbr_input, vec4(0.0, 0.0, 0.0, 1.0));
+                @if(TONEMAP_IN_SHADER) let fogged = fogged_addition(main_pass_post_lighting_processing(pbr_input, vec4(source, 1.0)).rgb, fogged_black.rgb);
+                @if(!TONEMAP_IN_SHADER) let fogged = legacy_additive_fog(source, pbr_input.material.flags, pbr_input.world_position.xyz);
+                if any(fogged > vec3(0.0)) {
+                    let behind = textureSampleLevel(view_transmission_texture, view_transmission_sampler, transmission_uv(frag_coord_to_uv(in.position.xy)), 0.0).rgb;
+                    out.color = vec4(add_display(fogged, add_a, behind), 0.0);
+                }
             }
         }
-        // NifSurface::add_linear: the colour added as it is, in linear light.
-        @if(ADD_LINEAR) out.color = vec4(fogged.rgb * saturate(add_a), 0.0);
+        @else {
+            @if(!NVF_LEGACY_STATIC_UNLIT || TONEMAP_IN_SHADER) let fogged_black = main_pass_post_lighting_processing(pbr_input, vec4(0.0, 0.0, 0.0, 1.0));
+            @if(!NVF_LEGACY_STATIC_UNLIT || TONEMAP_IN_SHADER) let fogged = vec4(fogged_addition(main_pass_post_lighting_processing(pbr_input, vec4(out.color.rgb, 1.0)).rgb, fogged_black.rgb), 1.0);
+            @if(NVF_LEGACY_STATIC_UNLIT && !TONEMAP_IN_SHADER) let fogged = vec4(legacy_additive_fog(out.color.rgb, pbr_input.material.flags, pbr_input.world_position.xyz), 1.0);
+            @if(!ADD_LINEAR) let behind = textureSampleLevel(view_transmission_texture, view_transmission_sampler, transmission_uv(frag_coord_to_uv(in.position.xy)), 0.0).rgb;
+            @if(!ADD_LINEAR) out.color = vec4(add_display(fogged.rgb, add_a, behind), 0.0);
+            @if(ADD_LINEAR) out.color = vec4(fogged.rgb * saturate(add_a), 0.0);
+        }
     } else {
         out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     }

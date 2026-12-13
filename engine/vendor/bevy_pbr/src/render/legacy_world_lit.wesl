@@ -53,7 +53,8 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
         gloss = max(n, 0.0001);
         norm = (n + 2.0) / (8.0 * PI);
     }
-    let spec_strength = strength * norm * exposure;
+    // Factor the view-dependent part of the display-to-highlight transform out of both loops.
+    let spec_strength = strength * (norm * exposure * pow(max(scale, 1e-8), 1.2));
     let view_z = dot(vec4(vb::view.view_from_world[0].z, vb::view.view_from_world[1].z,
         vb::view.view_from_world[2].z, vb::view.view_from_world[3].z), s.position);
     let cluster = clusters::view_fragment_cluster_index(s.fragment, view_z, s.orthographic);
@@ -64,7 +65,7 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
     @if(NVF_AMBIENT_OCCLUSION) let ao = nvf_ambient_visibility(s.fragment, -view_z);
     @if(NVF_AMBIENT_OCCLUSION) let lamp_ao = nvf_ao_multibounce_display(nvf_lamp_visibility(ao), s.base.rgb);
     @if(NVF_AMBIENT_OCCLUSION) let shadowed_ao = nvf_shadowed_lamp_visibility(lamp_ao);
-    @if(NVF_AMBIENT_OCCLUSION) let spec_ao = nvf_specular_visibility(ao, max(dot(s.normal, s.eye), 0.0001), s.roughness * s.roughness);
+    @if(NVF_AMBIENT_OCCLUSION) let spec_ao = nvf_specular_visibility(ao, max(dot(s.normal, s.eye), 0.0001), pow(clamp(s.roughness, 0.089, 1.0), 2.0));
     @if(NVF_AMBIENT_OCCLUSION) let shadowed_spec_ao = nvf_shadowed_lamp_visibility(vec3(spec_ao)).x;
 
     // One traversal for point and spot lights. The only difference is the
@@ -80,14 +81,14 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
         let inverse_distance = inverseSqrt(max(d2, 0.0001));
         let L = delta * inverse_distance;
         let ndotl = saturate(raw_nl * inverse_distance);
-        let smooth = saturate(1.0 - range * range);
-        var attenuation = smooth * smooth / max(d2, 0.0001);
+        // Match the production display-light patch (GAME_ATTENUATION), not Bevy inverse square.
+        var attenuation = saturate(1.0 - range);
         let spot = index >= ranges.first_spot_light_index_offset;
         if spot {
             var dir = vec3((*light).light_custom_data.x, 0.0, (*light).light_custom_data.y);
             dir.y = sqrt(max(0.0, 1.0 - dir.x * dir.x - dir.z * dir.z));
             if ((*light).flags & mt::POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u { dir.y = -dir.y; }
-            let cone = saturate(dot(-dir, L) * (*light).light_custom_data.z + (*light).light_custom_data.w);
+            let cone = saturate(dot(-dir, delta * inverseSqrt(max(d2, 1e-20))) * (*light).light_custom_data.z + (*light).light_custom_data.w);
             attenuation *= cone * cone;
         }
         if attenuation <= 0.0 { continue; }
@@ -119,8 +120,7 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
             let nh = saturate(dot(s.normal, h) * inverseSqrt(max(dot(h, h), 1e-8)));
             @if(NVF_AMBIENT_OCCLUSION) let spec_visibility = mix(spec_ao, shadowed_spec_ao, fade);
             @else let spec_visibility = 1.0;
-            let k = max(scale, 1e-8);
-            highlight += pow(max(colour * k, vec3(0.0)), vec3(2.2)) / k
+            highlight += pow(max(colour, vec3(0.0)), vec3(2.2))
                 * (pow(nh, gloss) * weight * shadow * spec_visibility);
         }
     }
@@ -130,7 +130,8 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
         let light = &vb::lights.directional_lights[i];
         let L = (*light).direction_to_light;
         let ndotl = saturate(dot(s.normal, L));
-        if ndotl <= 0.0 { continue; }
+        @if(!NVF_SUN_VISIBILITY) if ndotl <= 0.0 { continue; }
+        @if(NVF_SUN_VISIBILITY) if ndotl <= 0.0 && nvf_sun_debug_mode() == 0u { continue; }
         var shadow = 1.0;
         if receives && ((*light).flags & mt::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
             shadow = shadows::fetch_directional_shadow(i, s.position, s.geometric_normal, view_z, s.fragment) * s.directional_shadow;
@@ -152,8 +153,7 @@ fn shade_world(s: LegacySurface) -> vec4<f32> {
         if has_specular && shadow > 0.0 {
             let h = L + s.eye;
             let nh = saturate(dot(s.normal, h) * inverseSqrt(max(dot(h,h), 1e-8)));
-            let k = max(scale, 1e-8);
-            highlight += pow(max(colour * k, vec3(0.0)), vec3(2.2)) / k * (pow(nh, gloss) * ndotl * shadow);
+            highlight += pow(max(colour, vec3(0.0)), vec3(2.2)) * (pow(nh, gloss) * ndotl * shadow);
         }
     }
     var ambient = vb::lights.ambient_color.rgb * exposure * s.occlusion;
