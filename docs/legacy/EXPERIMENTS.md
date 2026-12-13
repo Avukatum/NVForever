@@ -30,4 +30,4 @@
 
 - [E019](experiments/E019.md) — CI PASS 49050769102, hardware PARTIAL FUNCTIONAL PASS / PERFORMANCE FAIL: opaque 35.03–37.53ms vs E018 25.03–25.49ms; 16–17 FPS heavy, mirror/intro FAIL; E020 READY source work.
 
-- [E020](experiments/E020.md) — SOURCE IN_PROGRESS; прежний checkpoint отозван владельцем, no dispatch, самостоятельный Lit default обязателен.
+- [E020](experiments/E020.md) — CI PASS [49066139233](https://github.com/Avukatum/NVForever/actions/runs/49066139233), исходники `f46de80c8`. Ожидается аппаратная проверка.
