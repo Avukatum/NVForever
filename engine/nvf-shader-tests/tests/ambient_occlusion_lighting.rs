@@ -191,7 +191,7 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
     let mut compiler = Compiler::with_legacy_display_lighting();
     let modern = compiler.compile("nvf_assets/nif_material.wesl", &["VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG"]);
     assert!(!has_fn(&modern, "evaluate_light"), "Modern has no Legacy Lit kernel");
-    for (storage, extra) in [(true, vec![]), (true, vec!["MAY_DISCARD"]), (true, vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_LINEAR"]), (true, vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_REINHARD"]), (true, vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"]), (true, vec!["MAY_DISCARD", "STANDARD_MATERIAL_NORMAL_MAP", "NVF_AMBIENT_OCCLUSION", "NVF_LEGACY_SKIP_ZERO_LIGHT", "TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"]), (false, vec!["MAY_DISCARD", "STANDARD_MATERIAL_NORMAL_MAP", "NVF_LEGACY_SKIP_ZERO_LIGHT", "TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"])] {
+    for (storage, extra) in [(true, vec![]), (true, vec!["MAY_DISCARD"]), (true, vec!["NVF_LEGACY_SKIP_ZERO_LIGHT"]), (true, vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_LINEAR"]), (true, vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_REINHARD"]), (true, vec!["TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"]), (true, vec!["MAY_DISCARD", "STANDARD_MATERIAL_NORMAL_MAP", "NVF_AMBIENT_OCCLUSION", "NVF_LEGACY_SKIP_ZERO_LIGHT", "TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"]), (false, vec!["MAY_DISCARD", "STANDARD_MATERIAL_NORMAL_MAP", "NVF_LEGACY_SKIP_ZERO_LIGHT", "TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"])] {
         let mut defs = vec!["VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG", "NVF_LEGACY_CLASSIC_LIGHT"];
         defs.extend(extra);
         let compiled = compiler.compile_view("nvf_assets/nif_material.wesl", &defs, storage);

@@ -663,16 +663,16 @@ fn nvf_legacy_pair_directional(light_id: u32, pbr: ptr<function, lighting::Light
     out = out.replacen(anchor, &(HELPERS.replace("LEGACY_GUARD", GUARD) + anchor), 1);
     let anchor = "    var nvf_direct = vec3(0.0);";
     if out.matches(anchor).count() != 1 { return None; }
-    out = out.replacen(anchor, &format!("{anchor}\n    @if({GUARD})\n    let nvf_lit = legacy_lit::prepare_lit(in.N, in.V, F0, perceptual_roughness, view_bindings::view.exposure, in.nvf_legacy_lobe);"), 1);
+    out = out.replacen(anchor, &format!("{anchor}\n    @if({GUARD})\n    let nvf_legacy_lit_input = legacy_lit::prepare_lit(in.N, in.V, F0, perceptual_roughness, view_bindings::view.exposure, in.nvf_legacy_lobe);"), 1);
     for (old, pair, decl, display) in [
         ("let light_contrib = lighting::point_light(light_id, &lighting_input, enable_diffuse, true);",
-         "nvf_legacy_pair_local(light_id, &lighting_input, nvf_lit, enable_diffuse, false)", "let",
+         "nvf_legacy_pair_local(light_id, &lighting_input, nvf_legacy_lit_input, enable_diffuse, false)", "let",
          "nvf_point_display(light_id, in.world_position.xyz, in.N)"),
         ("let light_contrib = lighting::spot_light(light_id, &lighting_input, enable_diffuse);",
-         "nvf_legacy_pair_local(light_id, &lighting_input, nvf_lit, enable_diffuse, true)", "let",
+         "nvf_legacy_pair_local(light_id, &lighting_input, nvf_legacy_lit_input, enable_diffuse, true)", "let",
          "nvf_spot_display(light_id, in.world_position.xyz, in.N)"),
         ("var light_contrib = lighting::directional_light(i, &lighting_input, enable_diffuse);",
-         "nvf_legacy_pair_directional(i, &lighting_input, nvf_lit, enable_diffuse)", "var",
+         "nvf_legacy_pair_directional(i, &lighting_input, nvf_legacy_lit_input, enable_diffuse)", "var",
          "nvf_directional_display(i, in.N)"),
     ] {
         if out.matches(old).count() != 1 { return None; }
