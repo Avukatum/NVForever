@@ -49,6 +49,11 @@ impl Plugin for PipelinePrewarmPlugin {
             info!("pipeline prewarm: off (NVF_PIPELINE_PREWARM=0)");
             return;
         }
+        if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
+            && !std::env::var("NVF_LEGACY_STREAM").is_ok_and(|v| v == "0")
+        {
+            app.add_systems(PostUpdate, stream_hints);
+        }
         // Before this frame's culling, so the frame the screen comes down on is culled
         // already (the marks' removal is applied at the sync point Bevy puts before it).
         app.init_resource::<PrewarmState>().add_systems(
@@ -57,6 +62,42 @@ impl Plugin for PipelinePrewarmPlugin {
                 .pipe(prewarm)
                 .before(bevy::camera::visibility::VisibilitySystems::CheckVisibility),
         );
+    }
+}
+
+/// New shapes of neighbouring cells can still be hidden while their siblings
+/// load. Submit real asset IDs without changing visibility or forcing a draw.
+#[allow(clippy::type_complexity)]
+fn stream_hints(
+    upload: Option<ResMut<bevy::pbr::NvfLegacyAreaPrewarm>>,
+    camera: Query<(Entity, Option<&bevy::camera::visibility::RenderLayers>), crate::fly::WorldCamera>,
+    arrivals: Query<(Entity, &Mesh3d, Option<&bevy::camera::visibility::RenderLayers>,
+        Option<&MeshMaterial3d<crate::terrain::TerrainMaterial>>,
+        Option<&MeshMaterial3d<crate::grass::GrassMaterial>>,
+        Option<&MeshMaterial3d<crate::tree::LeafMaterial>>,
+        Option<&MeshMaterial3d<crate::tree::BarkMaterial>>,
+        Option<&MeshMaterial3d<crate::tree::BillboardMaterial>>,
+        Option<&MeshMaterial3d<nvf_assets::NifMaterial>>), Added<Mesh3d>>,
+) {
+    let (Some(mut out), Ok((camera, layers))) = (upload, camera.single()) else { return };
+    let mut batch = Vec::new();
+    for (entity, mesh, group, terrain, grass, leaf, bark, lod, nif) in arrivals.iter().take(1024) {
+        if !layers.unwrap_or_default().intersects(group.unwrap_or_default()) { continue; }
+        let material = terrain.map(|m| m.id().untyped())
+            .or_else(|| grass.map(|m| m.id().untyped()))
+            .or_else(|| leaf.map(|m| m.id().untyped()))
+            .or_else(|| bark.map(|m| m.id().untyped()))
+            .or_else(|| lod.map(|m| m.id().untyped()))
+            .or_else(|| nif.map(|m| m.id().untyped()));
+        if let Some(material) = material {
+            batch.push((entity.into(), mesh.id(), material));
+            if batch.len() == 256 { break; }
+        }
+    }
+    if !batch.is_empty() || out.camera != Some(camera.into()) {
+        out.camera = Some(camera.into());
+        out.generation = out.generation.wrapping_add(1);
+        out.shapes = batch;
     }
 }
 

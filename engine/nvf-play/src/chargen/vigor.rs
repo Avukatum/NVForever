@@ -92,6 +92,7 @@ impl Plugin for VigorPlugin {
                 (warm, open_close, input).chain().in_set(PlaySet::Scripts).before(crate::script::run_scripts).run_if(resource_exists::<GameData>),
             )
             .add_systems(Update, draw.in_set(PlaySet::Ui).run_if(resource_exists::<GameData>))
+            .add_systems(PostUpdate, warm_materials.run_if(resource_exists::<bevy::pbr::NvfLegacyRigPrewarm>))
             .add_systems(Last, report);
     }
 }
@@ -114,6 +115,7 @@ pub struct VigorMenu {
 /// The two models, spawned and hidden: their roots and named objects (the activate
 /// model's first).
 struct Machine {
+    materials: HashMap<Entity, Handle<NifMaterial>>,
     roots: [Entity; 2],
     nodes: HashMap<String, Entity>,
 }
@@ -235,7 +237,7 @@ fn open_close(
         menu.clips = Some(Arc::new(read_clips(&ctx.data)));
     }
     let warmed = menu.ready.is_some();
-    let Some(Machine { roots: [ra, rc], nodes }) = menu.ready.take().or_else(|| spawn_machine(&mut ctx)) else {
+    let Some(Machine { roots: [ra, rc], nodes, materials }) = menu.ready.take().or_else(|| spawn_machine(&mut ctx)) else {
         menu.open_failed = true;
         return;
     };
@@ -244,6 +246,7 @@ fn open_close(
     }
     for r in [ra, rc] {
         ctx.commands.entity(cam).add_child(r);
+        if !materials.is_empty() { ctx.commands.entity(r).insert(Visibility::Inherited); }
     }
     let mut vigor = Vigor::new(sheet);
     // The Attract page: the stored pose, as the end of the turn back to it holds it.
@@ -267,7 +270,7 @@ fn open_close(
         nodes.len()
     );
     stats.opened += 1;
-    menu.open = Some(OpenMenu { vigor, roots: [ra, rc], nodes, flip, materials: HashMap::new(), shown: HashMap::new(), keyed_row: false, fov_before: None, aid_from: None });
+    menu.open = Some(OpenMenu { vigor, roots: [ra, rc], nodes, flip, materials, shown: HashMap::new(), keyed_row: false, fov_before: None, aid_from: None });
 }
 
 /// [design] Whether both Vigor Tester NIFs exist in the mounted VFS.
@@ -321,7 +324,7 @@ fn spawn_machine(ctx: &mut SpawnCtx) -> Option<Machine> {
     for r in [ra, rc] {
         ctx.commands.entity(r).insert((VigorPart, Visibility::Hidden, view::model_in_camera(1.0)));
     }
-    Some(Machine { roots: [ra, rc], nodes })
+    Some(Machine { roots: [ra, rc], nodes, materials: HashMap::new() })
 }
 
 /// A new game's opening has the Vigor Tester: behind the start's loading screen, read its
@@ -597,11 +600,7 @@ fn draw(
                 let Ok(m) = meshes.get(e) else { continue };
                 let Some(mut mat) = ctx.materials.get(&m.0).cloned() else { continue };
                 let name = names.get(e).map(|n| n.as_str()).unwrap_or("");
-                light_shape_copy(&mut mat, model::is_glow(name));
-                let [r, g, b] = model::shade(name, r == o.roots[1]);
-                let c = mat.base.base_color.to_srgba();
-                mat.base.base_color = Color::srgba(c.red * r, c.green * g, c.blue * b, c.alpha);
-                mat.base.fog_enabled = false;
+                prepare_shape(&mut mat, name, r == o.roots[1]);
                 let h = ctx.materials.add(mat);
                 ctx.commands.entity(e).insert((MeshMaterial3d(h.clone()), NotShadowCaster, RenderLayers::layer(VIGOR_LAYER)));
                 o.materials.insert(e, h);
@@ -692,6 +691,47 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<VigorStats>) {
         "vigor tester summary: opened {} times, {} changes, {} page turns, {} clicks on its buttons, done {} times",
         stats.opened, stats.changes, stats.turns, stats.clicks, stats.done
     );
+}
+
+fn prepare_shape(mat: &mut NifMaterial, name: &str, cabinet: bool) {
+    light_shape_copy(mat, model::is_glow(name));
+    let [r, g, b] = model::shade(name, cabinet);
+    let c = mat.base.base_color.to_srgba();
+    mat.base.base_color = Color::srgba(c.red * r, c.green * g, c.blue * b, c.alpha);
+    mat.base.fog_enabled = false;
+}
+
+/// Prepare the same per-shape copies used by draw. Hidden roots remain hidden.
+/// Wait for the complete asset set so a partially loaded model can never become
+/// the live menu. No camera, offscreen render or duplicate material on opening.
+fn warm_materials(
+    mut menu: ResMut<VigorMenu>,
+    mut request: ResMut<bevy::pbr::NvfLegacyRigPrewarm>,
+    children: Query<&Children>,
+    meshes: Query<(&Mesh3d, &MeshMaterial3d<NifMaterial>)>,
+    names: Query<&Name>,
+    mut materials: ResMut<Assets<NifMaterial>>,
+    mut commands: Commands,
+) {
+    if !request.shapes.is_empty() || menu.ready.is_none() { return; }
+    let Some(machine) = menu.ready.as_mut() else { return };
+    let mut shapes = Vec::new();
+    for root in machine.roots {
+        for entity in children.iter_descendants(root) {
+            let Ok((mesh, material)) = meshes.get(entity) else { continue };
+            let Some(mat) = materials.get(&material.0) else { return };
+            shapes.push((entity, mesh.id(), mat.clone(), root == machine.roots[1]));
+        }
+    }
+    for (entity, mesh, mut mat, cabinet) in shapes {
+        prepare_shape(&mut mat, names.get(entity).map_or("", |n| n.as_str()), cabinet);
+        let handle = materials.add(mat);
+        commands.entity(entity).insert((MeshMaterial3d(handle.clone()), NotShadowCaster, RenderLayers::layer(VIGOR_LAYER)));
+        if request.shapes.len() < 512 {
+            request.shapes.push((entity.into(), mesh, handle.id().untyped()));
+        }
+        machine.materials.insert(entity, handle);
+    }
 }
 
 /// A machine shape's own copy: unlit when the model says so or it is a glow (`glow`). An

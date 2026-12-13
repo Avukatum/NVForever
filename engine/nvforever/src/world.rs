@@ -492,27 +492,32 @@ pub fn stream(
         read_ahead(&world, &mut streamer, centre, r + 1, tile, &mut models);
     }
 
-    // Before the start square is in (or behind a loading screen) cells are drawn whole in
-    // the frame they load, as before; after it, over frames within a time budget, hidden
-    // until all their references are in, then faded in (module docs of `CellSpawn`).
+    // During Legacy travel reuse the live streamer's resumable cell work. Keep
+    // the original load-order waits, gate, visibility and distance decisions.
     let budgeted = streamer.settled && !behind_screen;
-    let deadline = frame_start + if budgeted { pace.time(SPAWN_BUDGET) } else { LOADING_SCREEN_FRAME };
+    let covered = behind_screen && legacy_stream();
+    let sliced = budgeted || covered;
+    let deadline = if covered {
+        std::time::Instant::now() + std::time::Duration::from_millis(32)
+    } else {
+        frame_start + if budgeted { pace.time(SPAWN_BUDGET) } else { LOADING_SCREEN_FRAME }
+    };
     // Cells under way first, nearest first.
     let mut order: Vec<(i32, i32)> = streamer.spawning.keys().copied().collect();
     order.sort_by_key(|c| steps(c) * 1000 + (c.0 - centre.0).abs() + (c.1 - centre.1).abs());
     for c in order {
-        if budgeted && std::time::Instant::now() >= deadline {
+        if sliced && std::time::Instant::now() >= deadline {
             break;
         }
         let Some(mut sp) = streamer.spawning.remove(&c) else { continue };
         let t0 = std::time::Instant::now();
         let s = &mut *streamer;
         // What is left of its start first (terrain quadrants, grass), then its references.
-        let started = sp.start(&mut commands, &world, &mut models, &mut terrain, &mut grass, budgeted, || budgeted && std::time::Instant::now() >= deadline);
+        let started = sp.start(&mut commands, &world, &mut models, &mut terrain, &mut grass, sliced, || sliced && std::time::Instant::now() >= deadline);
         if started {
             let _span = info_span!("world::cell_refs").entered();
             let (e, origin) = (sp.entity, sp.origin);
-            spawn_until(&sp.refs, &mut sp.next, budgeted.then_some(deadline), |r| {
+            spawn_until(&sp.refs, &mut sp.next, sliced.then_some(deadline), |r| {
                 spawn_ref(&mut commands, &world, e, origin, r, &mut models, &mut water, &mut trees, &mut emittance, &mut actors, s)
             });
         }
@@ -531,6 +536,7 @@ pub fn stream(
         want.iter().filter(|c| !streamer.loaded.contains_key(c) && !streamer.spawning.contains_key(c)).copied().collect();
     missing.sort_by_key(|c| steps(c) * 1000 + (c.0 - centre.0).abs() + (c.1 - centre.1).abs());
     for (started, c) in missing.into_iter().enumerate() {
+        if covered && std::time::Instant::now() >= deadline { break; }
         // Behind a loading screen: as many cells as fit in the frame's loading time.
         if !budgeted && started >= streamer.per_frame && !(behind_screen && frame_start.elapsed() < LOADING_SCREEN_FRAME) {
             break;
@@ -558,14 +564,14 @@ pub fn stream(
         let s = &mut *streamer;
         let (e, refs, origin, start) = {
             let _span = info_span!("world::cell_start").entered();
-            begin_cell(&mut commands, &world, CellKey::Exterior(c), prep, tile, &mut models, &mut terrain, &mut water, budgeted, s)
+            begin_cell(&mut commands, &world, CellKey::Exterior(c), prep, tile, &mut models, &mut terrain, &mut water, sliced, s)
         };
         commands.entity(root).add_child(e);
         let mut sp = CellSpawn { entity: e, refs, next: 0, origin, ms: 0.0, frames: 1, start, grass: None };
-        let started = sp.start(&mut commands, &world, &mut models, &mut terrain, &mut grass, budgeted, || budgeted && std::time::Instant::now() >= deadline);
+        let started = sp.start(&mut commands, &world, &mut models, &mut terrain, &mut grass, sliced, || sliced && std::time::Instant::now() >= deadline);
         if started {
             let _span = info_span!("world::cell_refs").entered();
-            spawn_until(&sp.refs, &mut sp.next, budgeted.then_some(deadline), |r| {
+            spawn_until(&sp.refs, &mut sp.next, sliced.then_some(deadline), |r| {
                 spawn_ref(&mut commands, &world, e, origin, r, &mut models, &mut water, &mut trees, &mut emittance, &mut actors, s)
             });
         }
@@ -1061,9 +1067,15 @@ fn upload_bytes_per_frame() -> usize {
     })
 }
 
+fn legacy_stream() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
+        && !std::env::var("NVF_LEGACY_STREAM").is_ok_and(|v| v == "0"))
+}
+
 /// Take in what worker threads prepared for the cells read ahead
-/// (`ModelCtx::take_fetched`), and set the GPU upload limit: both without limit behind a
-/// loading screen and before the start square is in.
+/// (`ModelCtx::take_fetched`). Keep GPU uploads unrestricted under cover so
+/// pending meshes are available before the existing loading gate releases.
 pub fn take_cell_work(
     mut models: ModelCtx,
     time: Res<Time<Real>>,
@@ -1074,7 +1086,17 @@ pub fn take_cell_work(
 ) {
     let free = !streamer.settled || loading.is_some_and(|l| l.unseen_frames());
     let started = std::time::Instant::now();
-    models.take_fetched(time.elapsed_secs_f64(), (!free).then(|| pace.time(TAKE_IN_BUDGET)));
+    let budget = if free && legacy_stream() {
+        Some(std::time::Duration::from_millis(12))
+    } else {
+        (!free).then(|| pace.time(TAKE_IN_BUDGET))
+    };
+    let accepted = models.take_fetched(time.elapsed_secs_f64(), budget);
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if legacy_stream() && *TRACE.get_or_init(|| std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1"))
+        && started.elapsed().as_millis() >= 10 {
+        info!("PERF-009 cell intake cpu_ms={:.2} accepted={accepted} unrestricted_upload={free}", started.elapsed().as_secs_f64() * 1000.0);
+    }
     if !free {
         pace.spent(started.elapsed());
     }

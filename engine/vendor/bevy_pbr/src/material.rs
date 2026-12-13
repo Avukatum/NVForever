@@ -386,6 +386,10 @@ impl Plugin for MaterialsPlugin {
         let legacy = crate::nvf_renderer() == crate::NvfRenderer::Legacy;
         if legacy {
             app.init_resource::<NvfLegacyMaterialPrewarm>()
+                .init_resource::<NvfLegacyRigPrewarm>()
+                .init_resource::<NvfLegacyAreaPrewarm>()
+                .add_plugins(bevy_render::extract_resource::ExtractResourcePlugin::<NvfLegacyRigPrewarm>::default())
+                .add_plugins(bevy_render::extract_resource::ExtractResourcePlugin::<NvfLegacyAreaPrewarm>::default())
                 .add_plugins(bevy_render::extract_component::ExtractComponentPlugin::<bevy_core_pipeline::prepass::NvfLegacyView>::default())
                 .add_plugins(bevy_render::extract_resource::ExtractResourcePlugin::<NvfTransmissionAnchor>::default())
                 .add_plugins(bevy_render::extract_resource::ExtractResourcePlugin::<NvfLegacyMaterialPrewarm>::default());
@@ -440,7 +444,7 @@ impl Plugin for MaterialsPlugin {
                     ),
                 );
             if legacy {
-                render_app.init_gpu_resource::<NvfWarmState>().add_systems(Render, nvf_prewarm_materials.in_set(RenderSystems::Specialize).after(specialize_material_meshes));
+                render_app.init_gpu_resource::<NvfWarmState>().init_gpu_resource::<nvf_prewarm::AreaState>().add_systems(Render, (nvf_prewarm_materials, nvf_prewarm::nvf_prewarm_area).chain().in_set(RenderSystems::Specialize).after(specialize_material_meshes));
             }
         }
     }
@@ -1356,7 +1360,7 @@ pub fn check_entities_needing_specialization<M>(
 }
 
 mod nvf_prewarm;
-pub use nvf_prewarm::NvfLegacyMaterialPrewarm;
+pub use nvf_prewarm::{NvfLegacyMaterialPrewarm, NvfLegacyRigPrewarm, NvfLegacyAreaPrewarm};
 use nvf_prewarm::{nvf_prewarm_materials, NvfWarmState};
 
 // Shared by real and speculative specialization. The view and material keys

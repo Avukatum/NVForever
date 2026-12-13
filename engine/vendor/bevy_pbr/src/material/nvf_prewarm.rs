@@ -1,5 +1,5 @@
-//! PERF-009. Only real assets of the prop and player, for the current player
-//! view. No hidden draws, guessed view formats, GPU waits or visibility edits.
+//! PERF-009. Real material and mesh pairs for the player, streaming world
+//! and explicitly configured Vigor camera. No GPU waits or visibility edits.
 use super::*;
 use crate::prepass::prepass_material_key;
 use bevy_core_pipeline::prepass::DeferredPrepass;
@@ -26,6 +26,17 @@ impl NvfLegacyMaterialPrewarm {
 #[derive(SystemParam)]
 pub(super) struct NvfPrewarmParams<'w, 's> {
     request: Option<Res<'w, NvfLegacyMaterialPrewarm>>,
+    rig: Option<Res<'w, NvfLegacyRigPrewarm>>,
+    area: Option<Res<'w, NvfLegacyAreaPrewarm>>,
+    ranges: Res<'w, RenderVisibilityRanges>,
+    rigs: Query<
+        'w,
+        's,
+        (
+            &'static ExtractedView,
+            &'static bevy_core_pipeline::prepass::NvfLegacyView,
+        ),
+    >,
     meshes: Res<'w, RenderAssets<RenderMesh>>,
     materials: Res<'w, ErasedRenderAssets<PreparedMaterial>>,
     views: Query<'w, 's, (&'static ExtractedView, &'static Msaa, Has<DeferredPrepass>)>,
@@ -269,4 +280,355 @@ pub(super) fn nvf_prewarm_materials(world: &mut World, state: &mut SystemState<N
             }
         }
     });
+}
+
+// Independent of the new-game/creator deadline. Keep IDs only, never pin a
+// streamed cell or model. The real draw path always has priority over hints.
+type Shape = (MainEntity, AssetId<Mesh>, UntypedAssetId);
+
+#[derive(Resource, Clone, Default, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct NvfLegacyAreaPrewarm {
+    pub camera: Option<MainEntity>,
+    pub shapes: Vec<Shape>,
+    pub generation: u64,
+}
+
+#[derive(Resource, Clone, Default, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct NvfLegacyRigPrewarm {
+    pub shapes: Vec<Shape>,
+}
+
+#[derive(Resource, Default)]
+pub(super) struct AreaState {
+    rig: std::collections::VecDeque<(Shape, u8)>,
+    stream: std::collections::VecDeque<(Shape, u8)>,
+    generation: u64,
+    started: bool,
+    seen: HashSet<(bool, ErasedMaterialPipelineKey, MeshVertexBufferLayoutRef)>,
+    display: std::collections::VecDeque<(Id, u8)>,
+    rig_ids: HashSet<Id>,
+    first: HashSet<MainEntity>,
+    hits: [usize; 3],
+    trace: bool,
+    reports: u32,
+    probes: std::collections::VecDeque<(MainEntity, bool, Id, u8)>,
+    stream_hits: [[u32; 3]; 2],
+    stream_reports: u32,
+}
+
+/// Contract of the isolated 3D menu camera, including the required components
+/// installed by Core3d and NifMaterialPlugin. Image targets keep BGRA on GL.
+fn rig_key() -> MeshPipelineKey {
+    let mut key = MeshPipelineKey::from_msaa_samples(4)
+        | MeshPipelineKey::from_target_format(TextureFormat::Bgra8UnormSrgb)
+        | MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE
+        | MeshPipelineKey::SHADOW_FILTER_METHOD_GAUSSIAN
+        | MeshPipelineKey::TONEMAP_IN_SHADER
+        | MeshPipelineKey::TONEMAP_METHOD_LINEAR
+        | MeshPipelineKey::DEBAND_DITHER
+        | MeshPipelineKey::VIEW_TRANSMISSION_TEXTURE
+        | crate::ScreenSpaceTransmission::default()
+            .quality
+            .pipeline_key();
+    if !std::env::var("NVF_LEGACY_RIG").is_ok_and(|v| v == "0")
+        && !std::env::var("NVF_LEGACY_CLASSIC_LIGHT").is_ok_and(|v| v == "0")
+    {
+        key |= MeshPipelineKey::NVF_LEGACY_WORLD_LIT | MeshPipelineKey::NVF_LEGACY_LINEAR_RIG;
+    }
+    key
+}
+
+pub(super) fn nvf_prewarm_area(world: &mut World, state: &mut SystemState<NvfPrewarmParams>) {
+    world.resource_scope(|world, mut area: Mut<AreaState>| area.prepare(world, state));
+}
+
+fn actual(world: &World, view: RetainedViewEntity, entity: MainEntity, depth: bool) -> Option<Id> {
+    if depth {
+        Some(
+            world
+                .get_resource::<SpecializedPrepassMaterialPipelineCache>()?
+                .get(&view)?
+                .get(&entity)?
+                .1,
+        )
+    } else {
+        world
+            .resource::<SpecializedMaterialPipelineCache>()
+            .get(&view)?
+            .get(&entity)
+            .copied()
+    }
+}
+
+impl AreaState {
+    fn prepare(&mut self, world: &mut World, state: &mut SystemState<NvfPrewarmParams>) {
+        let mut work = Vec::new();
+        {
+            let p = state.get(world).unwrap();
+            let (Some(rig), Some(area)) = (p.rig, p.area) else {
+                return;
+            };
+            static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            self.trace = *TRACE
+                .get_or_init(|| std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1"));
+            if !self.started && !rig.shapes.is_empty() {
+                self.started = true;
+                self.rig
+                    .extend(rig.shapes.iter().take(512).map(|s| (*s, 0)));
+            }
+            if self.generation != area.generation {
+                self.generation = area.generation;
+                for &shape in area.shapes.iter().take(256) {
+                    if self.stream.len() >= 1024 {
+                        self.stream.pop_front();
+                    }
+                    self.stream.push_back((shape, 0));
+                }
+            }
+            if self.trace && self.first.len() < rig.shapes.len() && self.reports < 16 {
+                for (view, role) in p.rigs.iter() {
+                    if *role != bevy_core_pipeline::prepass::NvfLegacyView::LinearRig {
+                        continue;
+                    }
+                    let id = view.retained_view_entity;
+                    let Some(main) = world
+                        .resource::<SpecializedMaterialPipelineCache>()
+                        .get(&id)
+                    else {
+                        continue;
+                    };
+                    let prior = self.first.len();
+                    for &(entity, _, _) in &rig.shapes {
+                        let Some(pipeline) = main.get(&entity) else {
+                            continue;
+                        };
+                        if self.first.insert(entity) {
+                            self.hits[0] += 1;
+                            if self.rig_ids.contains(pipeline) {
+                                self.hits[1] += 1;
+                                self.hits[2] += usize::from(
+                                    world
+                                        .resource::<PipelineCache>()
+                                        .get_render_pipeline(*pipeline)
+                                        .is_some(),
+                                );
+                            }
+                        }
+                    }
+                    if prior != self.first.len() {
+                        self.reports += 1;
+                        tracing::info!(
+                            "PERF-009 Vigor first seen/id_match/ready={:?} view_match={} warm_ids={}",
+                            self.hits,
+                            p.view_keys.get(&id) == Some(&rig_key()),
+                            self.rig_ids.len()
+                        );
+                    }
+                }
+            }
+            // This sample is restricted to *new* area keys that had no
+            // live specialization when requested. A timeout is not a miss.
+            if !self.probes.is_empty() {
+                if let Some((view, _, _)) = p.views.iter().find(|(v, _, _)| {
+                    let id = v.retained_view_entity;
+                    Some(id.main_entity) == area.camera && id.auxiliary_entity.is_none()
+                }) {
+                    let prior = self.stream_hits;
+                    self.probes.retain_mut(|(entity, depth, expected, age)| {
+                        *age += 1;
+                        let Some(id) = actual(world, view.retained_view_entity, *entity, *depth)
+                        else {
+                            return *age < 120;
+                        };
+                        let row = &mut self.stream_hits[usize::from(*depth)];
+                        row[0] += 1;
+                        if id == *expected {
+                            row[1] += 1;
+                            row[2] += u32::from(
+                                world
+                                    .resource::<PipelineCache>()
+                                    .get_render_pipeline(id)
+                                    .is_some(),
+                            );
+                        }
+                        false
+                    });
+                    if self.stream_hits != prior && self.stream_reports < 32 {
+                        self.stream_reports += 1;
+                        tracing::info!(
+                            "PERF-009 area sample main/depth seen/id_match/ready={:?}",
+                            self.stream_hits
+                        );
+                    }
+                }
+            }
+            // At most two new keys, 64 inspections and one alternate per
+            // frame. Rotate missing uploads instead of blocking the queue.
+            for interface in [true, false] {
+                let queue = if interface {
+                    &mut self.rig
+                } else {
+                    &mut self.stream
+                };
+                if queue.is_empty() || work.len() >= 2 {
+                    continue;
+                }
+                let (view_key, pre, deferred, retained) = if interface {
+                    (rig_key(), None, false, None)
+                } else {
+                    let Some((view, _, deferred)) = p.views.iter().find(|(v, _, _)| {
+                        let id = v.retained_view_entity;
+                        Some(id.main_entity) == area.camera && id.auxiliary_entity.is_none()
+                    }) else {
+                        continue;
+                    };
+                    let id = view.retained_view_entity;
+                    let Some(&key) = p.view_keys.get(&id) else {
+                        continue;
+                    };
+                    let pre = p
+                        .prepass
+                        .as_ref()
+                        .and_then(|c| c.get(&id))
+                        .copied()
+                        .filter(|k| {
+                            deferred
+                                || k.intersects(
+                                    MeshPipelineKey::DEPTH_PREPASS
+                                        | MeshPipelineKey::NORMAL_PREPASS
+                                        | MeshPipelineKey::MOTION_VECTOR_PREPASS,
+                                )
+                        });
+                    (key, pre, deferred, Some(id))
+                };
+                for _ in 0..queue.len().min(32) {
+                    let Some((shape, retry)) = queue.pop_front() else {
+                        break;
+                    };
+                    let (entity, mesh_id, material_id) = shape;
+                    let (Some(mesh), Some(mat)) =
+                        (p.meshes.get(mesh_id), p.materials.get(material_id))
+                    else {
+                        if retry < 16 {
+                            queue.push_back((shape, retry + 1));
+                        }
+                        continue;
+                    };
+                    let props = &mat.properties;
+                    let bits = MeshPipelineKey::from_bits_retain(mesh.key_bits.bits());
+                    let main = main_material_key(view_key, mesh, props);
+                    let depth = pre.and_then(|k| {
+                        prepass_material_key(
+                            k,
+                            bits,
+                            props,
+                            &Msaa::from_samples(view_key.msaa_samples()),
+                            deferred,
+                        )
+                    });
+                    for (is_depth, key) in [(false, Some(main)), (true, depth)] {
+                        let Some(key) = key else { continue };
+                        let mut key = key;
+                        if p.ranges.entity_has_crossfading_visibility_ranges(entity) {
+                            key |= MeshPipelineKey::VISIBILITY_RANGE_DITHER;
+                        }
+                        if work.len() == 2 {
+                            queue.push_front((shape, retry));
+                            break;
+                        }
+                        let erased = ErasedMaterialPipelineKey {
+                            type_id: material_id.type_id(),
+                            mesh_key: ErasedMeshPipelineKey::new(key),
+                            material_key: props.material_key.clone(),
+                        };
+                        if self.seen.len() >= 512 {
+                            self.seen.clear();
+                        }
+                        if self
+                            .seen
+                            .insert((is_depth, erased.clone(), mesh.layout.clone()))
+                        {
+                            let probe = self.trace
+                                && self.stream_reports < 32
+                                && retained
+                                    .is_some_and(|v| actual(world, v, entity, is_depth).is_none());
+                            work.push((
+                                interface,
+                                probe.then_some(entity),
+                                is_depth,
+                                erased,
+                                mesh.layout.clone(),
+                                props.clone(),
+                            ));
+                        }
+                    }
+                    if work.len() == 2 {
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some((id, retry)) = self.display.pop_front() {
+            if world
+                .resource::<PipelineCache>()
+                .try_get_render_pipeline_descriptor(id)
+                .is_some()
+            {
+                let _ = bevy_core_pipeline::core_3d::prewarm_legacy_display(world, id);
+            } else if retry < 8 {
+                self.display.push_back((id, retry + 1));
+            }
+        }
+        for (interface, probe, depth, key, layout, props) in work {
+            let result = if depth {
+                let Some(f) = props.prepass_specialize else {
+                    continue;
+                };
+                f(world, &key, &layout, &props)
+            } else {
+                let Some(f) = props.base_specialize else {
+                    continue;
+                };
+                f(world, key, &layout, &props)
+            };
+            if let (Some(entity), Ok(id)) = (probe, &result) {
+                if self.probes.len() < 64 {
+                    self.probes.push_back((entity, depth, *id, 0));
+                }
+            }
+            match result {
+                Ok(id) if interface => {
+                    self.rig_ids.insert(id);
+                }
+                Ok(id)
+                    if !depth
+                        && matches!(props.render_phase_type, RenderPhaseType::Transparent)
+                        && self.display.len() < 64 =>
+                {
+                    self.display.push_back((id, 0))
+                }
+                Ok(_) => {}
+                Err(err) => error!("Legacy area prewarm: {err}"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod area_tests {
+    use super::*;
+    #[test]
+    fn interface_has_no_world_depth_and_keeps_image_msaa() {
+        let key = rig_key();
+        assert_eq!(key.msaa_samples(), 4);
+        assert_eq!(key.target_format(), TextureFormat::Bgra8UnormSrgb);
+        assert!(!key.intersects(MeshPipelineKey::ALL_PREPASS_BITS));
+        assert!(
+            key.contains(
+                MeshPipelineKey::VIEW_TRANSMISSION_TEXTURE | MeshPipelineKey::DEBAND_DITHER
+            )
+        );
+    }
 }
