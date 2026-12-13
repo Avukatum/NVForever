@@ -401,18 +401,15 @@ pub fn check_views_need_specialization(
     mut seen_views: Local<HashSet<RetainedViewEntity>>,
     legacy_lights: (
         Option<Res<bevy_light::GlobalAmbientLight>>,
-        Query<(Entity, &ExtractedPointLight, &RenderLayers)>,
-        Query<(Entity, &RenderLayers), With<ExtractedDirectionalLight>>,
         Query<&RenderLayers, With<ExtractedRectLight>>,
-        Option<Res<crate::decal::clustered::RenderClusteredDecals>>,
         Query<(Option<&bevy_light::AmbientLight>, Option<&RenderLayers>)>,
     ),
 ) {
     seen_views.clear();
-    // Select the light family once on the CPU, not on every fragment. A scene
-    // with an exceptional light stays on the reference path in affected views.
-    // Match prepare_lights' RenderLayers; never silently drop a light.
-    let (global_ambient, points, directionals, rectangles, decals, overrides) = legacy_lights;
+    // Original LIGH range/spot, animated colour, projected textures and finite
+    // punctual highlights no longer affect pipeline keys. Rectangular area
+    // lights are not an original LIGH type; preserve their reference renderer.
+    let (global_ambient, rectangles, overrides) = legacy_lights;
     let legacy_enabled = crate::nvf_renderer() == crate::NvfRenderer::Legacy
         && !std::env::var("NVF_LEGACY_CLASSIC_LIGHT").is_ok_and(|v| v == "0");
 
@@ -571,9 +568,7 @@ pub fn check_views_need_specialization(
         let (ambient, layers) = overrides.get(view_entity).unwrap_or_default();
         let layers = layers.unwrap_or_default();
         let legacy_punctual = legacy_enabled
-            && !rectangles.iter().any(|l| l.intersects(layers))
-            && points.iter().all(|(e, l, r)| !r.intersects(layers) || (l.radius == 0.0 && decals.as_deref().is_none_or(|d| d.get(e).is_none())))
-            && directionals.iter().all(|(e, r)| !r.intersects(layers) || decals.as_deref().is_none_or(|d| d.get(e).is_none()));
+            && !rectangles.iter().any(|l| l.intersects(layers));
         let world_display = ambient
             .map(|a| (a.color, a.brightness))
             .or_else(|| global_ambient.as_deref().map(|a| (a.color, a.brightness)))

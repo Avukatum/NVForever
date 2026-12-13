@@ -1089,7 +1089,9 @@ fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: Me
     let Some(fragment) = descriptor.fragment.as_mut() else { return false };
     let marker = ShaderDefVal::from("NVF_LEGACY_LIT_CANDIDATE");
     let candidate = fragment.shader_defs.contains(&marker);
-    fragment.shader_defs.retain(|d| *d != marker);
+    let no_spec_marker = ShaderDefVal::from("NVF_LEGACY_NO_SPECULAR_CANDIDATE");
+    let no_specular = fragment.shader_defs.contains(&no_spec_marker);
+    fragment.shader_defs.retain(|d| *d != marker && *d != no_spec_marker);
     if !allowed || !candidate || prepass
         || !mesh_key.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT)
         || mesh_key.intersects(MeshPipelineKey::LIGHTMAPPED | MeshPipelineKey::DEFERRED_PREPASS)
@@ -1106,6 +1108,9 @@ fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: Me
         && *d != ShaderDefVal::from(METAL_DEF));
     fragment.shader_defs.retain(|d| *d != ShaderDefVal::from("NVF_LEGACY_SKIP_ZERO_LIGHT"));
     fragment.shader_defs.push("NVF_LEGACY_WORLD_LIT".into());
+    if no_specular {
+        fragment.shader_defs.push("NVF_LEGACY_NO_SPECULAR".into());
+    }
     true
 }
 

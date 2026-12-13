@@ -251,6 +251,8 @@ pbr_input.material.uv_transform = uv_transform;
 }
 
 }
+        // A proven zero multiplier cannot be raised by either specular map.
+@if(!NVF_LEGACY_NO_SPECULAR) {
         // reflectance
 @if(BINDLESS)
         pbr_input.material.reflectance =
@@ -306,6 +308,7 @@ pbr_input.material.uv_transform = uv_transform;
 
 }
 
+}
         // emissive
 @if(BINDLESS)
         var emissive: vec4<f32> = pbr_bindings::material_array[material_indices[slot].material].emissive;

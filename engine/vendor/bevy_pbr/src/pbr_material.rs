@@ -1280,6 +1280,8 @@ bitflags! {
         const NVF_LEGACY_UNLIT_TRANSPARENT = 0x800000;
         // Ordinary lit candidate; the extension still excludes special NIF paths.
         const NVF_LEGACY_LIT_OPAQUE = 0x1000000;
+        // Exact zero authored specular multiplier, not a texture/roughness heuristic.
+        const NVF_LEGACY_LIT_NO_SPECULAR = 0x2000000;
         const DEPTH_BIAS               = 0xffffffff_00000000;
     }
 }
@@ -1318,7 +1320,9 @@ impl NvfRenderer {
             && material.clearcoat == 0.0 && material.anisotropy_strength == 0.0
             && material.metallic == 0.0 && material.metallic_roughness_texture.is_none()
         {
-            StandardMaterialKey::NVF_LEGACY_LIT_OPAQUE
+            let mut key = StandardMaterialKey::NVF_LEGACY_LIT_OPAQUE;
+            key.set(StandardMaterialKey::NVF_LEGACY_LIT_NO_SPECULAR, material.reflectance == 0.0);
+            key
         } else {
             StandardMaterialKey::empty()
         }
@@ -1534,6 +1538,9 @@ impl Material for StandardMaterial {
             }
             if key.bind_group_data.contains(StandardMaterialKey::NVF_LEGACY_LIT_OPAQUE) {
                 shader_defs.push("NVF_LEGACY_LIT_CANDIDATE".into());
+                if key.bind_group_data.contains(StandardMaterialKey::NVF_LEGACY_LIT_NO_SPECULAR) {
+                    shader_defs.push("NVF_LEGACY_NO_SPECULAR_CANDIDATE".into());
+                }
             }
 
             for (flags, shader_def) in [
