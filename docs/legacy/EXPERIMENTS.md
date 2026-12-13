@@ -30,4 +30,4 @@
 
 - [E019](experiments/E019.md) — CI PASS 49050769102, hardware PARTIAL FUNCTIONAL PASS / PERFORMANCE FAIL: opaque 35.03–37.53ms vs E018 25.03–25.49ms; 16–17 FPS heavy, mirror/intro FAIL; E020 READY source work.
 
-- [E020](experiments/E020.md) — source ready; CI/hardware UNTESTED; default hybrid disabled, exact ANIO prefetch/pipeline prewarm, intro cover bridge.
+- [E020](experiments/E020.md) — SOURCE IN_PROGRESS; прежний checkpoint отозван владельцем, no dispatch, самостоятельный Lit default обязателен.
