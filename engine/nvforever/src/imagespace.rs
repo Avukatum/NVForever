@@ -253,6 +253,16 @@ impl ScreenModifiers {
         self.hdr = Some((base, graded));
     }
 
+    /// Actual opening modifiers sampled by update_grade, not merely a constructed
+    /// runtime or the synthetic pre-script white fallback.
+    pub(crate) fn opening_modifier_active(&self) -> bool {
+        self.shown.iter().any(|id| {
+            self.records.get(id).and_then(|r| r.as_ref()).is_some_and(|m| {
+                m.edid.eq_ignore_ascii_case("WhiteISFX") || m.edid.eq_ignore_ascii_case("MQ08AllBlackedOutISFX")
+            })
+        })
+    }
+
     fn record(&mut self, world: &WorldData, form: u32) -> Option<&ImageModifier> {
         self.records.entry(form).or_insert_with(|| image_modifier(world.lo, world.schema, form)).as_ref()
     }

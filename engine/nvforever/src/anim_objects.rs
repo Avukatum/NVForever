@@ -197,7 +197,7 @@ fn reflectron_candidate(objects: &AnimObjects) -> Option<(u32, String)> {
 }
 
 #[derive(Default)]
-struct ReflectronWarmup {
+pub(crate) struct ReflectronWarmup {
     started: bool,
     done: bool,
     candidate: Option<(u32, String, String)>,
@@ -219,12 +219,13 @@ pub fn prewarm_reflectron(
     cameras: Query<Entity, With<nvf_play::PlayerCamera>>,
     mut parts: ResMut<nvf_assets::actor::ActorParts>,
     mut models: ModelCtx,
-    mut request: ResMut<bevy::pbr::NvfLegacyMaterialPrewarm>,
+    request: Option<ResMut<bevy::pbr::NvfLegacyMaterialPrewarm>>,
     mut state: Local<ReflectronWarmup>,
 ) {
     if bevy::pbr::nvf_renderer() != bevy::pbr::NvfRenderer::Legacy || state.done {
         return;
     }
+    let Some(mut request) = request else { return };
     let menu_open = menu.as_deref().is_some_and(|m| m.open);
     let film = intro.as_deref().is_some_and(|i| i.new_game_pending() || (i.is_playing() && !i.playing_script_film()));
     if !state.started {
@@ -410,6 +411,17 @@ mod tests {
     use fnv_nif::anim::{Channel, Sequence, Track, TrackData, ValueTrack};
     use nvf_assets::anim_play::Clip;
     use nvf_assets::model::{PreparedModel, Rig, RigNode, RigShape};
+
+    #[test]
+    fn prewarm_reflectron_requires_an_unambiguous_loaded_record() {
+        let mut a = AnimObjects::default();
+        assert!(reflectron_candidate(&a).is_none());
+        let path = "meshes\\props\\NVPropReflectron.nif".to_string();
+        a.by_idle.insert(7, vec![("other edid".into(), path.clone())]);
+        assert_eq!(reflectron_candidate(&a), Some((7, path.clone())));
+        a.by_idle.insert(8, vec![("NVPropReflectron".into(), "meshes\\mod.nif".into())]);
+        assert!(reflectron_candidate(&a).is_none());
+    }
 
     /// #3610: a meal hung from `Bip01`, the accumulation root the animator holds at the
     /// identity, gets `Bip01`'s bind back; a hand's object and a clip without that

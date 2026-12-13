@@ -128,13 +128,93 @@ fn release(
     }
 }
 
+/// PLAY-002: keep an independent opaque UI layer behind the BIK and across the
+/// film-root removal. The real world camera is restored normally, so its grade
+/// and pipelines can become ready. This is not a permanent hidden-world render.
+#[derive(Component)]
+struct OpeningCoverNode;
+
+#[derive(Default)]
+struct OpeningCover {
+    entity: Option<Entity>,
+    finished: bool,
+    handoff_started: Option<f64>,
+    grade_frame: Option<u32>,
+}
+
+// Safety exit only for missing/modified opening scripts or unavailable pipelines.
+// The normal release is driven by actual opening grade + fresh render evidence.
+const OPENING_COVER_CAP: f64 = 8.0;
+
+fn opening_cover(
+    mut commands: Commands,
+    intro: Option<Res<nvf_play::intro::Intro>>,
+    new_game: Option<Res<nvf_play::script::NewGame>>,
+    script: Option<Res<nvf_play::script::ScriptState>>,
+    mods: Option<Res<crate::imagespace::ScreenModifiers>>,
+    gate: Option<Res<crate::pipeline_gate::PipelineGate>>,
+    real: Option<Res<Time<Real>>>,
+    camera: Query<(&Camera, &crate::imagespace::ImageSpaceGrade), With<nvf_play::PlayerCamera>>,
+    mut colors: Query<&mut BackgroundColor, With<OpeningCoverNode>>,
+    mut state: Local<OpeningCover>,
+) {
+    if state.finished || bevy::pbr::nvf_renderer() != bevy::pbr::NvfRenderer::Legacy { return; }
+    let Some(intro) = intro else { return };
+    let film = intro.new_game_pending() || (intro.is_playing() && !intro.playing_script_film());
+    if state.entity.is_none() {
+        if new_game.is_none() || !film { return; }
+        // The film is z250. Build the cover before the film ends, not in Last
+        // after UI layout. The default UI camera changes with menu_view::release.
+        state.entity = Some(commands.spawn((
+            OpeningCoverNode,
+            Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() },
+            BackgroundColor(Color::WHITE),
+            GlobalZIndex(249),
+            bevy::picking::Pickable::IGNORE,
+            Name::new("Legacy opening handoff cover"),
+        )).id());
+    }
+    if film { return; }
+    let now = real.as_deref().map_or(0.0, |t| t.elapsed_secs_f64());
+    let start = *state.handoff_started.get_or_insert(now);
+    let stopped = new_game.is_none() || script.as_deref().is_some_and(|s| {
+        s.off.is_some() || s.rt.as_ref().is_some_and(|rt| rt.restored_from_save)
+    });
+    let actual_grade = mods.as_deref().is_some_and(crate::imagespace::ScreenModifiers::opening_modifier_active);
+    let active_camera = camera.single().ok().filter(|(cam, _)| cam.is_active);
+    if actual_grade {
+        if let Some((_, grade)) = active_camera {
+            // While the script is fully opaque, match its colour. Never composite
+            // a second partial fade over ImageSpace's own partial fade.
+            if grade.fade.w >= 0.999 {
+                if let Some(e) = state.entity {
+                    if let Ok(mut color) = colors.get_mut(e) {
+                        color.0 = Color::srgb(grade.fade.x.clamp(0.0, 1.0), grade.fade.y.clamp(0.0, 1.0), grade.fade.z.clamp(0.0, 1.0));
+                    }
+                }
+            }
+            if state.grade_frame.is_none() {
+                state.grade_frame = Some(gate.as_deref().map_or(0, |g| g.frames()));
+            }
+        }
+    }
+    let ready = state.grade_frame.is_some_and(|first| gate.as_deref().is_none_or(|g| g.frames() != first && g.busy() == 0));
+    // The global gate is only a conservative readiness proxy, not a present fence.
+    // Do not strand an alternate start or hold the entire opening indefinitely.
+    if ready || stopped || now - start >= OPENING_COVER_CAP {
+        if let Some(e) = state.entity.take() { commands.entity(e).despawn(); }
+        state.finished = true;
+    }
+}
+
 pub struct MenuViewPlugin;
 
 impl Plugin for MenuViewPlugin {
     fn build(&self, app: &mut App) {
         // Held in Last: after every system of the frame that switches a camera on (the
         // reflection's in PostUpdate), before the frame is drawn.
-        app.add_systems(First, release).add_systems(Last, hold);
+        app.add_systems(First, release).add_systems(Last, hold)
+            .add_systems(Update, opening_cover.after(nvf_play::PlaySet::Ui).after(crate::imagespace::update_grade));
     }
 }
 
