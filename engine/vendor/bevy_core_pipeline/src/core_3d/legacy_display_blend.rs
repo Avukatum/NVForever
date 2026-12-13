@@ -17,7 +17,9 @@ use crate::{blit::{BlitPipeline, BlitPipelineKey}, core_3d::Transparent3d};
 enum Mode { Linear, Add, AlphaMultiply }
 
 #[derive(Default)]
-pub(super) struct DisplayBlendCache {
+/// Persistent local state of the main transparent render system.
+/// Fields remain private to the Legacy display blending implementation.
+pub struct DisplayBlendCache {
     variants: HashMap<CachedRenderPipelineId, Option<(Mode, CachedRenderPipelineId)>>,
     conversions: HashMap<TextureFormat, (CachedRenderPipelineId, CachedRenderPipelineId)>,
     texture: Option<(Extent3d, Texture, TextureView)>,

@@ -3,6 +3,10 @@ mod legacy_transparent_windows;
 #[path = "legacy_display_blend.rs"]
 mod legacy_display_blend;
 
+// The public render system is registered by Core3d and OIT (and can be
+// scheduled by other crates), so its Local parameter type must be public.
+pub use legacy_display_blend::DisplayBlendCache;
+
 use std::collections::HashMap;
 use crate::{
     core_3d::Transparent3d,
@@ -37,7 +41,7 @@ pub fn main_transparent_pass_3d(
     transparent_phases: Res<ViewSortedRenderPhases<Transparent3d>>,
     mut ctx: RenderContext,
     mut cursors: Local<HashMap<Entity, usize>>,
-    mut display: Local<legacy_display_blend::DisplayBlendCache>,
+    mut display: Local<DisplayBlendCache>,
 ) {
     let view_entity = view.entity();
 
