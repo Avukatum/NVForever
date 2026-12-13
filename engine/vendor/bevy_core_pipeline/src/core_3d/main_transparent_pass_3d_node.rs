@@ -5,7 +5,8 @@ mod legacy_display_blend;
 
 // The public render system is registered by Core3d and OIT (and can be
 // scheduled by other crates), so its Local parameter type must be public.
-pub use legacy_display_blend::DisplayBlendCache;
+pub use legacy_display_blend::{prewarm_legacy_display, DisplayBlendCache};
+pub(super) use legacy_display_blend::DisplayPipelines;
 
 use std::collections::HashMap;
 use crate::{

@@ -1,5 +1,6 @@
 import package::fullscreen_vertex_shader::FullscreenVertexOutput;
-@if(SRGB_TO_LINEAR) import bevy_render::color_operations::srgb_to_linear;
+@if(NVF_LEGACY_SDR_ENCODE) import bevy_render::color_operations::linear_to_srgb;
+@if(SRGB_TO_LINEAR || NVF_LEGACY_SDR_DECODE) import bevy_render::color_operations::srgb_to_linear;
 @if(OKLAB_TO_LINEAR) import bevy_render::color_operations::oklab_to_linear_rgb;
 
 @group(0) @binding(0) var in_texture: texture_2d<f32>;
@@ -9,8 +10,12 @@ import package::fullscreen_vertex_shader::FullscreenVertexOutput;
 
 @fragment
 fn fs_main(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    @if(NVF_LEGACY_DISPLAY_ENCODE || NVF_LEGACY_DISPLAY_DECODE) var color = textureLoad(in_texture, vec2<i32>(in.position.xy), 0);
+    @if(NVF_LEGACY_DISPLAY_ENCODE || NVF_LEGACY_DISPLAY_DECODE || NVF_LEGACY_SDR_ENCODE || NVF_LEGACY_SDR_DECODE) var color = textureLoad(in_texture, vec2<i32>(in.position.xy), 0);
     @else var color = textureSample(in_texture, in_sampler, in.uv);
+    // E021: the source sRGB attachment decodes on load, the destination
+    // encodes on store. Preserve the byte curve and ImageSpace alpha.
+    @if(NVF_LEGACY_SDR_ENCODE) color = vec4(linear_to_srgb(color.rgb), color.a);
+    @if(NVF_LEGACY_SDR_DECODE) color = vec4(srgb_to_linear(color.rgb), color.a);
     @if(NVF_LEGACY_DISPLAY_ENCODE) color = vec4(pow(max(color.rgb, vec3(0.0)), vec3(1.0 / 2.2)), color.a);
     // Only SDR UNORM destinations use this conversion. The old 2.0 display cap
     // is above the representable linear destination and therefore redundant.

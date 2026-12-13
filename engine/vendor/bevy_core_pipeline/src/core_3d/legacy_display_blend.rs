@@ -1,7 +1,14 @@
-//! E020 LR-003: actual-destination hardware display blending for ordinary
-//! SDR transparent materials. No change to sort, depth, HDR, refraction or
-//! post-processing ABI. Ineligible runs remain in the linear main target.
-use std::collections::HashMap;
+//! E021 LR-003. Keep a single display-encoded attachment across consecutive
+//! eligible batches. The next linear consumer always sees the native view.
+//! The E020 FP16 / gamma 2.2 path is retained for same-binary comparison.
+#[path = "legacy_display_plan.rs"]
+mod plan;
+use self::plan::{Counts, Mode, batches};
+use crate::{
+    blit::{BlitPipeline, BlitPipelineKey},
+    core_3d::{CORE_3D_DEPTH_FORMAT, Transparent3d},
+};
+use bevy_diagnostic::FrameCount;
 use bevy_ecs::prelude::*;
 use bevy_render::{
     diagnostic::RecordDiagnostics,
@@ -11,144 +18,314 @@ use bevy_render::{
     view::{ViewDepthStencilTexture, ViewTarget},
 };
 use bevy_shader::ShaderDefVal;
-use crate::{blit::{BlitPipeline, BlitPipelineKey}, core_3d::Transparent3d};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, OnceLock},
+};
+
+type Id = CachedRenderPipelineId;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Mode { Linear, Add, AlphaMultiply }
+enum Path {
+    Compact,
+    Float,
+}
+
+fn path(format: TextureFormat) -> Option<Path> {
+    static SETTING: OnceLock<Option<Path>> = OnceLock::new();
+    let setting = (*SETTING.get_or_init(|| {
+        if !std::env::var("NVF_RENDERER").is_ok_and(|v| v == "legacy") {
+            return None;
+        }
+        match std::env::var("NVF_LEGACY_HW_BLEND").as_deref() {
+            Ok("0") => None,
+            Ok("e020") => Some(Path::Float),
+            _ => Some(Path::Compact),
+        }
+    }))?;
+    match format {
+        TextureFormat::Rgba8UnormSrgb | TextureFormat::Bgra8UnormSrgb => Some(setting),
+        // Plain linear UNORM8 cannot survive the same UNORM8 round trip.
+        TextureFormat::Rgba8Unorm | TextureFormat::Bgra8Unorm => Some(Path::Float),
+        _ => None,
+    }
+}
+
+impl Path {
+    fn format(self) -> TextureFormat {
+        match self {
+            Path::Compact => TextureFormat::Rgba8Unorm,
+            Path::Float => TextureFormat::Rgba16Float,
+        }
+    }
+}
+
+// One descriptor cache per render device, also available before the first draw.
+// The lock protects only descriptor registration and lookup, never GPU work.
+#[derive(Resource, Default)]
+pub(crate) struct DisplayPipelines(Mutex<Variants>);
 
 #[derive(Default)]
-/// Persistent local state of the main transparent render system.
-/// Fields remain private to the Legacy display blending implementation.
+struct Variants {
+    alternates: HashMap<Id, Option<(Mode, Id)>>,
+    conversions: HashMap<TextureFormat, (Id, Id)>,
+}
+
+struct DisplayTarget {
+    texture: Texture,
+    view: TextureView,
+    decode: BindGroup,
+    encode: Option<(TextureViewId, BindGroup)>,
+}
+
+/// Local scratch reused across frames. No global mutable view or phase state.
+#[derive(Default)]
 pub struct DisplayBlendCache {
-    variants: HashMap<CachedRenderPipelineId, Option<(Mode, CachedRenderPipelineId)>>,
-    conversions: HashMap<TextureFormat, (CachedRenderPipelineId, CachedRenderPipelineId)>,
-    texture: Option<(Extent3d, Texture, TextureView)>,
-    sample: u32,
+    display: Option<DisplayTarget>,
+    draws: Vec<(usize, Mode, Id)>,
 }
 
 fn has(f: &FragmentState, def: &'static str) -> bool {
     f.shader_defs.contains(&ShaderDefVal::from(def))
 }
 
-fn alternate(cache: &PipelineCache, state: &mut DisplayBlendCache, id: CachedRenderPipelineId) -> Option<(Mode, CachedRenderPipelineId)> {
-    if let Some(&v) = state.variants.get(&id) { return v; }
-    let descriptor = cache.try_get_render_pipeline_descriptor(id)?;
-    let f = descriptor.fragment.as_ref()?;
-    // The marker is emitted by NifSurface only after its real base-material
-    // and extension keys are checked, not inferred from a generic blend state.
-    let (mode, def) = if has(f, "NVF_LEGACY_HW_ADD_ELIGIBLE") && has(f, "NVF_LEGACY_STATIC_UNLIT") {
-        (Mode::Add, "NVF_LEGACY_HW_DISPLAY_ADD")
+fn classify(f: &FragmentState) -> Option<(Mode, &'static str)> {
+    if has(f, "NVF_LEGACY_HW_ADD_ELIGIBLE") && has(f, "NVF_LEGACY_STATIC_UNLIT") {
+        Some((Mode::Add, "NVF_LEGACY_HW_DISPLAY_ADD"))
     } else if has(f, "NVF_LEGACY_HW_ALPHA_ELIGIBLE") && has(f, "NVF_LEGACY_STATIC_UNLIT") {
-        (Mode::AlphaMultiply, "NVF_LEGACY_HW_DISPLAY_ALPHA")
+        Some((Mode::Alpha, "NVF_LEGACY_HW_DISPLAY_ALPHA"))
     } else if has(f, "NVF_LEGACY_HW_MULTIPLY_ELIGIBLE") && has(f, "BLEND_MULTIPLY") {
-        (Mode::AlphaMultiply, "NVF_LEGACY_HW_DISPLAY_MULTIPLY")
+        Some((Mode::Multiply, "NVF_LEGACY_HW_DISPLAY_MULTIPLY"))
     } else {
-        state.variants.insert(id, None);
-        return None;
-    };
-    if descriptor.multisample.count != 1 || f.targets.len() != 1 {
-        state.variants.insert(id, None);
+        None
+    }
+}
+
+impl Variants {
+    fn alternate(&mut self, cache: &PipelineCache, id: Id) -> Option<(Mode, Id)> {
+        if let Some(result) = self.alternates.get(&id) {
+            return *result;
+        }
+        // A newly queued descriptor may not be visible until process_queue.
+        // Never memoize this transient miss as an ineligible material.
+        let original = cache.try_get_render_pipeline_descriptor(id)?;
+        *self.alternates.entry(id).or_insert_with(|| {
+            let fragment = original.fragment.as_ref()?;
+            if original.multisample.count != 1 || fragment.targets.len() != 1 {
+                return None;
+            }
+            let (mode, def) = classify(fragment)?;
+            let target = fragment.targets[0].as_ref()?;
+            let blend = target.blend?;
+            let path = path(target.format)?;
+            let mut d = original.clone();
+            let f = d.fragment.as_mut()?;
+            let t = f.targets[0].as_mut()?;
+            t.format = path.format();
+            if mode == Mode::Add {
+                t.blend = Some(BlendState {
+                    color: BlendComponent {
+                        src_factor: BlendFactor::One,
+                        dst_factor: BlendFactor::One,
+                        operation: BlendOperation::Add,
+                    },
+                    alpha: blend.alpha,
+                });
+            }
+            f.shader_defs.push(def.into());
+            if path == Path::Compact {
+                if ["NVF_SOFT_FADE", "SOFT_EDGES", "PREPASS_COVERAGE", "MESH_TERRAIN_BLEND",
+                    "MESHLET_MESH_MATERIAL_PASS", "NVF_PBR_VIEW", "NVF_RTGI_VOLUME",
+                    "FIRST_PERSON_DEPTH", "NVF_PHYSICAL_PBR"].iter().any(|name| has(f, name)) {
+                    return None;
+                }
+                f.shader_defs.push("NVF_LEGACY_DISPLAY_COMPACT".into());
+            }
+            d.label = Some(format!("legacy-display-{def}").into());
+            Some((mode, cache.queue_render_pipeline(d)))
+        })
+    }
+
+    fn conversions(
+        &mut self,
+        cache: &PipelineCache,
+        blit: &BlitPipeline,
+        format: TextureFormat,
+        path: Path,
+    ) -> (Id, Id) {
+        *self.conversions.entry(format).or_insert_with(|| {
+            let conversion = |encode| {
+                let mut d = blit.specialize(BlitPipelineKey {
+                    target_format: if encode { path.format() } else { format },
+                    blend_state: None,
+                    samples: 1,
+                    source_space: None,
+                    hdr: false,
+                    hdr_gamma22: false,
+                });
+                let def = match (path, encode) {
+                    (Path::Compact, true) => "NVF_LEGACY_SDR_ENCODE",
+                    (Path::Compact, false) => "NVF_LEGACY_SDR_DECODE",
+                    (Path::Float, true) => "NVF_LEGACY_DISPLAY_ENCODE",
+                    (Path::Float, false) => "NVF_LEGACY_DISPLAY_DECODE",
+                };
+                if path == Path::Compact {
+                    // A conversion and its following geometry share the pass.
+                    // The fullscreen triangle must neither test nor write depth.
+                    d.depth_stencil = Some(DepthStencilState {
+                        format: CORE_3D_DEPTH_FORMAT,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(CompareFunction::Always),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    });
+                }
+                d.fragment.as_mut().unwrap().shader_defs.push(def.into());
+                d.label = Some(def.into());
+                cache.queue_render_pipeline(d)
+            };
+            (conversion(true), conversion(false))
+        })
+    }
+}
+
+/// Queue exactly the alternate and conversion descriptors used on the first
+/// real transparent draw. Never wait for either compilation or submission.
+pub fn prewarm_legacy_display(world: &World, id: Id) -> Option<Id> {
+    let cache = world.get_resource::<PipelineCache>()?;
+    let blit = world.get_resource::<BlitPipeline>()?;
+    let descriptor = cache.try_get_render_pipeline_descriptor(id)?;
+    let format = descriptor.fragment.as_ref()?.targets.first()?.as_ref()?.format;
+    let path = path(format)?;
+    if !supported(world, path) {
         return None;
     }
-    let mut d = descriptor.clone();
-    let f = d.fragment.as_mut()?;
-    let t = f.targets[0].as_mut()?;
-    let old_blend = t.blend?;
-    t.format = TextureFormat::Rgba16Float;
-    if mode == Mode::Add {
-        t.blend = Some(BlendState {
-            color: BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::One, operation: BlendOperation::Add },
-            alpha: old_blend.alpha,
-        });
-    }
-    f.shader_defs.push(def.into());
-    d.label = Some(format!("legacy-display-{def}").into());
-    let v = (mode, cache.queue_render_pipeline(d));
-    state.variants.insert(id, Some(v));
-    Some(v)
+    let mut variants = world.get_resource::<DisplayPipelines>()?.0.lock().ok()?;
+    let (_, alternate) = variants.alternate(cache, id)?;
+    variants.conversions(cache, blit, format, path);
+    Some(alternate)
 }
 
-fn conversion(cache: &PipelineCache, blit: &BlitPipeline, format: TextureFormat, encode: bool) -> CachedRenderPipelineId {
-    let mut d = blit.specialize(BlitPipelineKey {
-        target_format: format, blend_state: None, samples: 1, source_space: None,
-        hdr: false, hdr_gamma22: false,
-    });
-    let def = if encode { "NVF_LEGACY_DISPLAY_ENCODE" } else { "NVF_LEGACY_DISPLAY_DECODE" };
-    d.fragment.as_mut().unwrap().shader_defs.push(def.into());
-    d.label = Some(def.into());
-    cache.queue_render_pipeline(d)
+fn supported(world: &World, path: Path) -> bool {
+    let features = world
+        .resource::<RenderAdapter>()
+        .get_texture_format_features(path.format());
+    features.flags.contains(TextureFormatFeatureFlags::BLENDABLE)
+        && features
+            .allowed_usages
+            .contains(TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING)
 }
 
-fn convert(ctx: &mut RenderContext<'_, '_>, pipeline: &RenderPipeline, bind: &BindGroup, target: &TextureView, label: &'static str) {
-    let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
-        label: Some(label),
-        color_attachments: &[Some(RenderPassColorAttachment {
-            view: target, depth_slice: None, resolve_target: None,
-            ops: Operations { load: LoadOp::Clear(Default::default()), store: StoreOp::Store },
-        })],
-        depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
-    });
-    pass.set_pipeline(pipeline);
-    pass.set_bind_group(0, bind, &[]);
-    pass.draw(0..3, 0..1);
+fn diagnostics_on() -> bool {
+    static TRACE: OnceLock<bool> = OnceLock::new();
+    *TRACE.get_or_init(|| {
+        std::env::var("NVF_LEGACY_GPU_PASSES").is_ok_and(|v| v == "1")
+            || std::env::var_os("NVF_PLAY_TEST_PIPELINE_LOG").is_some()
+    })
 }
 
-// A floating target avoids quantizing gamma values at each blend. Separate
-// additive runs from alpha/multiply: on an SDR UNORM destination addition
-// saturates at 1 before a later nonadditive draw. For positive additions,
-// saturating at the run boundary gives the same result as per-draw saturation.
 pub(super) fn render(
-    state: &mut DisplayBlendCache, world: &World, ctx: &mut RenderContext<'_, '_>,
-    view: Entity, target: &ViewTarget, depth: &ViewDepthStencilTexture,
+    state: &mut DisplayBlendCache,
+    world: &World,
+    ctx: &mut RenderContext<'_, '_>,
+    view: Entity,
+    target: &ViewTarget,
+    depth: &ViewDepthStencilTexture,
     phase: &SortedRenderPhase<Transparent3d>,
 ) -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ENABLED.get_or_init(|| std::env::var("NVF_RENDERER").is_ok_and(|v| v == "legacy")
-        && !std::env::var("NVF_LEGACY_HW_BLEND").is_ok_and(|v| v == "0")) { return false; }
-    let format = target.main_texture().format();
-    if target.sampled_main_texture().is_some() || !matches!(format, TextureFormat::Rgba8Unorm | TextureFormat::Bgra8Unorm | TextureFormat::Rgba8UnormSrgb | TextureFormat::Bgra8UnormSrgb) {
+    let format = target.main_texture_format();
+    let Some(path) = path(format) else {
+        return false;
+    };
+    if target.sampled_main_texture().is_some() || !supported(world, path) {
         return false;
     }
-    let Some(blit) = world.get_resource::<BlitPipeline>() else { return false; };
-    let adapter = world.resource::<RenderAdapter>();
-    let features = adapter.get_texture_format_features(TextureFormat::Rgba16Float);
-    if !features.flags.contains(TextureFormatFeatureFlags::BLENDABLE)
-        || !features.allowed_usages.contains(TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING) { return false; }
+    let Some(blit) = world.get_resource::<BlitPipeline>() else {
+        return false;
+    };
     let cache = world.resource::<PipelineCache>();
-    // Plan batches exactly as SortedRenderPhase::render_range does. A cold
-    // alternate is a linear/reference draw, never invisible geometry.
-    let mut draws = Vec::new();
-    let mut index = 0;
-    while index < phase.items.len() {
-        let (_, item) = phase.items.get_index(index).unwrap();
-        if item.batch_range.is_empty() { index += 1; continue; }
-        let (mode, id) = alternate(cache, state, item.pipeline)
-            .filter(|&(_, id)| cache.get_render_pipeline(id).is_some())
-            .unwrap_or((Mode::Linear, item.pipeline));
-        draws.push((index, mode, id));
-        index += item.batch_range.len();
-    }
-    if !draws.iter().any(|d| d.1 != Mode::Linear) { return false; }
-
-    let (encode, decode) = *state.conversions.entry(format).or_insert_with(|| (
-        conversion(cache, blit, TextureFormat::Rgba16Float, true),
-        conversion(cache, blit, format, false),
-    ));
-    let (Some(encode), Some(decode)) = (cache.get_render_pipeline(encode), cache.get_render_pipeline(decode)) else { return false; };
+    let compact = path == Path::Compact;
+    let draws = &mut state.draws;
+    draws.clear();
+    let mut counts = Counts::default();
+    let frame = world.get_resource::<FrameCount>().map_or(0, |f| f.0 as usize);
+    let sample = diagnostics_on() && frame % 120 == 1;
+    let (encode, decode) = {
+        let Ok(mut variants) = world.resource::<DisplayPipelines>().0.lock() else {
+            return false;
+        };
+        for index in batches(phase.items.len(), |i| {
+            phase.items.get_index(i).unwrap().1.batch_range.len()
+        }) {
+            let item = phase.items.get_index(index).unwrap().1;
+            let (mode, id) = match variants.alternate(cache, item.pipeline) {
+                Some(v) if cache.get_render_pipeline(v.1).is_some() => v,
+                fallback => {
+                    counts.pending += usize::from(fallback.is_some());
+                    (Mode::Linear, item.pipeline)
+                }
+            };
+            counts.push(mode, compact);
+            draws.push((index, mode, id));
+        }
+        if counts.pairs == 0 {
+            if sample {
+                bevy_log::info!(
+                    "LR-003 frame={frame} view={view:?} reference={} cold={} conversions=0",
+                    counts.reference,
+                    counts.pending
+                );
+            }
+            return false;
+        }
+        variants.conversions(cache, blit, format, path)
+    };
+    let (Some(encode), Some(decode)) = (
+        cache.get_render_pipeline(encode),
+        cache.get_render_pipeline(decode),
+    ) else {
+        if sample {
+            bevy_log::info!(
+                "LR-003 frame={frame} view={view:?} reference={} pending_conversion=true",
+                draws.len()
+            );
+        }
+        return false;
+    };
     let size = target.main_texture().size();
-    if state.texture.as_ref().is_none_or(|(s, _, _)| *s != size) {
+    if state
+        .display
+        .as_ref()
+        .is_none_or(|d| d.texture.size() != size || d.texture.format() != path.format())
+    {
         let texture = ctx.render_device().create_texture(&TextureDescriptor {
-            label: Some("legacy-display-transparent-target"), size, mip_level_count: 1,
-            sample_count: 1, dimension: TextureDimension::D2, format: TextureFormat::Rgba16Float,
-            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING, view_formats: &[],
+            label: Some("legacy-display-transparent-target"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: path.format(),
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
         });
         let view = texture.create_view(&TextureViewDescriptor::default());
-        state.texture = Some((size, texture, view));
+        let decode = blit.create_bind_group(ctx.render_device(), &view, cache);
+        state.display = Some(DisplayTarget {
+            texture,
+            view,
+            decode,
+            encode: None,
+        });
     }
-    let (_, _, display) = state.texture.as_ref().unwrap();
+    let display = state.display.as_mut().unwrap();
     let source = target.main_texture_view();
-    let encode_bind = blit.create_bind_group(ctx.render_device(), source, cache);
-    let decode_bind = blit.create_bind_group(ctx.render_device(), display, cache);
+    if display.encode.as_ref().is_none_or(|(id, _)| *id != source.id()) {
+        display.encode = Some((
+            source.id(),
+            blit.create_bind_group(ctx.render_device(), source, cache),
+        ));
+    }
+    let encode_bind = &display.encode.as_ref().unwrap().1;
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
     let total = diagnostics.time_span(ctx.command_encoder(), "main_transparent_pass_3d");
@@ -157,61 +334,149 @@ pub(super) fn render(
     draw_functions.prepare(world);
 
     let mut start = 0;
-    let mut runs = 0usize;
-    let mut hardware_draws = 0usize;
-    while start < draws.len() {
-        let mode = draws[start].1;
-        let end = start + draws[start..].iter().take_while(|d| d.1 == mode).count();
+    let mut pair = 0;
+    // End the phase in native space, even if the last run was hardware.
+    while start < draws.len() || (compact && start == draws.len() && draws[start - 1].1 != Mode::Linear) {
+        let mode = draws.get(start).map_or(Mode::Linear, |d| d.1);
+        let end = start
+            + draws[start..]
+                .iter()
+                .take_while(|d| d.1.can_follow(mode, compact))
+                .count();
         let hardware = mode != Mode::Linear;
-        runs += 1;
-        if hardware {
-            hardware_draws += end - start;
-            convert(ctx, encode, &encode_bind, display, "legacy_display_encode");
+        let (enc_label, dec_label) = if diagnostics_on() {
+            counts.timing(pair, frame).unzip()
+        } else {
+            (None, None)
+        };
+        let destination = if hardware { &display.view } else { source };
+        let clear = |view| RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: Operations {
+                load: LoadOp::Clear(Default::default()),
+                store: StoreOp::Store,
+            },
+        };
+        // E020 control keeps separate conversion passes and its FP16 boundaries.
+        let standalone =
+            |ctx: &mut RenderContext<'_, '_>, encode_input: bool, label: Option<&'static str>| {
+                let (pipeline, bind, output) = if encode_input {
+                    (encode, encode_bind, &display.view)
+                } else {
+                    (decode, &display.decode, source)
+                };
+                let recorder = label.and(diagnostics);
+                let span = recorder.time_span(ctx.command_encoder(), label.unwrap_or_default());
+                {
+                    let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
+                        label,
+                        color_attachments: &[Some(clear(output))],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, bind, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+                span.end(ctx.command_encoder());
+            };
+        if !compact && hardware {
+            standalone(ctx, true, enc_label);
         }
-        let attachment = if hardware {
+        let convert = compact && (hardware || start != 0);
+        let attachment = if convert {
+            clear(destination)
+        } else if hardware {
             RenderPassColorAttachment {
-                view: display, depth_slice: None, resolve_target: None,
-                ops: Operations { load: LoadOp::Load, store: StoreOp::Store },
+                view: destination,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations {
+                    load: LoadOp::Load,
+                    store: StoreOp::Store,
+                },
             }
-        } else { target.get_color_attachment() };
+        } else {
+            target.get_color_attachment()
+        };
         {
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
-                label: Some(if hardware { "legacy_display_hardware" } else { "legacy_display_reference" }),
+                label: Some(if hardware {
+                    "legacy_display_hardware"
+                } else {
+                    "legacy_display_reference"
+                }),
                 color_attachments: &[Some(attachment)],
                 depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
-                timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
             });
-            // Bound optional per-run timestamp/statistics usage. Total GPU span
-            // above always includes every draw and both conversions.
-            let run_diagnostics = if runs <= 8 { diagnostics } else { None };
-            let span = run_diagnostics.pass_span(&mut pass, if hardware { "legacy_display_hardware" } else { "legacy_display_reference" });
+            if convert {
+                let (pipeline, bind, label) = if hardware {
+                    (encode, encode_bind, enc_label)
+                } else {
+                    (decode, &display.decode, dec_label)
+                };
+                let recorder = label.and(diagnostics);
+                let span = recorder.pass_span(&mut pass, label.unwrap_or_default());
+                pass.set_render_pipeline(pipeline);
+                pass.set_bind_group(0, bind, &[]);
+                pass.draw(0..3, 0..1);
+                span.end(&mut pass);
+            }
             for &(index, _, id) in &draws[start..end] {
                 let (_, item) = phase.items.get_index(index).unwrap();
-                // Only the pipeline changes. Never mutate the phase's sort or
-                // batch/indirect metadata, and never replay a draw.
                 let selected = Transparent3d {
-                    sorting_info: item.sorting_info, distance: item.distance, pipeline: id,
-                    entity: item.entity, draw_function: item.draw_function,
-                    batch_range: item.batch_range.clone(), extra_index: item.extra_index.clone(), indexed: item.indexed,
+                    sorting_info: item.sorting_info,
+                    distance: item.distance,
+                    pipeline: id,
+                    entity: item.entity,
+                    draw_function: item.draw_function,
+                    batch_range: item.batch_range.clone(),
+                    extra_index: item.extra_index.clone(),
+                    indexed: item.indexed,
                 };
-                if let Err(err) = draw_functions.get_mut(item.draw_function).unwrap().draw(world, &mut pass, view, &selected) {
+                if let Err(err) = draw_functions
+                    .get_mut(item.draw_function)
+                    .unwrap()
+                    .draw(world, &mut pass, view, &selected)
+                {
                     bevy_log::error!("Legacy display transparent draw: {err:?}");
                 }
             }
-            span.end(&mut pass);
         }
-        if hardware {
-            convert(ctx, decode, &decode_bind, source, "legacy_display_decode");
+        if !compact && hardware {
+            standalone(ctx, false, dec_label);
+        }
+        if (compact && convert && !hardware) || (!compact && hardware) {
+            pair += 1;
+        }
+        if start == draws.len() {
+            break;
         }
         start = end;
     }
     total.end(ctx.command_encoder());
-    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *TRACE.get_or_init(|| std::env::var_os("NVF_PLAY_TEST_PIPELINE_LOG").is_some()) {
-        state.sample = state.sample.wrapping_add(1);
-        if state.sample % 120 == 1 {
-            bevy_log::info!("LR-003 hardware display view={view:?} hardware_batches={hardware_draws} reference_batches={} runs={runs}", draws.len() - hardware_draws);
-        }
+    if sample {
+        bevy_log::info!(
+            "LR-003 frame={frame} view={view:?} path={path:?} batches={} hw={} add={} alpha={} multiply={} reference={} cold={} conversions={} target_switches={} render_passes={} e020_pairs_same_order={}",
+            draws.len(),
+            draws.len() - counts.reference,
+            counts.add,
+            counts.alpha,
+            counts.multiply,
+            counts.reference,
+            counts.pending,
+            pair * 2,
+            pair * 2,
+            counts.passes(compact),
+            counts.e020_pairs
+        );
     }
     true
 }

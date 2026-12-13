@@ -34,6 +34,7 @@ use core::ops::Range;
 
 use bevy_camera::{Camera, Camera3d, Camera3dDepthLoadOp};
 use bevy_diagnostic::FrameCount;
+use bevy_render::GpuResourceAppExt;
 use bevy_render::{
     batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport},
     camera::CameraRenderGraph,
@@ -113,6 +114,7 @@ impl Plugin for Core3dPlugin {
             return;
         };
         render_app
+            .init_gpu_resource::<main_transparent_pass_3d_node::DisplayPipelines>()
             .init_resource::<DrawFunctions<Opaque3d>>()
             .init_resource::<DrawFunctions<AlphaMask3d>>()
             .init_resource::<DrawFunctions<Transparent3d>>()
