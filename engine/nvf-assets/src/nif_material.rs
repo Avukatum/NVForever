@@ -1286,7 +1286,8 @@ impl MaterialExtension for NifSurface {
         }
         // LR-005: independent of global reflection/parallax-mask capability.
         let classic_allowed = bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
-            && !std::env::var("NVF_LEGACY_CLASSIC_LIGHT").is_ok_and(|v| v == "0")
+            // E019 hardware regression: retain the experimental path only for explicit A/B.
+            && std::env::var("NVF_LEGACY_CLASSIC_LIGHT").is_ok_and(|v| v == "1")
             && view_defs.is_empty() && physical_def.is_empty() && metallic_def.is_empty();
         if specialize_legacy_lit(descriptor, key.mesh_key, surface, classic_allowed) {
             static REPORTED: std::sync::Once = std::sync::Once::new();
