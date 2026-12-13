@@ -26,4 +26,4 @@
 ## Шаблон следующего эксперимента
 Создать experiments/E<N>.md: дата, ID задач, цель/гипотеза, точные source SHA/workflow SHA, изменения/откат, Actions run/artifact, параметры, T0–T9 PASS/FAIL/UNTESTED по относящимся критериям, наблюдение/первая ошибка, вывод и следующий шаг. Не публиковать сырые логи. Обновить BACKLOG и STATUS; не переписывать все остальные файлы.
 
-- [E018](experiments/E018.md) — package PASS (49043518090), hardware PARTIAL PASS: no material FPS gain, classic marker absent, mirror 4.84s, initial cover 5.94s, Russian core prompts confirmed. E019 source work READY.
+- [E018](experiments/E018.md) — package PASS (49043518090), hardware PARTIAL PASS: no material FPS gain, classic marker absent, mirror 4.84s, initial cover 5.94s, Russian core prompts confirmed; owner visual report: mirror absent, coherent initial preview slower, room flash after skip remains. E019 source work READY.
