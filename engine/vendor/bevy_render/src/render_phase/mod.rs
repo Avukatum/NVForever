@@ -2305,10 +2305,17 @@ impl<P: CachedRenderPipelinePhaseItem> RenderCommand<P> for SetItemPipeline {
         pipeline_cache: SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        if let Some(pipeline) = pipeline_cache
-            .into_inner()
-            .get_render_pipeline(item.cached_pipeline())
-        {
+        let pipeline_cache = pipeline_cache.into_inner();
+        if let Some(pipeline) = pipeline_cache.get_render_pipeline(item.cached_pipeline()) {
+            if pass.legacy_coverage().is_some() {
+                let family = pipeline_cache.try_get_render_pipeline_descriptor(item.cached_pipeline())
+                    .map(|d| {
+                        if d.fragment.as_ref().is_some_and(|f| f.shader_defs.contains(&bevy_shader::ShaderDefVal::from("NVF_LEGACY_WORLD_LIT"))) { 1 }
+                        else if d.label.as_deref().is_some_and(|l| l.contains("legacy-lit-reference")) { 2 }
+                        else { 0 }
+                    }).unwrap_or(0);
+                pass.legacy_family(family);
+            }
             pass.set_render_pipeline(pipeline);
             RenderCommandResult::Success
         } else {

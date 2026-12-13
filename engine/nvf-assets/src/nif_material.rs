@@ -1118,6 +1118,9 @@ fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: Me
     let no_spec_marker = ShaderDefVal::from("NVF_LEGACY_NO_SPECULAR_CANDIDATE");
     let no_specular = fragment.shader_defs.contains(&no_spec_marker);
     fragment.shader_defs.retain(|d| *d != marker && *d != no_spec_marker);
+    let reason = if !allowed { "settings" } else if !candidate { "base-material" }
+        else if !mesh_key.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT) { "view" }
+        else { "surface-or-shader" };
     if !allowed || !candidate || prepass
         || !mesh_key.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT)
         || mesh_key.intersects(MeshPipelineKey::LIGHTMAPPED | MeshPipelineKey::DEFERRED_PREPASS)
@@ -1127,6 +1130,12 @@ fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: Me
         || surface.skin || surface.eye || surface.hair || surface.outfit || surface.foliage || surface.decal
         || surface.refract || surface.terrain_layer || surface.anti_tiling || surface.pipboy_screen || surface.add_linear
     {
+        static REPORT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !prepass && (blend == MeshPipelineKey::BLEND_OPAQUE || blend == MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE)
+            && *REPORT.get_or_init(|| bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
+                && std::env::var_os("NVF_PLAY_TEST_PIPELINE_LOG").is_some()) {
+            descriptor.label = Some(format!("{} legacy-lit-reference:{reason}", descriptor.label.as_deref().unwrap_or("nif")).into());
+        }
         return false;
     }
     // Authored-set IBL is distinct from original NIF env mapping.

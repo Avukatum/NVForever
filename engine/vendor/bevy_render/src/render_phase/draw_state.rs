@@ -132,6 +132,17 @@ impl DrawState {
 pub struct TrackedRenderPass<'a> {
     pass: RenderPass<'a>,
     state: DrawState,
+    // PERF-008: allocated only for a sampled Legacy main pass.
+    legacy_coverage: Option<LegacyDrawCoverage>,
+}
+
+#[derive(Default, Debug)]
+pub struct LegacyDrawCoverage {
+    pub lit_commands: u64,
+    pub reference_commands: u64,
+    pub other_commands: u64,
+    pub indirect_max_draws: u64,
+    family: u8,
 }
 
 impl<'a> TrackedRenderPass<'a> {
@@ -147,6 +158,23 @@ impl<'a> TrackedRenderPass<'a> {
                 ..default()
             },
             pass,
+            legacy_coverage: None,
+        }
+    }
+
+    pub fn enable_legacy_coverage(&mut self) { self.legacy_coverage = Some(LegacyDrawCoverage::default()); }
+    pub fn legacy_coverage(&self) -> Option<&LegacyDrawCoverage> { self.legacy_coverage.as_ref() }
+    pub fn legacy_family(&mut self, family: u8) {
+        if let Some(c) = &mut self.legacy_coverage { c.family = family; }
+    }
+    fn count_legacy_draw(&mut self, indirect_max: u32) {
+        if let Some(c) = &mut self.legacy_coverage {
+            match c.family {
+                1 => c.lit_commands += 1,
+                2 => c.reference_commands += 1,
+                _ => c.other_commands += 1,
+            }
+            c.indirect_max_draws += u64::from(indirect_max);
         }
     }
 
@@ -156,6 +184,7 @@ impl<'a> TrackedRenderPass<'a> {
     /// some redundant pipeline operations may not be skipped.
     pub fn wgpu_pass(&mut self) -> &mut RenderPass<'a> {
         self.state.reset_tracking();
+        self.legacy_family(0);
         &mut self.pass
     }
 
@@ -275,6 +304,7 @@ impl<'a> TrackedRenderPass<'a> {
     pub fn draw(&mut self, vertices: Range<u32>, instances: Range<u32>) {
         #[cfg(feature = "detailed_trace")]
         trace!("draw: {:?} {:?}", vertices, instances);
+        self.count_legacy_draw(0);
         self.pass.draw(vertices, instances);
     }
 
@@ -403,6 +433,7 @@ impl<'a> TrackedRenderPass<'a> {
             base_vertex,
             instances
         );
+        self.count_legacy_draw(0);
         self.pass.draw_indexed(indices, base_vertex, instances);
     }
 
@@ -426,6 +457,7 @@ impl<'a> TrackedRenderPass<'a> {
     pub fn draw_indirect(&mut self, indirect_buffer: &'a Buffer, indirect_offset: u64) {
         #[cfg(feature = "detailed_trace")]
         trace!("draw indirect: {:?} {}", indirect_buffer, indirect_offset);
+        self.count_legacy_draw(1);
         self.pass.draw_indirect(indirect_buffer, indirect_offset);
     }
 
@@ -455,6 +487,7 @@ impl<'a> TrackedRenderPass<'a> {
             indirect_buffer,
             indirect_offset
         );
+        self.count_legacy_draw(1);
         self.pass
             .draw_indexed_indirect(indirect_buffer, indirect_offset);
     }
@@ -489,6 +522,7 @@ impl<'a> TrackedRenderPass<'a> {
             indirect_offset,
             count
         );
+        self.count_legacy_draw(count);
         self.pass
             .multi_draw_indirect(indirect_buffer, indirect_offset, count);
     }
@@ -532,6 +566,7 @@ impl<'a> TrackedRenderPass<'a> {
             count_offset,
             max_count
         );
+        self.count_legacy_draw(max_count);
         self.pass.multi_draw_indirect_count(
             indirect_buffer,
             indirect_offset,
@@ -573,6 +608,7 @@ impl<'a> TrackedRenderPass<'a> {
             indirect_offset,
             count
         );
+        self.count_legacy_draw(count);
         self.pass
             .multi_draw_indexed_indirect(indirect_buffer, indirect_offset, count);
     }
@@ -618,6 +654,7 @@ impl<'a> TrackedRenderPass<'a> {
             count_offset,
             max_count
         );
+        self.count_legacy_draw(max_count);
         self.pass.multi_draw_indexed_indirect_count(
             indirect_buffer,
             indirect_offset,

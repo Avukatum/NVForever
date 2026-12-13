@@ -577,6 +577,13 @@ pub fn check_views_need_specialization(
             && !has_ssr && !deferred_prepass {
             view_key |= MeshPipelineKey::NVF_LEGACY_WORLD_LIT;
         }
+        if legacy_enabled && std::env::var_os("NVF_PLAY_TEST_PIPELINE_LOG").is_some() {
+            let previous = view_key_cache.get(&view.retained_view_entity).map(|k| k.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT));
+            let selected = view_key.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT);
+            if previous != Some(selected) {
+                tracing::info!("LR-005 view family changed {:?} previous={previous:?} selected={selected} display={world_display} rectangular={rect} atmosphere={has_atmosphere} irradiance={has_irradiance_volumes} ssr={has_ssr} deferred={deferred_prepass}", view.retained_view_entity, rect = !legacy_punctual);
+            }
+        }
         if !view_key_cache
             .get_mut(&view.retained_view_entity)
             .is_some_and(|current_key| *current_key == view_key)
