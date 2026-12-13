@@ -410,8 +410,11 @@ pub fn check_views_need_specialization(
     // punctual highlights no longer affect pipeline keys. Rectangular area
     // lights are not an original LIGH type; preserve their reference renderer.
     let (global_ambient, rectangles, overrides) = legacy_lights;
-    let legacy_enabled = crate::nvf_renderer() == crate::NvfRenderer::Legacy
-        && !std::env::var("NVF_LEGACY_CLASSIC_LIGHT").is_ok_and(|v| v == "0");
+    static LEGACY_ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static LEGACY_TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let legacy_enabled = *LEGACY_ENABLED.get_or_init(|| crate::nvf_renderer() == crate::NvfRenderer::Legacy
+        && !std::env::var("NVF_LEGACY_CLASSIC_LIGHT").is_ok_and(|v| v == "0"));
+    let legacy_trace = legacy_enabled && *LEGACY_TRACE.get_or_init(|| std::env::var_os("NVF_PLAY_TEST_PIPELINE_LOG").is_some());
 
     for (
         view_entity,
@@ -577,7 +580,7 @@ pub fn check_views_need_specialization(
             && !has_ssr && !deferred_prepass {
             view_key |= MeshPipelineKey::NVF_LEGACY_WORLD_LIT;
         }
-        if legacy_enabled && std::env::var_os("NVF_PLAY_TEST_PIPELINE_LOG").is_some() {
+        if legacy_trace {
             let previous = view_key_cache.get(&view.retained_view_entity).map(|k| k.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT));
             let selected = view_key.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT);
             if previous != Some(selected) {

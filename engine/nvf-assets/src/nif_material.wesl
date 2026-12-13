@@ -955,7 +955,7 @@ fn nif_fragment(
     // polynomial then leaves its range and the highlight terms blow up to white patches
     // (#2981). No surface is rougher than 1; Bevy raises the low end to 0.089 where the
     // highlight's shape needs it, and 0 here only keeps a signed map's negative out.
-    pbr_input.material.perceptual_roughness = clamp(pbr_input.material.perceptual_roughness, 0.0, 1.0);
+    @if(!NVF_LEGACY_NO_SPECULAR) pbr_input.material.perceptual_roughness = clamp(pbr_input.material.perceptual_roughness, 0.0, 1.0);
     // Carry skin curvature (mm^-1) in unused `material.thickness` for opaque skin. The
     // baked curvature is the mesh's own: SKIN_CURVATURE_SCALE makes up for the bends a
     // 2010 head's few polygons flatten, SKIN_CURVATURE_MIN keeps the broad cheek and

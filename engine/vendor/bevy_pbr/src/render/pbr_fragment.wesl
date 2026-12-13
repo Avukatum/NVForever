@@ -524,7 +524,7 @@ pbr_input.material.uv_transform = uv_transform;
         pbr_input.material.diffuse_transmission = diffuse_transmission;
 
 }
-@if(NVF_LEGACY_WORLD_LIT) {
+@if(NVF_LEGACY_WORLD_LIT && !NVF_LEGACY_NO_SPECULAR) {
         @if(BINDLESS)
         pbr_input.material.perceptual_roughness = pbr_bindings::material_array[material_indices[slot].material].perceptual_roughness;
         @else

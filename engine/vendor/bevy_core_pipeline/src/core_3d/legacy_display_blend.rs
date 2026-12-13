@@ -77,7 +77,7 @@ fn conversion(cache: &PipelineCache, blit: &BlitPipeline, format: TextureFormat,
     cache.queue_render_pipeline(d)
 }
 
-fn convert(ctx: &mut RenderContext, pipeline: &RenderPipeline, bind: &BindGroup, target: &TextureView, label: &'static str) {
+fn convert(ctx: &mut RenderContext<'_, '_>, pipeline: &RenderPipeline, bind: &BindGroup, target: &TextureView, label: &'static str) {
     let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
         label: Some(label),
         color_attachments: &[Some(RenderPassColorAttachment {
@@ -95,8 +95,8 @@ fn convert(ctx: &mut RenderContext, pipeline: &RenderPipeline, bind: &BindGroup,
 // additive runs from alpha/multiply: on an SDR UNORM destination addition
 // saturates at 1 before a later nonadditive draw. For positive additions,
 // saturating at the run boundary gives the same result as per-draw saturation.
-pub(super) fn render<'w>(
-    state: &mut DisplayBlendCache, world: &'w World, ctx: &mut RenderContext<'w>,
+pub(super) fn render(
+    state: &mut DisplayBlendCache, world: &World, ctx: &mut RenderContext<'_, '_>,
     view: Entity, target: &ViewTarget, depth: &ViewDepthStencilTexture,
     phase: &SortedRenderPhase<Transparent3d>,
 ) -> bool {
