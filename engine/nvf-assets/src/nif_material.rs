@@ -1742,7 +1742,7 @@ fn spawn_transmission_anchor(mut commands: Commands, mut meshes: ResMut<Assets<M
         base: StandardMaterial { base_color: Color::NONE, unlit: true, specular_transmission: 1.0, ..default() },
         extension: NifSurface { refract: true, alpha_cut: 1.0, ..default() },
     };
-    commands.spawn((
+    let entity = commands.spawn((
         Name::new("Transmission anchor"),
         TransmissionAnchor,
         Mesh3d(meshes.add(mesh)),
@@ -1753,7 +1753,10 @@ fn spawn_transmission_anchor(mut commands: Commands, mut meshes: ResMut<Assets<M
         bevy::camera::visibility::RenderLayers::from_layers(&(0..ANCHOR_LAYERS).collect::<Vec<_>>()),
         bevy::light::NotShadowCaster,
         bevy::light::NotShadowReceiver,
-    ));
+    )).id();
+    if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy {
+        commands.insert_resource(bevy::pbr::NvfTransmissionAnchor(entity.into()));
+    }
 }
 
 /// Whether a material is see-through: blended, added or multiplied onto what lies behind

@@ -224,6 +224,37 @@ fn diagnostics_on() -> bool {
     })
 }
 
+/// LR-003. Called only for an SDR, non-OIT, full-view camera with just
+/// the degenerate anchor after the before-copy prefix. Never speculate about
+/// arbitrary custom materials, cold Add, or a pipeline still being queued.
+/// Cache states are immutable between these two render graph nodes.
+pub fn legacy_snapshot_unused(
+    world: &World,
+    target: &ViewTarget,
+    phase: &SortedRenderPhase<Transparent3d>,
+) -> bool {
+    let format = target.main_texture_format();
+    if path(format) != Some(Path::Compact) || target.sampled_main_texture().is_some() {
+        return false;
+    }
+    if phase.items.is_empty() {
+        return true;
+    }
+    if !supported(world, Path::Compact) || !world.contains_resource::<BlitPipeline>() {
+        return false;
+    }
+    let Ok(variants) = world.resource::<DisplayPipelines>().0.lock() else { return false };
+    let Some(&(encode, decode)) = variants.conversions.get(&format) else { return false };
+    let cache = world.resource::<PipelineCache>();
+    let ready = |id| cache.get_render_pipeline(id).is_some();
+    ready(encode) && ready(decode) && batches(phase.items.len(), |i| {
+        phase.items.get_index(i).unwrap().1.batch_range.len()
+    }).all(|i| {
+        let id = phase.items.get_index(i).unwrap().1.pipeline;
+        matches!(variants.alternates.get(&id), Some(Some((_, alt))) if ready(*alt))
+    })
+}
+
 pub(super) fn render(
     state: &mut DisplayBlendCache,
     world: &World,

@@ -375,12 +375,18 @@ pub struct MaterialsPlugin {
     pub debug_flags: RenderDebugFlags,
 }
 
+/// Identity of the zero-area Legacy anchor. Never infer this from draw count.
+#[derive(Resource, Clone, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct NvfTransmissionAnchor(pub MainEntity);
+
 impl Plugin for MaterialsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((PrepassPipelinePlugin, PrepassPlugin::new(self.debug_flags)));
         let legacy = crate::nvf_renderer() == crate::NvfRenderer::Legacy;
         if legacy {
             app.init_resource::<NvfLegacyMaterialPrewarm>()
+                .add_plugins(bevy_render::extract_resource::ExtractResourcePlugin::<NvfTransmissionAnchor>::default())
                 .add_plugins(bevy_render::extract_resource::ExtractResourcePlugin::<NvfLegacyMaterialPrewarm>::default());
         }
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {

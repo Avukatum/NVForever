@@ -113,6 +113,20 @@ pub fn main_transmissive_pass_3d(
                     return;
                 }
             }
+            // LR-003: all prior decals have already run. A single *real*
+            // reader must still get the snapshot, even in a one-item phase.
+            if steps == 1 && !camera.hdr && camera.viewport.is_none() && resolution_override.is_none()
+                && transmissive_phase.items.len() == first_reader + 1
+                && world.get_resource::<crate::NvfTransmissionAnchor>().is_some_and(|anchor| {
+                    transmissive_phase.items.get_index(first_reader).is_some_and(|(_, item)| item.entity.1 == anchor.0)
+                })
+                && world.get::<bevy_core_pipeline::oit::OrderIndependentTransparencySettings>(view_entity).is_none()
+                && world.resource::<ViewSortedRenderPhases<Transparent3d>>()
+                    .get(&extracted_view.retained_view_entity)
+                    .is_some_and(|phase| bevy_core_pipeline::core_3d::legacy_snapshot_unused(world, target, phase))
+            {
+                return;
+            }
             let transmission =
                 transmission.expect("`ViewTransmissionTexture` should exist at this point");
 
