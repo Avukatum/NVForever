@@ -21,8 +21,8 @@ use fnv_actor::facegen::{Egm, Egt};
 use fnv_actor::records::FaceGen;
 use nvf_assets::actor::{ActorCtx, PreparedPart};
 use nvf_assets::{GameData, NifMaterial};
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Weak};
 
 /// What an offset image is made of: the `.egt` (archive path) and the texture
 /// coefficients' bits.
@@ -53,12 +53,76 @@ pub fn make_offset(egt: &Egt, fgts: &[f64]) -> Result<Image, String> {
     offset_image(egt.columns, egt.rows, &offset_planes(egt, fgts))
 }
 
+// Cache only immutable morph results (positions), not shared mutable render meshes.
+// Exact source/EGM identity and separate coefficient vectors prevent cross-model
+// reuse. Weak references prevent address reuse without retaining the source assets.
+// Bound both payload bytes and entry count, including the coefficient keys.
+const MORPH_CACHE_BYTES: usize = 8 * 1024 * 1024;
+const MORPH_CACHE_ENTRIES: usize = 64;
+
+struct MorphEntry {
+    source: Weak<Mesh>,
+    egm: Weak<Egm>,
+    sym: Vec<u64>,
+    asym: Vec<u64>,
+    positions: Vec<[f32; 3]>,
+    bytes: usize,
+}
+
+#[derive(Default)]
+struct MorphCache {
+    entries: VecDeque<MorphEntry>,
+    bytes: usize,
+}
+
+impl MorphCache {
+    fn apply(&mut self, source: &Arc<Mesh>, egm: &Arc<Egm>, fg: &FaceGen, positions: &mut [[f32; 3]]) -> bool {
+        let source_key = Arc::downgrade(source);
+        let egm_key = Arc::downgrade(egm);
+        let matches = |bits: &[u64], values: &[f64]| {
+            bits.len() == values.len() && bits.iter().zip(values).all(|(&b, v)| b == v.to_bits())
+        };
+        if let Some(i) = self.entries.iter().position(|e|
+            e.source.ptr_eq(&source_key) && e.egm.ptr_eq(&egm_key)
+                && e.positions.len() == positions.len()
+                && matches(&e.sym, &fg.fggs) && matches(&e.asym, &fg.fgga))
+        {
+            let entry = self.entries.remove(i).expect("matched entry");
+            positions.copy_from_slice(&entry.positions);
+            self.entries.push_back(entry);
+            return true;
+        }
+
+        egm.apply(positions, &fg.fggs, &fg.fgga);
+        let bytes = positions.len().saturating_mul(std::mem::size_of::<[f32; 3]>())
+            .saturating_add(fg.fggs.len().saturating_add(fg.fgga.len()).saturating_mul(std::mem::size_of::<u64>()));
+        if bytes <= MORPH_CACHE_BYTES {
+            while self.entries.len() >= MORPH_CACHE_ENTRIES || self.bytes.saturating_add(bytes) > MORPH_CACHE_BYTES {
+                let Some(old) = self.entries.pop_front() else { break };
+                self.bytes -= old.bytes;
+            }
+            self.entries.push_back(MorphEntry {
+                source: source_key,
+                egm: egm_key,
+                sym: fg.fggs.iter().map(|v| v.to_bits()).collect(),
+                asym: fg.fgga.iter().map(|v| v.to_bits()).collect(),
+                positions: positions.to_vec(),
+                bytes,
+            });
+            self.bytes += bytes;
+        }
+        false
+    }
+}
+
 /// Parsed FaceGen files and the offset images made from them; `None` remembers that a
 /// file is absent or unreadable.
 #[derive(Default)]
 pub struct FaceGenCache {
     egm: HashMap<String, Option<Arc<Egm>>>,
     egt: HashMap<String, Option<Arc<Egt>>>,
+    /// Legacy-only bounded CPU reuse. Every actor still owns its mutable GPU mesh.
+    morph_cache: MorphCache,
     /// Offset images made, while something holds them.
     made: HashMap<OffsetKey, AssetId<Image>>,
     /// Offset images made ahead on a worker thread (`readahead.rs`), held until their
@@ -185,6 +249,7 @@ impl FaceGenCache {
         let trace_began = (std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1")).then(std::time::Instant::now);
         let mut out = vec![None; part.shapes.len()];
         let whole = self.egm(&ctx.models.data, &sibling(model, "egm"));
+        let reuse = bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy;
         for (i, s) in part.shapes.iter().enumerate() {
             let n = s.cpu.count_vertices();
             let (egm, fits) = match (&whole, s.name.as_deref()) {
@@ -201,7 +266,11 @@ impl FaceGenCache {
             }
             let mut mesh = (*s.cpu).clone();
             let Some(VertexAttributeValues::Float32x3(p)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) else { continue };
-            egm.apply(p, &fg.fggs, &fg.fgga);
+            if reuse {
+                self.morph_cache.apply(&s.cpu, &egm, fg, p);
+            } else {
+                egm.apply(p, &fg.fggs, &fg.fgga);
+            }
             out[i] = Some(ctx.models.meshes.add(mesh));
             self.morphed_shapes += 1;
         }
@@ -408,6 +477,40 @@ fn offset_image(columns: usize, rows: usize, planes: &[Vec<f32>; 3]) -> Result<I
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn morph_cache_reuses_only_exact_source_egm_and_geometry_coefficients() {
+        let mesh = || Arc::new(Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default()));
+        let source = mesh();
+        let other = mesh();
+        let egm = Arc::new(Egm { vertices: 1, symmetric: 1, asymmetric: 1, basis_version: 0,
+            modes: vec![(0.5, vec![[2, 0, 0]]), (1.0, vec![[0, 3, 0]])] });
+        let mut fg = FaceGen { fggs: vec![2.0], fgga: vec![1.0], fgts: vec![0.0] };
+        let base = [[1.0, 2.0, 3.0]];
+        let mut cache = MorphCache::default();
+        let mut p = base;
+        assert!(!cache.apply(&source, &egm, &fg, &mut p));
+        assert_eq!(p, [[3.0, 5.0, 3.0]]);
+        fg.fgts[0] = 4.0; // texture-only change reuses geometry
+        p = base;
+        assert!(cache.apply(&source, &egm, &fg, &mut p));
+        assert_eq!(p, [[3.0, 5.0, 3.0]]);
+        p = base;
+        assert!(!cache.apply(&other, &egm, &fg, &mut p));
+        p = base;
+        assert!(!cache.apply(&source, &Arc::new((*egm).clone()), &fg, &mut p));
+        for n in 0..MORPH_CACHE_ENTRIES + 2 {
+            fg.fggs[0] = 100.0 + n as f64;
+            p = base;
+            assert!(!cache.apply(&source, &egm, &fg, &mut p));
+            assert_eq!(p[0][0], 101.0 + n as f32);
+        }
+        assert_eq!(cache.entries.len(), MORPH_CACHE_ENTRIES);
+        assert!(cache.bytes <= MORPH_CACHE_BYTES);
+        fg.fggs[0] = 2.0;
+        p = base;
+        assert!(!cache.apply(&source, &egm, &fg, &mut p), "oldest entry was evicted");
+    }
 
     /// #2981: a shape found to be skin, the face or the hair model is made the game's own for
     /// good, whether it wore a set or only kept a legacy look; one copy per source; a material
