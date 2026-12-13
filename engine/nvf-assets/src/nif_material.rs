@@ -1951,6 +1951,35 @@ mod tests {
     }
 
     #[test]
+    fn e020_zero_specular_key_and_hardware_blend_selection() {
+        use bevy::pbr::{NvfRenderer as Renderer, StandardMaterialKey as Key};
+        let material = StandardMaterial { reflectance: 0.0, metallic: 0.0, ..default() };
+        let key = Renderer::Legacy.candidate_key(&material);
+        assert!(key.contains(Key::NVF_LEGACY_LIT_OPAQUE | Key::NVF_LEGACY_LIT_NO_SPECULAR));
+        assert!(!Renderer::Legacy.candidate_key(&StandardMaterial { reflectance: 0.001, ..material.clone() }).contains(Key::NVF_LEGACY_LIT_NO_SPECULAR));
+        let surface = NifSurfaceKey::with_hdr(&NifSurface::default(), false);
+        let mut d = main_pipeline(1, None);
+        d.fragment.as_mut().unwrap().shader_defs.extend(["NVF_LEGACY_LIT_CANDIDATE", "NVF_LEGACY_NO_SPECULAR_CANDIDATE"].into_iter().map(ShaderDefVal::from));
+        assert!(specialize_legacy_lit(&mut d, MeshPipelineKey::BLEND_OPAQUE | MeshPipelineKey::NVF_LEGACY_WORLD_LIT, &surface, true));
+        assert!(d.fragment.as_ref().unwrap().shader_defs.contains(&ShaderDefVal::from("NVF_LEGACY_NO_SPECULAR")));
+        for (marker, eligible) in [
+            ("NVF_LEGACY_HW_ADD_CANDIDATE", "NVF_LEGACY_HW_ADD_ELIGIBLE"),
+            ("NVF_LEGACY_HW_ALPHA_CANDIDATE", "NVF_LEGACY_HW_ALPHA_ELIGIBLE"),
+            ("NVF_LEGACY_HW_MULTIPLY_CANDIDATE", "NVF_LEGACY_HW_MULTIPLY_ELIGIBLE"),
+        ] {
+            for (s, expected) in [(surface, true), (NifSurfaceKey { refract: true, ..surface }, false),
+                (NifSurfaceKey { hdr: true, ..surface }, false), (NifSurfaceKey { add_linear: true, ..surface }, false)] {
+                let mut d = main_pipeline(1, None);
+                d.fragment.as_mut().unwrap().shader_defs.push(marker.into());
+                specialize_legacy_hw_blend(&mut d, &s, true);
+                let defs = &d.fragment.as_ref().unwrap().shader_defs;
+                assert_eq!(defs.contains(&ShaderDefVal::from(eligible)), expected);
+                assert!(!defs.contains(&ShaderDefVal::from(marker)));
+            }
+        }
+    }
+
+    #[test]
     fn lr001_strict_vanilla_keeps_pipeline_state_and_special_fallbacks() {
         use bevy::render::render_resource::BlendState;
         let surface = NifSurface { soft: Vec4::new(160.0, 0.0, 0.0, 0.0), falloff: Vec4::new(0.9, 0.2, 1.0, 0.0), ..default() };

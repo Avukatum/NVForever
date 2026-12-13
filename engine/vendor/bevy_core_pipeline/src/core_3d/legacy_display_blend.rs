@@ -21,6 +21,7 @@ pub(super) struct DisplayBlendCache {
     variants: HashMap<CachedRenderPipelineId, Option<(Mode, CachedRenderPipelineId)>>,
     conversions: HashMap<TextureFormat, (CachedRenderPipelineId, CachedRenderPipelineId)>,
     texture: Option<(Extent3d, Texture, TextureView)>,
+    sample: u32,
 }
 
 fn has(f: &FragmentState, def: &str) -> bool {
@@ -154,11 +155,15 @@ pub(super) fn render<'w>(
     draw_functions.prepare(world);
 
     let mut start = 0;
+    let mut runs = 0usize;
+    let mut hardware_draws = 0usize;
     while start < draws.len() {
         let mode = draws[start].1;
         let end = start + draws[start..].iter().take_while(|d| d.1 == mode).count();
         let hardware = mode != Mode::Linear;
+        runs += 1;
         if hardware {
+            hardware_draws += end - start;
             convert(ctx, encode, &encode_bind, display, "legacy_display_encode");
         }
         let attachment = if hardware {
@@ -174,7 +179,9 @@ pub(super) fn render<'w>(
                 depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
                 timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
             });
-            let span = diagnostics.pass_span(&mut pass, if hardware { "legacy_display_hardware" } else { "legacy_display_reference" });
+            // Bound optional per-run timestamp/statistics usage. Total GPU span
+            // above always includes every draw and both conversions.
+            let span = if runs <= 8 { diagnostics } else { None }.pass_span(&mut pass, if hardware { "legacy_display_hardware" } else { "legacy_display_reference" });
             for &(index, _, id) in &draws[start..end] {
                 let (_, item) = phase.items.get_index(index).unwrap();
                 // Only the pipeline changes. Never mutate the phase's sort or
@@ -196,5 +203,12 @@ pub(super) fn render<'w>(
         start = end;
     }
     total.end(ctx.command_encoder());
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *TRACE.get_or_init(|| std::env::var_os("NVF_PLAY_TEST_PIPELINE_LOG").is_some()) {
+        state.sample = state.sample.wrapping_add(1);
+        if state.sample % 120 == 1 {
+            bevy_log::info!("LR-003 hardware display view={view:?} hardware_batches={hardware_draws} reference_batches={} runs={runs}", draws.len() - hardware_draws);
+        }
+    }
     true
 }

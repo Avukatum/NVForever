@@ -201,6 +201,7 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
         ] {
             let mut defs = vec!["VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG", "NVF_LEGACY_WORLD_LIT"];
             defs.extend(extra);
+            if !storage { defs.push("LEGACY_GL_PCF"); }
             let compiled = compiler.compile_view("nvf_assets/nif_material.wesl", &defs, storage);
             assert!(has_fn(&compiled, "shade_world"), "{defs:?}");
             for rejected in ["apply_pbr_lighting", "nvf_apply_pbr_lighting", "evaluate_light", "prepare_lit", "EnvBRDFApprox", "D_GGX", "F_AB"] {
@@ -244,5 +245,63 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
         assert!(has_fn(&compiled, "add_display") && binds(&compiled, 24));
         naga::back::spv::write_vec(&compiled.module, &compiled.info, &naga::back::spv::Options::default(),
             Some(&naga::back::spv::PipelineOptions { shader_stage: naga::ShaderStage::Fragment, entry_point: "fragment".into() })).expect("E020 SDR additive SPIR-V");
+    }
+    // Observed E019 GL opaque definition combination (capability is not a
+    // reason to disable the ordinary world family). Exercise both material
+    // families and Vulkan's optional indexed RGB binding.
+    for storage in [false, true] {
+        for no_specular in [false, true] {
+            let mut defs = vec!["NVF_LEGACY_WORLD_LIT", "VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG",
+                "DEPTH_PREPASS", "VIEW_TRANSMISSION_TEXTURE", "MAY_DISCARD", "STANDARD_MATERIAL_NORMAL_MAP",
+                "TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE", "IRRADIANCE_VOLUMES_ARE_USABLE"];
+            if storage { defs.push("NVF_LEGACY_CPU_LIGHT_RGB"); } else { defs.push("LEGACY_GL_PCF"); }
+            if no_specular { defs.push("NVF_LEGACY_NO_SPECULAR"); }
+            let compiled = compiler.compile_view("nvf_assets/nif_material.wesl", &defs, storage);
+            assert!(has_fn(&compiled, "shade_world") && !has_fn(&compiled, "apply_pbr_lighting"));
+            assert_eq!(has_fn(&compiled, "finite_highlight_direction"), !no_specular);
+            assert_eq!(binds(&compiled, 53), storage && !no_specular);
+            naga::back::spv::write_vec(&compiled.module, &compiled.info, &naga::back::spv::Options::default(),
+                Some(&naga::back::spv::PipelineOptions { shader_stage: naga::ShaderStage::Fragment, entry_point: "fragment".into() })).expect("E020 actual E019-like variant SPIR-V");
+            #[cfg(feature = "legacy-gl-depth")]
+            if !storage { e020_glsl(&compiled, "fragment", if no_specular { "no-spec" } else { "lit" }); }
+        }
+        for kind in ["NVF_LEGACY_HW_DISPLAY_ADD", "NVF_LEGACY_HW_DISPLAY_ALPHA", "NVF_LEGACY_HW_DISPLAY_MULTIPLY"] {
+            let mut defs = vec![kind, "VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG", "DEPTH_PREPASS",
+                "VIEW_TRANSMISSION_TEXTURE", "TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"];
+            if !storage { defs.push("LEGACY_GL_PCF"); }
+            if kind == "NVF_LEGACY_HW_DISPLAY_ADD" {
+                defs.extend(["NVF_LEGACY_STATIC_UNLIT", "NVF_LEGACY_NO_FADE", "PREMULTIPLY_ALPHA", "BLEND_PREMULTIPLIED_ALPHA"]);
+            } else if kind == "NVF_LEGACY_HW_DISPLAY_ALPHA" {
+                defs.extend(["NVF_LEGACY_STATIC_UNLIT", "NVF_LEGACY_NO_FADE"]);
+            } else {
+                defs.extend(["PREMULTIPLY_ALPHA", "BLEND_MULTIPLY"]);
+            }
+            let compiled = compiler.compile_view("nvf_assets/nif_material.wesl", &defs, storage);
+            assert!(!has_fn(&compiled, "add_display"), "{defs:?}");
+            assert!(!binds(&compiled, 24), "hardware blending must not read the opaque snapshot: {defs:?}");
+            if kind == "NVF_LEGACY_HW_DISPLAY_MULTIPLY" { assert!(!has_fn(&compiled, "multiply_factor")); }
+            naga::back::spv::write_vec(&compiled.module, &compiled.info, &naga::back::spv::Options::default(),
+                Some(&naga::back::spv::PipelineOptions { shader_stage: naga::ShaderStage::Fragment, entry_point: "fragment".into() })).expect("E020 hardware blend SPIR-V");
+            #[cfg(feature = "legacy-gl-depth")]
+            if !storage { e020_glsl(&compiled, "fragment", kind); }
+        }
+    }
+
+}
+
+#[cfg(feature = "legacy-gl-depth")]
+fn e020_glsl(compiled: &support::Compiled, entry: &str, name: &str) {
+    use naga::{back::glsl, proc::BoundsCheckPolicies};
+    let mut source = String::new();
+    let options = glsl::Options { version: glsl::Version::Desktop(450), ..Default::default() };
+    let pipeline = glsl::PipelineOptions { shader_stage: naga::ShaderStage::Fragment, entry_point: entry.into(), multiview: None };
+    glsl::Writer::new(&mut source, &compiled.module, &compiled.info, &options, &pipeline, BoundsCheckPolicies::default())
+        .expect("E020 desktop GL writer").write().expect("E020 desktop GLSL");
+    if std::env::var_os("NVF_LEGACY_GLSLANG").is_some() {
+        let path = std::env::temp_dir().join(format!("nvf-e020-{}-{name}.frag", std::process::id()));
+        std::fs::write(&path, &source).expect("write selected GLSL");
+        let result = std::process::Command::new("glslangValidator").arg("-S").arg("frag").arg(&path).output().expect("GLSL validator");
+        let _ = std::fs::remove_file(path);
+        assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
     }
 }
