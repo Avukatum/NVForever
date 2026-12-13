@@ -1562,10 +1562,42 @@ impl ModelCtx<'_> {
     /// [design, #2685] An ANIO model prepared for the named idle's external tracks.
     /// Its separate cache entry preserves ordinary placed-model preparation.
     pub fn model_for_idle(&mut self, path: &str, idle: u32, clip: &Clip) -> Option<Arc<PreparedModel>> {
+        self.model_for_idle_source(path, idle, clip, None)
+    }
+
+    fn idle_model_key(path: &str, idle: u32, source: Option<&str>) -> String {
         let path = fnv_vfs::normalize(path);
-        let key = format!("{path}|actor-idle-{idle:08x}");
-        if let Some(model) = self.cache.map.get(&key) {
-            return model.clone();
+        match source {
+            Some(source) => format!("{path}|actor-idle-{idle:08x}|{}", fnv_vfs::normalize(source)),
+            None => format!("{path}|actor-idle-{idle:08x}"),
+        }
+    }
+
+    /// Prefetch the exact ANIO variant, including its external KF tracks. Worker output
+    /// enters the usual budgeted model/texture stores; no entity or animation is started.
+    pub fn prefetch_idle_model(&mut self, path: &str, idle: u32, source: &str, clip: Arc<Clip>) -> Option<Option<Arc<PreparedModel>>> {
+        let path = fnv_vfs::normalize(path);
+        let key = Self::idle_model_key(&path, idle, Some(source));
+        if let Some(model) = self.cache.map.get(&key) { return Some(model.clone()); }
+        if !self.cache.fetching.contains_key(&key) && !self.cache.fetched.contains_key(&key) {
+            let mut sink = self.deferred();
+            let task = crate::read_pool::read_pool().spawn(async move {
+                let model = crate::guard::guarded(|| prepare_unguarded(&mut sink, &path, false, false, &[], false, Some(&clip)));
+                (model, sink.out)
+            });
+            self.cache.fetching.insert(key, task);
+        }
+        None
+    }
+
+    /// Source-qualified entries prevent a prefetched vanilla KF from replacing a
+    /// different kNVSE/script-selected KF. The no-source path preserves old callers.
+    pub fn model_for_idle_source(&mut self, path: &str, idle: u32, clip: &Clip, source: Option<&str>) -> Option<Arc<PreparedModel>> {
+        let path = fnv_vfs::normalize(path);
+        let key = Self::idle_model_key(&path, idle, source);
+        if let Some(model) = self.cache.map.get(&key) { return model.clone(); }
+        if let Some(f) = self.cache.fetched.remove(&key) {
+            return self.take_in(key, f);
         }
         let mut stores = Stores {
             textures: StoreTextures { textures: &mut self.textures, data: &self.data, images: &mut self.images, formats: self.formats.as_deref() },
