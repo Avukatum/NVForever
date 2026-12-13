@@ -1351,6 +1351,7 @@ pub fn check_entities_needing_specialization<M>(
 /// A small, explicit list of rigid mesh/material pairs to specialize for the real
 /// gameplay view. No entities, visibility changes, render-phase entries or draws.
 #[derive(Resource, Clone, Default, ExtractResource)]
+#[extract_app(RenderApp)]
 pub struct NvfLegacyMaterialPrewarm {
     pub view: Option<MainEntity>,
     pub pairs: Vec<(AssetId<Mesh>, UntypedAssetId)>,
