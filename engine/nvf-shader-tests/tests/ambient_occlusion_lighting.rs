@@ -563,3 +563,71 @@ fn e024_grass_single_sample_mask_matches_depth_in_both_lighting_paths() {
     }
     assert!(mismatches > 0);
 }
+
+#[test]
+fn e024_separate_land_preserves_interfaces_and_uses_the_shipped_lights_layout() {
+    use naga::{AddressSpace, ShaderStage, TypeInner, back::spv};
+    let mut compiler = Compiler::with_legacy_display_lighting();
+    for (gl, storage, rgb) in [(true, false, false), (true, true, false), (true, true, true),
+                               (false, true, false), (false, true, true)] {
+        let vertex = compiler.compile_view("bevy_pbr/render/mesh.wesl", &[], storage);
+        for normal in [true, false] {
+            for lit in [false, true] {
+                let mut defs = vec!["VIEW_PROJECTION_PERSPECTIVE", "DEPTH_PREPASS", "DISTANCE_FOG",
+                    "VIEW_TRANSMISSION_TEXTURE", "NVF_LEGACY_FAST_FALLOFF", "TERRAIN_LAYER",
+                    "PBR_SPECULAR_TEXTURES_SUPPORTED", "TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE"];
+                if gl { defs.push("LEGACY_GL_PCF"); }
+                if rgb { defs.push("NVF_LEGACY_CPU_LIGHT_RGB"); }
+                if normal { defs.push("STANDARD_MATERIAL_NORMAL_MAP"); }
+                if lit { defs.push("NVF_LEGACY_WORLD_LIT"); }
+                let shader = compiler.compile_view("nvf_assets/nif_material.wesl", &defs, storage);
+                assert_eq!(has_fn(&shader, "shade_world"), lit);
+                assert_eq!(has_fn(&shader, "apply_pbr_lighting"), !lit);
+                assert!(has_fn(&shader, "holes_alpha") && has_fn(&shader, "falloff_opacity"));
+                assert!(binds(&shader, 1));
+                assert_eq!(binds(&shader, 53), lit && rgb && storage);
+                check_varyings(&vertex, &shader, false);
+                for (compiled, stage) in [(&vertex, ShaderStage::Vertex), (&shader, ShaderStage::Fragment)] {
+                    let m = &compiled.module;
+                    let (i, entry) = m.entry_points.iter().enumerate().find(|(_, e)| e.stage == stage).unwrap();
+                    let usage = compiled.info.get_entry_point(i);
+                    let mut resources = [0; 4];
+                    let mut lights = false;
+                    for (handle, var) in m.global_variables.iter() {
+                        let Some(binding) = &var.binding else { continue };
+                        if usage[handle].is_empty() { continue; }
+                        assert!(binding.group < 4);
+                        if binding.group == 0 && binding.binding == 1 {
+                            let TypeInner::Struct { members, span } = &m.types[var.ty].inner else { panic!("Lights") };
+                            lights = true;
+                            assert_eq!(*span, 8016);
+                            assert_eq!(members[8..].iter().map(|m| m.offset).collect::<Vec<_>>(), [4064, 4576, 4736, 4752]);
+                        }
+                        match var.space {
+                            AddressSpace::Uniform => {
+                                resources[0] += 1;
+                                if let TypeInner::Struct { span, .. } = &m.types[var.ty].inner {
+                                    assert!(*span <= 16384, "{binding:?} occupies {span} bytes");
+                                }
+                            }
+                            AddressSpace::Storage { .. } => resources[1] += 1,
+                            AddressSpace::Handle => match m.types[var.ty].inner {
+                                TypeInner::Image { .. } => resources[2] += 1,
+                                TypeInner::Sampler { .. } => resources[3] += 1,
+                                _ => panic!("unexpected resource at {binding:?}"),
+                            },
+                            _ => panic!("unexpected address space at {binding:?}"),
+                        }
+                    }
+                    assert!(lights || stage == ShaderStage::Vertex);
+                    let limits = [12, if storage { 8 } else { 0 }, 16, 16];
+                    assert!(resources.iter().zip(limits).all(|(&n, max)| n <= max), "{stage:?} {resources:?}");
+                    spv::write_vec(m, &compiled.info, &spv::Options::default(),
+                        Some(&spv::PipelineOptions { shader_stage: stage, entry_point: entry.name.clone() })).unwrap();
+                }
+                #[cfg(feature = "legacy-gl-depth")]
+                if gl { e020_glsl(&shader, "fragment", "separate-land"); }
+            }
+        }
+    }
+}

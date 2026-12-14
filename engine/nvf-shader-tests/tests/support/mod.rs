@@ -301,7 +301,7 @@ impl Compiler {
             ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3),
             ShaderDefVal::UInt("MAX_CASCADES_PER_LIGHT".into(), 4),
             ShaderDefVal::UInt("MAX_DIRECTIONAL_LIGHTS".into(), 10),
-            ShaderDefVal::UInt("MAX_RECT_LIGHTS".into(), 1),
+            ShaderDefVal::UInt("MAX_RECT_LIGHTS".into(), 8),
         ]);
         self.cache
             .get(0, *self.shaders.get(name).unwrap_or_else(|| panic!("{name}: no such shader registered")), &definitions)

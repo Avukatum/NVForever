@@ -3025,3 +3025,11 @@ mod tests {
         }
     }
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn e024_renderer_light_uniform_matches_land_shader() {
+    use bevy::{pbr::GpuLights, render::render_resource::ShaderType};
+    assert_eq!(GpuLights::min_size().get(), 8016);
+    assert_eq!([8, 9, 10, 11].map(|i| GpuLights::METADATA.offset(i)), [4064, 4576, 4736, 4752]);
+}
