@@ -164,10 +164,14 @@ impl Plugin for PerfOverlayPlugin {
         }
         // The GPU timestamps are a plugin, added now or not at all: from the INI as the
         // settings will apply it (`split::timestamps_at_start`).
-        let timestamps = match legacy_detail() {
-            Some(on) if self.0 => on,
-            _ => split::timestamps_at_start(self.0, self.1.as_ref()),
-        };
+        // The extra CPU rows are cheap enough for the normal Legacy launch.
+        // Leave an explicit upstream request intact, regardless of report settings.
+        let upstream = split::timestamps_at_start(self.0, self.1.as_ref());
+        let profile = std::env::var("NVF_LEGACY_GPU_PASSES").is_ok_and(|v| v == "1");
+        let timestamps = upstream || (self.0 && profile);
+        if legacy_detail().is_some() || profile {
+            info!("E024 diagnostics: fps={} split_override={:?} timestamps_requested={timestamps} upstream={upstream} gpu_passes={profile}", self.0, legacy_detail());
+        }
         split::build(app, timestamps);
         if std::env::var("NVF_LEGACY_CREATOR_TRACE").is_ok_and(|v| v == "1") {
             app.add_systems(Last, creator_hitch_trace);
@@ -190,7 +194,9 @@ fn creator_hitch_trace(
     let now = bevy::render::render_resource::nvf_pipeline_time();
     if let Some(before) = previous.as_ref() {
         let dt = real.delta_secs_f64() * 1000.0;
-        if dt >= 100.0 {
+        // Keep all pipeline hitches. Coalesce ordinary slow frames in the
+        // launcher to avoid one formatted line per frame on a slow GPU.
+        if dt >= 100.0 && (now.since(before).pipelines > 0 || dt >= 250.0 || *frame % 60 == 0) {
             let d = now.since(before);
             info!("PERF-009 frame interval: frame={} t={:.3}s wall_ms={dt:.2} pipelines={} queued_ms={:.2} lock_ms={:.2} compose_ms={:.2} naga_ms={:.2} create_ms={:.2}", *frame, real.elapsed_secs_f64(), d.pipelines, d.queued_ms, d.lock_ms, d.compose_ms, d.naga_ms, d.create_ms);
         }

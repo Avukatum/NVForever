@@ -133,6 +133,7 @@ mod dlss_download;
 mod nv_low_latency;
 mod frame_pace;
 mod frame_telemetry;
+mod legacy_compare;
 mod blit_warm;
 mod benchmark;
 mod handoff;
@@ -2670,6 +2671,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         // player's: no INI, no key bindings, no launcher page, no saves (`BenchmarkRun`).
         if benchmarking {
             app.insert_resource(nvf_play::BenchmarkRun);
+        }
+        if args.load.is_some() && !args.menu && !benchmarking {
+            legacy_compare::install(&mut app);
         }
         app.add_plugins(nvf_play::PlayPlugin(data))
             .add_systems(Update, (worldspace::switch, world::travel, world::cell_image_space, world::cell_lighting).chain().after(nvf_play::PlaySet::Input).before(world::stream).before(sky::weather_region))

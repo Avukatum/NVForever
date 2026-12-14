@@ -32,7 +32,7 @@ impl PhaseSummary {
 }
 
 #[derive(Default)]
-pub(super) struct PhaseStats {
+pub(crate) struct PhaseStats {
     frames_written: u64,
     durations: Vec<u64>,
 }

@@ -300,6 +300,10 @@ fn gates_recorder(app: &App) -> bool {
 pub fn finish(app: &mut App) {
     let diagnostics = app.is_plugin_added::<RenderDiagnosticsPlugin>();
     app.insert_resource(GpuTimes { diagnostics });
+    if super::legacy_detail().is_some() {
+        info!("E024 diagnostics: recorder_plugin={diagnostics} overlay_gated={} other_measuring_path={}",
+            gates_recorder(app), app.world().contains_resource::<crate::graphics::MeasuringDiagnostics>());
+    }
     if !diagnostics {
         return;
     }

@@ -41,7 +41,34 @@ main() {
     unset LIBGL_ALWAYS_INDIRECT GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE WGPU_ADAPTER_NAME
     export NVF_CODE_PAGE=1251 NVF_LANG_DIR="$here/lang" NVF_LEGACY_LANGUAGE=ru
     export NVF_LEGACY_LANGUAGE_PLUGINS="${NVF_LEGACY_LANGUAGE_PLUGINS:-1}"
-    export NVF_LEGACY_TRANSPARENT_DETAIL="${NVF_LEGACY_TRANSPARENT_DETAIL:-1}"
+    # A comparison deliberately fixes the independent controls for one process.
+    # Loading a specific copy avoids menu/Continue spawning a different invocation.
+    local -a start=(--menu)
+    local mode="${NVF_LEGACY_COMPARE:-}" save="${NVF_LEGACY_SAVE:-}"
+    if [[ -n "$mode" || -n "$save" ]]; then
+        case "$mode" in
+            R|L|P|D) ;;
+            *) echo 'Use NVF_LEGACY_COMPARE=R, L, P or D with NVF_LEGACY_SAVE.' >&2; return 2 ;;
+        esac
+        if [[ "${NVF_RENDERER:-legacy}" != legacy || "$save" != /*.nvfsave || ! -f "$save" || ! -r "$save" ]]; then
+            echo 'Comparison needs Legacy and an absolute path to a readable .nvfsave copy.' >&2
+            return 2
+        fi
+        printf 'E024 comparison=%s save_sha256=' "$mode"
+        sha256sum < "$save" || return 2
+        start=(--load "$save")
+        export NVF_LEGACY_DEPTH=e022 NVF_LEGACY_SEPARATE_LAND=0 NVF_LEGACY_GPU_PASSES=0
+        export NVF_LEGACY_LAND=1 NVF_LEGACY_CLASSIC_LIGHT=1 NVF_LEGACY_LIT_BLEND=1
+        export NVF_LEGACY_PERF_DETAIL=1 NVF_LEGACY_CREATOR_TRACE=0
+        case "$mode" in
+            L) export NVF_LEGACY_SEPARATE_LAND=1 ;;
+            P) export NVF_LEGACY_GPU_PASSES=1 ;;
+            D) export NVF_LEGACY_DEPTH=e023 ;;
+        esac
+        export NVF_LEGACY_TRANSPARENT_DETAIL="$NVF_LEGACY_GPU_PASSES"
+    fi
+    export NVF_LEGACY_GPU_PASSES="${NVF_LEGACY_GPU_PASSES:-0}"
+    export NVF_LEGACY_TRANSPARENT_DETAIL="${NVF_LEGACY_TRANSPARENT_DETAIL:-$NVF_LEGACY_GPU_PASSES}"
     export NVF_LEGACY_FAST_FALLOFF="${NVF_LEGACY_FAST_FALLOFF:-1}"
     export NVF_RENDERER="${NVF_RENDERER:-legacy}"
     printf 'Renderer requested: %s\n' "$NVF_RENDERER"
@@ -52,7 +79,10 @@ main() {
     export RUST_LOG="${RUST_LOG:-info,wgpu_core=warn,wgpu_hal=warn}"
     export NVF_FPS_LOG="${NVF_FPS_LOG:-5}"
     export NVF_LEGACY_PERF_DETAIL="${NVF_LEGACY_PERF_DETAIL:-1}"
-    export NVF_LEGACY_GPU_PASSES="${NVF_LEGACY_GPU_PASSES:-1}"
+    export NVF_LEGACY_DEPTH="${NVF_LEGACY_DEPTH:-e022}"
+    export NVF_LEGACY_SEPARATE_LAND="${NVF_LEGACY_SEPARATE_LAND:-1}"
+    printf 'E024 requested depth=%s separate_land=%s land=%s classic=%s lit_blend=%s\n' \
+        "$NVF_LEGACY_DEPTH" "$NVF_LEGACY_SEPARATE_LAND" "${NVF_LEGACY_LAND:-1}" "${NVF_LEGACY_CLASSIC_LIGHT:-1}" "${NVF_LEGACY_LIT_BLEND:-1}"
     export NVF_LEGACY_INTRO_3D="${NVF_LEGACY_INTRO_3D:-0}"
     export NVF_LEGACY_CREATOR_TRACE="${NVF_LEGACY_CREATOR_TRACE:-1}"
     export NVF_LEGACY_INTRO_TRACE="${NVF_LEGACY_INTRO_TRACE:-1}"
@@ -61,7 +91,7 @@ main() {
     printf 'Diagnostics: RUST_LOG=%s NVF_FPS_LOG=%s NVF_LEGACY_PERF_DETAIL=%s NVF_LEGACY_INTRO_3D=%s NVF_LEGACY_GPU_PASSES=%s\n' \
         "$RUST_LOG" "$NVF_FPS_LOG" "$NVF_LEGACY_PERF_DETAIL" "$NVF_LEGACY_INTRO_3D" "$NVF_LEGACY_GPU_PASSES"
     printf 'Game: %s\nProfile: %s\nBackend=gl, quality=low, 1280x800 windowed, ru, FPS on\n' "$game" "$NVFOREVER_HOME"
-    exec ./nvforever-gl --play --menu \
+    exec ./nvforever-gl --play "${start[@]}" \
         --esm-schema "$here/schemas/fnv" --nif-schema "$here/schemas/nif" \
         --data "$game" --window windowed --size 1280x800 \
         --graphics vanilla --quality low --msaa 1 --upscaler off --frame-generation off --fps
