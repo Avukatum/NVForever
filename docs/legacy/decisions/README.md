@@ -8,4 +8,6 @@
 
 - [ADR-004 — Legacy performance measurement and covered intro](0004-legacy-perf.md)
 - [ADR-005 — измерение отдельных GPU-проходов](0005-gpu-pass-telemetry.md)
+- [ADR-006 — диагностика прозрачных команд](0006-transparent-diagnostics.md)
+- [ADR-007 — полнота измерений прозрачности](0007-transparent-coverage.md)
 - [ADR-008 — самостоятельный Legacy Renderer](0008-legacy-renderer.md)

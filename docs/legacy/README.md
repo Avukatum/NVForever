@@ -15,7 +15,7 @@
 | [TESTING](TESTING.md) | Команды и протокол аппаратной приёмки |
 | [TECHNICAL](TECHNICAL.md) | Реестр патчей, ограничения, обратимость |
 | [UPSTREAM_ISSUES](UPSTREAM_ISSUES.md) | Кандидаты для передачи upstream, состояние передачи |
-| [Legacy Renderer / ADR-008](decisions/0008-legacy-renderer.md) | Утверждённая архитектура, требования и техническое задание E015 |
+| [Legacy Renderer / ADR-008](decisions/0008-legacy-renderer.md) | Архитектура и история решений, включая пересмотр E024 в §35 |
 | [decisions](decisions/README.md) | ADR: почему выбрано решение |
 | [EXPERIMENTS](EXPERIMENTS.md) | Индекс журналов отдельных E |
 | [archive](archive/README.md) | История до реорганизации; не инструкция к действию |

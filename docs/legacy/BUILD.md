@@ -1,5 +1,9 @@
 # Актуальная сборка Legacy
 
+## E024
+
+[Решение владельца](experiments/E024.md) для этапа C имеет приоритет над обычным порядком ниже. Только после отдельных команд на B и C, проверки и публикации обеих веток передать **точный SHA** проверенного кода в source_sha, experiment=E024, ref=main, оба кеша и keep_debug_info включены. В текущей среде доступен GitHub CLI. Проверить права и актуальность workflow перед запуском. На A и B запуск не предусмотрен.
+
 ## Обычная новая сборка
 [Legacy OpenGL build](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml) → Run workflow → branch main:
 - experiment: следующий E после анализа предыдущего аппаратного результата.
