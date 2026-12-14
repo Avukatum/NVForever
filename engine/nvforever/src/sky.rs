@@ -544,6 +544,17 @@ pub struct SkyLight {
 }
 
 impl MaterialExtension for SkyDisplay {
+    fn specialize(
+        _: &bevy::pbr::MaterialExtensionPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _: &bevy::mesh::MeshVertexBufferLayoutRef,
+        _: bevy::pbr::MaterialExtensionKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy {
+            descriptor.label = Some("legacy-sky".into());
+        }
+        Ok(())
+    }
     fn fragment_shader() -> ShaderRef {
         "embedded://nvforever/sky.wesl".into()
     }

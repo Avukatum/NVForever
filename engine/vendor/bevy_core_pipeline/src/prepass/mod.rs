@@ -75,6 +75,17 @@ pub enum NvfLegacyView {
     Lockpick,
 }
 
+pub(crate) fn legacy_role(world: &World, view: Entity) -> &'static str {
+    match world.get::<NvfLegacyView>(view) {
+        Some(NvfLegacyView::World { exterior: true }) => "outside",
+        Some(NvfLegacyView::World { exterior: false }) => "inside",
+        Some(NvfLegacyView::LateReflection) => "reflection",
+        Some(NvfLegacyView::Lockpick) => "lockpick",
+        Some(NvfLegacyView::Vigor) => "vigor",
+        None => "other",
+    }
+}
+
 /// Render-world decision shared by the prepass, mesh keys and depth copy.
 /// Keep DepthPrepass for texture allocation and the sampled view layout.
 #[derive(Component)]

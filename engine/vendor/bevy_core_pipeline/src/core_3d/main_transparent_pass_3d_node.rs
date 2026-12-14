@@ -14,6 +14,8 @@ use crate::{
     oit::{resolve::OitResolvePipelineId, OrderIndependentTransparencySettings},
 };
 use bevy_camera::{MainPassResolutionOverride, Viewport};
+use bevy_diagnostic::FrameCount;
+use bevy_render::render_phase::LegacyDrawCoverage;
 use bevy_ecs::prelude::*;
 use bevy_log::error;
 use bevy_shader::ShaderDefVal;
@@ -27,6 +29,14 @@ use bevy_render::{
     renderer::{RenderContext, ViewQuery},
     view::{ExtractedView, ViewDepthStencilTexture, ViewTarget},
 };
+
+fn report_coverage(world: &World, view: Entity, frame: u32, path: &str, c: &LegacyDrawCoverage) {
+    bevy_log::info!(
+        "LR-006 transparent commands frame={frame} view={view:?} role={} path={path} land_blend[lit,reference]={:?} surfaces[nif,actor,special,sky,unknown]={:?} geometry[folded,grass,leaves,bark,billboards]={:?} lit={} reference={} (settings={} base={} view={} surface_or_shader={} unknown={}) other={} indirect_max_draws={}",
+        crate::prepass::legacy_role(world, view), c.separate, c.surfaces, c.land, c.lit_commands, c.reference_commands(),
+        c.settings, c.base_material, c.view, c.surface_or_shader, c.unknown, c.other_commands, c.indirect_max_draws,
+    );
+}
 
 pub fn main_transparent_pass_3d(
     world: &World,
@@ -118,6 +128,9 @@ pub fn main_transparent_pass_3d(
             render_pass.set_camera_viewport(&viewport);
         }
 
+        let frame = world.get_resource::<FrameCount>().map_or(0, |f| f.0);
+        if LegacyDrawCoverage::sample_frame(frame) { render_pass.enable_legacy_coverage(); }
+
         // Profile contiguous runs only: never reorder transparent draws or split a batch.
         // Nested pass statistics queries are not legal, so leave that mode untouched.
         let detail = diagnostics.is_some()
@@ -152,6 +165,7 @@ pub fn main_transparent_pass_3d(
                         view_entity, window.runs.start, runs.len(), start, end,
                         run.calls, run.instances, first.entity.1.id(), first.entity.1.id().to_bits(), extracted_view.retained_view_entity.main_entity.id().to_bits(), first.pipeline, first.draw_function.0,
                     );
+                    name.push_str(&format!(" role={}", crate::prepass::legacy_role(world, view_entity)));
                     if let Some(descriptor) = cache.try_get_render_pipeline_descriptor(first.pipeline) {
                         if let Some(label) = descriptor.label.as_deref() {
                             name.push(' ');
@@ -161,7 +175,7 @@ pub fn main_transparent_pass_3d(
                             name.push_str(&format!(" depth_write={:?} depth_compare={:?}", depth.depth_write_enabled, depth.depth_compare));
                         }
                         if let Some(fragment) = &descriptor.fragment {
-                            for flag in ["BLEND_MULTIPLY", "BLEND_PREMULTIPLIED_ALPHA", "ALPHA_TO_COVERAGE", "NVF_SOFT_FADE", "NVF_LEGACY_NO_FADE", "NVF_LEGACY_STATIC_UNLIT", "ADD_LINEAR", "NVF_HAIR", "FIRST_PERSON_DEPTH", "REFRACT", "TERRAIN_LAYER", "DISTANCE_FOG", "DEPTH_PREPASS", "TONEMAP_IN_SHADER", "NVF_PHYSICAL_PBR", "NVF_LEGACY_FAST_FALLOFF"] {
+                            for flag in ["NVF_LEGACY_WORLD_LIT", "BLEND_MULTIPLY", "BLEND_PREMULTIPLIED_ALPHA", "ALPHA_TO_COVERAGE", "NVF_SOFT_FADE", "NVF_LEGACY_NO_FADE", "NVF_LEGACY_STATIC_UNLIT", "ADD_LINEAR", "NVF_HAIR", "FIRST_PERSON_DEPTH", "REFRACT", "TERRAIN_LAYER", "DISTANCE_FOG", "DEPTH_PREPASS", "TONEMAP_IN_SHADER", "NVF_PHYSICAL_PBR", "NVF_LEGACY_FAST_FALLOFF"] {
                                 if fragment.shader_defs.contains(&ShaderDefVal::from(flag)) {
                                     name.push(' ');
                                     name.push_str(flag);
@@ -203,6 +217,9 @@ pub fn main_transparent_pass_3d(
             error!("Error encountered while rendering the transparent phase {err:?}");
         }
 
+        if let Some(c) = render_pass.finish_legacy_coverage() {
+            report_coverage(world, view_entity, frame, "standard", &c);
+        }
         pass_span.end(&mut render_pass);
     }
 

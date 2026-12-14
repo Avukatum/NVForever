@@ -404,12 +404,18 @@ pub(super) fn render(
     let sampled_view = if detail {
         world.get::<ExtractedView>(view).map(|v| v.retained_view_entity.main_entity.id())
     } else { None };
-    let picks = if sampled_view.is_some() { plan::sampled_batches(frame, draws.len()) } else { 0..0 };
+    let picks = sampled_view.map(|_| plan::sampled_groups(frame, draws.len(), |i| {
+        let (index, mode, id) = draws[i];
+        let item = phase.items.get_index(index).unwrap().1;
+        (mode, id, item.draw_function)
+    }));
     let total = diagnostics.time_span(ctx.command_encoder(), "main_transparent_pass_3d");
     let draw_functions = world.resource::<DrawFunctions<Transparent3d>>();
     let mut draw_functions = draw_functions.write();
     draw_functions.prepare(world);
 
+    let mut coverage = bevy_render::render_phase::LegacyDrawCoverage::sample_frame(frame as u32)
+        .then(Box::<bevy_render::render_phase::LegacyDrawCoverage>::default);
     let mut start = 0;
     let mut pair = 0;
     // End the phase in native space, even if the last run was hardware.
@@ -506,6 +512,8 @@ pub(super) fn render(
                 pass.draw(0..3, 0..1);
                 span.end(&mut pass);
             }
+            if let Some(c) = coverage.take() { pass.resume_legacy_coverage(c); }
+            let mut active = None;
             for (offset, &(index, actual_mode, id)) in draws[start..end].iter().enumerate() {
                 let (_, item) = phase.items.get_index(index).unwrap();
                 let selected = Transparent3d {
@@ -518,7 +526,14 @@ pub(super) fn render(
                     extra_index: item.extra_index.clone(),
                     indexed: item.indexed,
                 };
-                let sample = if let Some(camera) = sampled_view.filter(|_| picks.contains(&(start + offset))) {
+                let at = start + offset;
+                if let Some(group) = picks.as_ref().and_then(|p| p.iter().find(|r| r.start == at)) {
+                    // Identical mode, pipeline and draw function imply the same
+                    // render pass. Never bracket a conversion or a cold pipeline.
+                    debug_assert!(group.end <= end);
+                    let camera = sampled_view.unwrap();
+                    let instances: usize = draws[group.clone()].iter()
+                        .map(|&(i, _, _)| phase.items.get_index(i).unwrap().1.batch_range.len()).sum();
                     let descriptor = cache.try_get_render_pipeline_descriptor(id);
                     let family = match descriptor.and_then(|d| d.fragment.as_ref()) {
                         Some(f) if has(f, "NVF_LEGACY_WORLD_LIT") => "lit",
@@ -527,11 +542,16 @@ pub(super) fn render(
                         _ => "other",
                     };
                     let write = descriptor.and_then(|d| d.depth_stencil.as_ref()).and_then(|d| d.depth_write_enabled);
-                    Some(diagnostics.time_span(&mut pass, format!(
-                        "legacy-batch calls=1 instances={} main_bits={} view_bits={} mode={actual_mode:?} family={family} depth_write={write:?} pipeline={id:?}",
-                        item.batch_range.len(), item.entity.1.id().to_bits(), camera.to_bits(),
-                    )))
-                } else { None };
+                    if cache.get_render_pipeline(id).is_some() {
+                        let surface = descriptor.and_then(|d| d.label.as_deref()).unwrap_or("unknown").replace('/', "_");
+                        let span = diagnostics.time_span(&mut pass, format!(
+                            "legacy-batch calls={} instances={instances} main_bits={} view_bits={} mode={actual_mode:?} family={family} role={} surface={surface} depth_write={write:?} pipeline={id:?} batches={}..{}-of-{}",
+                            group.len(), item.entity.1.id().to_bits(), camera.to_bits(),
+                            crate::prepass::legacy_role(world, view), at, group.end, draws.len(),
+                        ));
+                        active = Some((group.end, span));
+                    }
+                }
                 if let Err(err) = draw_functions
                     .get_mut(item.draw_function)
                     .unwrap()
@@ -539,8 +559,11 @@ pub(super) fn render(
                 {
                     bevy_log::error!("Legacy display transparent draw: {err:?}");
                 }
-                if let Some(sample) = sample { sample.end(&mut pass); }
+                if active.as_ref().is_some_and(|(stop, _)| *stop == at + 1) {
+                    active.take().unwrap().1.end(&mut pass);
+                }
             }
+            coverage = pass.finish_legacy_coverage();
         }
         if !compact && hardware {
             standalone(ctx, false, dec_label);
@@ -554,6 +577,9 @@ pub(super) fn render(
         start = end;
     }
     total.end(ctx.command_encoder());
+    if let Some(c) = coverage {
+        super::report_coverage(world, view, frame as u32, if compact { "compact+linear" } else { "float+linear" }, &c);
+    }
     if sample {
         bevy_log::info!(
             "LR-003 frame={frame} view={view:?} path={path:?} batches={} hw={} add={} alpha={} multiply={} reference={} cold={} conversions={} target_switches={} render_passes={} e020_pairs_same_order={} lit_hw={lit_hw} fallback[descriptor,special,variant,view,base,surface_or_settings,other]={reasons:?}",

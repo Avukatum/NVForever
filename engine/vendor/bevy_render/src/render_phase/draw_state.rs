@@ -155,6 +155,11 @@ impl<'a> TrackedRenderPass<'a> {
     }
 
     pub fn enable_legacy_coverage(&mut self) { self.legacy_coverage = Some(Box::default()); }
+    /// Span several physical passes, excluding display conversion draws.
+    pub fn resume_legacy_coverage(&mut self, mut coverage: Box<LegacyDrawCoverage>) {
+        coverage.select(false, None);
+        self.legacy_coverage = Some(coverage);
+    }
     pub fn finish_legacy_coverage(&mut self) -> Option<Box<LegacyDrawCoverage>> {
         self.legacy_coverage.take()
     }

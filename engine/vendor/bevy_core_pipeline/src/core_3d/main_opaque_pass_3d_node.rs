@@ -74,14 +74,8 @@ pub fn main_opaque_pass_3d(
         multiview_mask: None,
     });
     let pass_span = diagnostics.pass_span(&mut render_pass, "main_opaque_pass_3d");
-    static COVERAGE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    // Sample all views in the same frame. A single per-pass counter can
-    // repeatedly sample a reflection camera and miss the main camera entirely.
     let coverage_frame = world.get_resource::<FrameCount>().map(|n| n.0);
-    if *COVERAGE.get_or_init(|| std::env::var("NVF_RENDERER").is_ok_and(|v| v == "legacy")
-        && (std::env::var_os("NVF_PLAY_TEST_PIPELINE_LOG").is_some()
-            || std::env::var("NVF_LEGACY_GPU_PASSES").is_ok_and(|v| v == "1")))
-        && coverage_frame.is_some_and(|n| n % 120 == 1) {
+    if coverage_frame.is_some_and(bevy_render::render_phase::LegacyDrawCoverage::sample_frame) {
         render_pass.enable_legacy_coverage();
     }
 
@@ -109,10 +103,11 @@ pub fn main_opaque_pass_3d(
 
     if let (Some(c), Some(frame)) = (render_pass.finish_legacy_coverage(), coverage_frame) {
         bevy_log::info!(
-            "LR-005 opaque/cutout commands frame={frame} view={view_entity:?} lit={} reference={} (settings={} base={} view={} surface_or_shader={} unknown={}) other={} indirect_max_draws={} geometry[terrain,grass,leaves,bark,billboards]={:?} late_depth={}",
+            "LR-005 opaque/cutout commands frame={frame} view={view_entity:?} lit={} reference={} (settings={} base={} view={} surface_or_shader={} unknown={}) other={} indirect_max_draws={} geometry[folded,grass,leaves,bark,billboards]={:?} late_depth={} role={} land_base[lit,reference]={:?} surfaces[nif,actor,special,sky,unknown]={:?}",
             c.lit_commands, c.reference_commands(), c.settings, c.base_material, c.view,
             c.surface_or_shader, c.unknown, c.other_commands, c.indirect_max_draws, c.land,
             world.get::<NvfLateDepth>(view_entity).is_some(),
+            crate::prepass::legacy_role(world, view_entity), c.separate, c.surfaces,
         );
     }
     if let (Some(skybox_pipeline), Some(SkyboxBindGroup(skybox_bind_group))) =

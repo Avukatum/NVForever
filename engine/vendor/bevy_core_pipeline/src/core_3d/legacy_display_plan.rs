@@ -85,6 +85,23 @@ pub(super) fn sampled_batches(frame: usize, len: usize) -> std::ops::Range<usize
     start..(start + 2).min(len)
 }
 
+/// Extend the rotating picks to at most two short, homogeneous, adjacent
+/// ranges of whole batches. No search outside the sampled part of the list.
+pub(super) fn sampled_groups<K: Eq>(
+    frame: usize, len: usize, mut key: impl FnMut(usize) -> K,
+) -> [std::ops::Range<usize>; 2] {
+    let mut next = sampled_batches(frame, len).start;
+    std::array::from_fn(|_| {
+        let start = next;
+        if start < len {
+            let first = key(start);
+            next += 1;
+            while next < len && next - start < 8 && key(next) == first { next += 1; }
+        }
+        start..next
+    })
+}
+
 /// Follow SortedRenderPhase::render_range. No copies of empty items or the
 /// remaining instances covered by an earlier indirect or instanced command.
 pub(super) fn batches(len: usize, mut size: impl FnMut(usize) -> usize) -> impl Iterator<Item = usize> {
@@ -163,6 +180,29 @@ mod tests {
                 assert!(2 * timed.len() + picks.len() <= 2 * TIMED_PAIRS);
                 assert!(timed.iter().all(|(label, _)| label.contains("partial") == (len >= TIMED_PAIRS)));
                 for pick in picks { seen[pick] = true; }
+            }
+            assert!(seen.iter().all(|&v| v));
+        }
+    }
+
+    #[test]
+    fn e024_groups_preserve_batch_order_and_mode_boundaries() {
+        for len in 0..=50 {
+            let key = |i: usize| (i / 11, i / 7, i / 13);
+            let mut seen = vec![false; len];
+            for frame in 0..=len {
+                let picks = super::sampled_groups(frame, len, key);
+                assert!(picks[0].end <= picks[1].start);
+                let mut emitted = Vec::new();
+                for i in 0..len {
+                    if let Some(window) = picks.iter().find(|r| r.contains(&i)) {
+                        assert!(window.len() <= 8);
+                        assert_eq!(key(i), key(window.start));
+                        seen[i] = true;
+                    }
+                    emitted.push(i);
+                }
+                assert_eq!(emitted, (0..len).collect::<Vec<_>>());
             }
             assert!(seen.iter().all(|&v| v));
         }

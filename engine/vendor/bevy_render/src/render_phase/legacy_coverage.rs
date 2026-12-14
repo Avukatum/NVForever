@@ -25,11 +25,27 @@ pub struct LegacyDrawCoverage {
     pub unknown: u64,
     /// Overlaps the lit/reference totals. By originating geometry.
     pub land: [u64; 5],
+    /// Separate LAND for this phase (base in opaque, painted layers in Blend).
+    /// Both numbers are issued commands. Zero does not imply zero GPU time.
+    pub separate: [u64; 2],
+    /// NIF, actor material, special NIF, sky material, unclassified.
+    pub surfaces: [u64; 5],
     geometry: Option<usize>,
     family: Family,
 }
 
 impl LegacyDrawCoverage {
+    pub fn sample_frame(frame: u32) -> bool {
+        static INTERVAL: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        let every = *INTERVAL.get_or_init(|| {
+            if !std::env::var("NVF_RENDERER").is_ok_and(|v| v == "legacy") { return 0; }
+            if std::env::var_os("NVF_LEGACY_COMPARE").is_some() { return 60; }
+            if std::env::var_os("NVF_PLAY_TEST_PIPELINE_LOG").is_some()
+                || std::env::var("NVF_LEGACY_GPU_PASSES").is_ok_and(|v| v == "1") { 120 } else { 0 }
+        });
+        every != 0 && frame % every == 1
+    }
+
     pub fn reference_commands(&self) -> u64 {
         self.settings + self.base_material + self.view + self.surface_or_shader + self.unknown
     }
@@ -37,12 +53,17 @@ impl LegacyDrawCoverage {
     // Classification by final shader definition and the marker written by
     // specialize_legacy_lit. Unlabelled pipelines are not assumed to be NIFs.
     pub(crate) fn select(&mut self, lit: bool, label: Option<&str>) {
-        self.geometry = match label {
+        self.geometry = match label.and_then(|s| s.split_whitespace().next()) {
             Some("legacy-terrain") => Some(0),
             Some("legacy-grass") => Some(1),
             Some("legacy-leaves") => Some(2),
             Some("legacy-bark") => Some(3),
             Some("legacy-billboards") => Some(4),
+            Some("legacy-land") => Some(if lit { 5 } else { 6 }),
+            Some("legacy-nif") => Some(7),
+            Some("legacy-actor") => Some(8),
+            Some("legacy-special") => Some(9),
+            Some("legacy-sky") => Some(10),
             _ => None,
         };
         self.family = if lit {
@@ -70,7 +91,12 @@ impl LegacyDrawCoverage {
             Family::Other => &mut self.other_commands,
         };
         *counter += 1;
-        if let Some(i) = self.geometry { self.land[i] += 1; }
+        match self.geometry {
+            Some(i @ 0..=4) => self.land[i] += 1,
+            Some(i @ 5..=6) => self.separate[i - 5] += 1,
+            Some(i @ 7..=10) => self.surfaces[i - 7] += 1,
+            _ => self.surfaces[4] += 1,
+        }
         self.indirect_max_draws += u64::from(indirect_max);
     }
 }
@@ -78,6 +104,22 @@ impl LegacyDrawCoverage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn e024_separate_land_is_distinct_from_folded_and_skipped_work() {
+        let mut sample = LegacyDrawCoverage::default();
+        for (lit, label) in [(true, "legacy-land"), (false, "legacy-land legacy-lit-reference:settings"),
+            (true, "legacy-terrain"), (false, "legacy-actor legacy-lit-reference:surface-or-shader"),
+            (false, "legacy-sky"), (false, "unclassified")] {
+            sample.select(lit, Some(label));
+            sample.count(0);
+        }
+        sample.select(true, Some("legacy-land"));
+        assert_eq!(sample.separate, [1, 1]);
+        assert_eq!(sample.land, [1, 0, 0, 0, 0]);
+        assert_eq!(sample.surfaces, [0, 1, 0, 1, 1]);
+        assert_eq!((sample.reference_commands(), sample.lit_commands), (2, 2));
+    }
 
     #[test]
     fn classify_only_executed_commands_and_separate_indirect_capacity() {
