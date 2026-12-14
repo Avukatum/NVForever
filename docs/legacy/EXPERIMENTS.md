@@ -36,4 +36,4 @@
 
 - [E022](experiments/E022.md) — [CI PASS 49167215804](https://github.com/Avukatum/NVForever/actions/runs/49167215804), исходники `375273009`. Глубина отражений и масок, освещение мира и меню, прозрачность, прогрев и загрузка ячеек. Аппаратный PARTIAL PASS, подозрение на регресс.
 
-- [E023](experiments/E023.md) — [CI PASS 49202925350](https://github.com/Avukatum/NVForever/actions/runs/49202925350), [архив Linux x86_64](https://github.com/Avukatum/NVForever/actions/runs/49202925350/artifacts/16714006958). Исходники `73213275e`. Глубина, освещение и прогрев. Hardware PARTIAL FUNCTIONAL PASS / PERFORMANCE FAIL; 5–11 FPS снаружи, контроль ранней глубины на E023 до E024.
+- [E023](experiments/E023.md) — [CI PASS 49202925350](https://github.com/Avukatum/NVForever/actions/runs/49202925350), [архив Linux x86_64](https://github.com/Avukatum/NVForever/actions/runs/49202925350/artifacts/16714006958). Исходники `73213275e`. Глубина, освещение и прогрев. Hardware PARTIAL FUNCTIONAL PASS / PERFORMANCE FAIL; 5–11 FPS снаружи, контроль ранней глубины завершён: 7–16 FPS, E021 не восстановлена; E024 READY.
