@@ -1167,9 +1167,43 @@ fn specialize_legacy_hw_blend(descriptor: &mut RenderPipelineDescriptor, surface
     }
 }
 
+// E024. The launcher selects a fixed policy before pipeline creation. Real and
+// speculative specialization share the same material/view keys and policy.
+// Keep the original NIF coverage and Linear target, even on a hardware-blend view.
+fn separate_land_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| !std::env::var("NVF_LEGACY_LAND").is_ok_and(|v| v == "0")
+        && matches!(std::env::var("NVF_LEGACY_SEPARATE_LAND").as_deref(), Err(std::env::VarError::NotPresent) | Ok("1")))
+}
+
+fn separate_land_eligible(d: &RenderPipelineDescriptor, key: MeshPipelineKey, surface: &NifSurfaceKey) -> bool {
+    use bevy::render::render_resource::{BlendState, TextureFormat};
+    let Some(f) = &d.fragment else { return false };
+    let [Some(target)] = f.targets.as_slice() else { return false };
+    let has = |name: &'static str| f.shader_defs.contains(&ShaderDefVal::from(name));
+    if !surface.terrain_layer || !has("TERRAIN_LAYER") || surface.depth_write || surface.soft || surface.hdr
+        || surface.legacy_coverage || surface.legacy_alpha_cut || surface.hard_edges
+        || d.multisample.count != 1 || d.multisample.alpha_to_coverage_enabled
+        || !matches!(target.format, TextureFormat::Bgra8UnormSrgb | TextureFormat::Rgba8UnormSrgb
+            | TextureFormat::Bgra8Unorm | TextureFormat::Rgba8Unorm)
+        || key.intersects(MeshPipelineKey::NVF_LEGACY_LINEAR_RIG | MeshPipelineKey::NVF_RTGI_VOLUME
+            | MeshPipelineKey::MAY_DISCARD | MeshPipelineKey::NVF_LEGACY_LATE_DEPTH)
+        || ["BINDLESS", "SURFACE_BAKE", "NVF_HDR", "OIT_ENABLED", "TERRAIN_ANTI_TILING",
+            "NVF_LEGACY_HW_ALPHA_ELIGIBLE", "NVF_LEGACY_HW_ADD_ELIGIBLE", "NVF_LEGACY_HW_MULTIPLY_ELIGIBLE",
+            "NVF_LEGACY_NO_SPECULAR_CANDIDATE", "STANDARD_MATERIAL_DEPTH_MAP"].into_iter().any(has)
+    {
+        return false;
+    }
+    let blend = key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS);
+    (blend == MeshPipelineKey::BLEND_OPAQUE && target.blend.is_none())
+        || (blend == MeshPipelineKey::BLEND_ALPHA && target.blend == Some(BlendState::ALPHA_BLENDING)
+            && d.depth_stencil.as_ref().is_some_and(|s| s.depth_write_enabled == Some(false)))
+}
+
 /// LR-005: only the actual lit base key plus an ordinary NIF extension may
 /// select the classical lighting family. Consume the candidate even on fallback.
-fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPipelineKey, surface: &NifSurfaceKey, allowed: bool) -> bool {
+fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshPipelineKey, surface: &NifSurfaceKey, allowed: bool, land_enabled: bool) -> bool {
+    let land = surface.terrain_layer && allowed && land_enabled && separate_land_eligible(descriptor, mesh_key, surface);
     let prepass = descriptor.vertex.shader_defs.contains(&ShaderDefVal::from("PREPASS_PIPELINE"));
     let blend = mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS);
     let Some(fragment) = descriptor.fragment.as_mut() else { return false };
@@ -1180,6 +1214,7 @@ fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: Me
     fragment.shader_defs.retain(|d| *d != marker && *d != no_spec_marker);
     let reason = if !allowed { "settings" } else if !candidate { "base-material" }
         else if !mesh_key.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT) { "view" }
+        else if surface.terrain_layer && !land_enabled { "settings" }
         else { "surface-or-shader" };
     let transparent = (blend == MeshPipelineKey::BLEND_ALPHA
         && fragment.shader_defs.contains(&ShaderDefVal::from("NVF_LEGACY_HW_ALPHA_ELIGIBLE"))
@@ -1190,10 +1225,10 @@ fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: Me
         || !mesh_key.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT)
         || mesh_key.intersects(MeshPipelineKey::LIGHTMAPPED | MeshPipelineKey::DEFERRED_PREPASS)
         || ["NVF_RTGI_VOLUME", "DIRECTIONAL_LIGHT_SHADOW_MAP_DEBUG_CASCADES", "MESH_TERRAIN_BLEND", "NVF_SKIN_SSS", "NVF_EYE", "NVF_HAIR", "NVF_OUTFIT", "STANDARD_MATERIAL_CLEARCOAT", "STANDARD_MATERIAL_ANISOTROPY", "STANDARD_MATERIAL_DIFFUSE_OR_SPECULAR_TRANSMISSION"].iter().any(|def| fragment.shader_defs.contains(&ShaderDefVal::from(*def)))
-        || !(transparent || blend == MeshPipelineKey::BLEND_OPAQUE || blend == MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE)
+        || !(land || transparent || blend == MeshPipelineKey::BLEND_OPAQUE || blend == MeshPipelineKey::BLEND_ALPHA_TO_COVERAGE)
         || surface.authored_lighting || surface.first_person || surface.shade_light || surface.facegen
         || surface.skin || surface.eye || surface.hair || surface.outfit || surface.foliage || surface.decal
-        || surface.refract || surface.terrain_layer || surface.anti_tiling || surface.pipboy_screen || surface.add_linear
+        || surface.refract || (surface.terrain_layer && !land) || surface.anti_tiling || surface.pipboy_screen || surface.add_linear
     {
         static REPORT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if !prepass && *REPORT.get_or_init(|| bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
@@ -1220,7 +1255,7 @@ fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: Me
 // Remove only the NIF extension's coverage code. The base Mask test,
 // alpha-to-coverage and per-instance visibility dither remain independent.
 fn specialize_plain_coverage(d: &mut RenderPipelineDescriptor, key: &NifSurfaceKey) {
-    if key.legacy_coverage || key.legacy_alpha_cut { return; }
+    if key.terrain_layer || key.legacy_coverage || key.legacy_alpha_cut { return; }
     let Some(f) = &mut d.fragment else { return };
     let has = |name: &'static str| f.shader_defs.contains(&ShaderDefVal::from(name));
     if (has("NVF_LEGACY_WORLD_LIT") && !key.soft)
@@ -1416,9 +1451,9 @@ impl MaterialExtension for NifSurface {
             // Same binary reference path for controlled A/B, never the E019 hybrid.
             && !std::env::var("NVF_LEGACY_CLASSIC_LIGHT").is_ok_and(|v| v == "0")
             && view_defs.is_empty() && physical_def.is_empty() && metallic_def.is_empty();
-        if specialize_legacy_lit(descriptor, key.mesh_key, surface, classic_allowed) {
+        if specialize_legacy_lit(descriptor, key.mesh_key, surface, classic_allowed, surface.terrain_layer && separate_land_enabled()) {
             static REPORTED: std::sync::Once = std::sync::Once::new();
-            REPORTED.call_once(|| info!("LR-005: NVF_LEGACY_WORLD_LIT selected for ordinary opaque/cutout NIF; fragment_defs={:?}",
+            REPORTED.call_once(|| info!("LR-005: NVF_LEGACY_WORLD_LIT selected for NIF; fragment_defs={:?}",
                 descriptor.fragment.as_ref().map(|f| &f.shader_defs)));
         }
         specialize_plain_coverage(descriptor, surface);
@@ -2033,8 +2068,67 @@ mod tests {
                 let defs = &mut d.fragment.as_mut().unwrap().shader_defs;
                 defs.push("NVF_LEGACY_LIT_CANDIDATE".into());
                 if marked { defs.push(marker.into()); }
-                assert_eq!(specialize_legacy_lit(&mut d, blend | MeshPipelineKey::NVF_LEGACY_WORLD_LIT, &s, true), ok);
+                assert_eq!(specialize_legacy_lit(&mut d, blend | MeshPipelineKey::NVF_LEGACY_WORLD_LIT, &s, true, true), ok);
             }
+        }
+    }
+
+    #[test]
+    fn e024_separate_land_is_lighting_only() {
+        use bevy::render::render_resource::{BlendState, TextureFormat};
+        let base = NifSurfaceKey::with_hdr(&NifSurface { terrain_repeat: 256.0, ..default() }, false);
+        let view = MeshPipelineKey::NVF_LEGACY_WORLD_LIT | MeshPipelineKey::DEPTH_PREPASS;
+        for layer in [false, true] {
+            let key = view | if layer { MeshPipelineKey::BLEND_ALPHA } else { MeshPipelineKey::BLEND_OPAQUE };
+            let mut original = main_pipeline(1, layer.then_some(BlendState::ALPHA_BLENDING));
+            let ds = original.depth_stencil.as_mut().unwrap();
+            ds.depth_write_enabled = Some(!layer);
+            ds.bias.constant = if layer { 6 } else { 0 };
+            depth_equal(&mut original, key);
+            terrain_layer_def(&mut original);
+            let f = original.fragment.as_mut().unwrap();
+            f.targets[0].as_mut().unwrap().format = TextureFormat::Bgra8UnormSrgb;
+            f.shader_defs.push("NVF_LEGACY_LIT_CANDIDATE".into());
+            if layer { f.shader_defs.push("NVF_LEGACY_HW_ALPHA_CANDIDATE".into()); }
+            specialize_legacy_hw_blend(&mut original, &base, true);
+            for (enabled, allowed) in [(true, true), (true, false), (false, true)] {
+                let mut d = original.clone();
+                assert_eq!(specialize_legacy_lit(&mut d, key, &base, allowed, enabled), allowed && enabled);
+                specialize_plain_coverage(&mut d, &base);
+                assert_eq!(d.depth_stencil, original.depth_stencil);
+                let f = d.fragment.as_ref().unwrap();
+                assert_eq!(f.targets, original.fragment.as_ref().unwrap().targets);
+                let has = |name: &'static str| f.shader_defs.contains(&ShaderDefVal::from(name));
+                assert_eq!(has("NVF_LEGACY_WORLD_LIT"), allowed && enabled);
+                assert!(has("TERRAIN_LAYER") && !has("NVF_LEGACY_PLAIN_SURFACE"));
+                assert!(!has("NVF_LEGACY_HW_ALPHA_ELIGIBLE") && !has("NVF_LEGACY_LIT_CANDIDATE"));
+            }
+            for other in [NifSurfaceKey { hdr: true, ..base }, NifSurfaceKey { anti_tiling: true, ..base },
+                NifSurfaceKey { depth_write: true, ..base }, NifSurfaceKey { decal: true, ..base },
+                NifSurfaceKey { legacy_alpha_cut: true, ..base }, NifSurfaceKey { legacy_coverage: true, ..base },
+                NifSurfaceKey { authored_lighting: true, ..base }, NifSurfaceKey { skin: true, ..base }] {
+                assert!(!specialize_legacy_lit(&mut original.clone(), key, &other, true, true));
+            }
+            for flag in ["BINDLESS", "SURFACE_BAKE", "OIT_ENABLED", "NVF_HDR", "NVF_RTGI_VOLUME",
+                "NVF_LEGACY_HW_ALPHA_ELIGIBLE", "DIRECTIONAL_LIGHT_SHADOW_MAP_DEBUG_CASCADES"] {
+                let mut d = original.clone();
+                d.fragment.as_mut().unwrap().shader_defs.push(flag.into());
+                assert!(!specialize_legacy_lit(&mut d, key, &base, true, true));
+            }
+            for extra in [MeshPipelineKey::MAY_DISCARD, MeshPipelineKey::DEFERRED_PREPASS,
+                MeshPipelineKey::NVF_LEGACY_LINEAR_RIG, MeshPipelineKey::LIGHTMAPPED,
+                MeshPipelineKey::NVF_RTGI_VOLUME] {
+                assert!(!specialize_legacy_lit(&mut original.clone(), key | extra, &base, true, true));
+            }
+            let mut d = original.clone();
+            d.vertex.shader_defs.push("PREPASS_PIPELINE".into());
+            assert!(!specialize_legacy_lit(&mut d, key, &base, true, true));
+            let mut d = original.clone();
+            d.fragment.as_mut().unwrap().shader_defs.retain(|d| *d != ShaderDefVal::from("NVF_LEGACY_LIT_CANDIDATE"));
+            assert!(!specialize_legacy_lit(&mut d, key, &base, true, true));
+            let mut d = original.clone();
+            d.fragment.as_mut().unwrap().targets[0].as_mut().unwrap().blend = Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+            assert!(!specialize_legacy_lit(&mut d, key, &base, true, true));
         }
     }
 
@@ -2079,7 +2173,7 @@ mod tests {
             let f = d.fragment.as_mut().unwrap();
             f.shader_defs.extend([reflect.clone(), metal.clone(), mask.clone()]);
             if marked { f.shader_defs.push(candidate.clone()); }
-            assert_eq!(specialize_legacy_lit(&mut d, MeshPipelineKey::BLEND_OPAQUE | MeshPipelineKey::NVF_LEGACY_WORLD_LIT, &surface, allowed), expected);
+            assert_eq!(specialize_legacy_lit(&mut d, MeshPipelineKey::BLEND_OPAQUE | MeshPipelineKey::NVF_LEGACY_WORLD_LIT, &surface, allowed, true), expected);
             let defs = &d.fragment.as_ref().unwrap().shader_defs;
             assert_eq!(defs.contains(&classic), expected);
             assert!(!defs.contains(&candidate));
@@ -2099,7 +2193,7 @@ mod tests {
         let surface = NifSurfaceKey::with_hdr(&NifSurface::default(), false);
         let mut d = main_pipeline(1, None);
         d.fragment.as_mut().unwrap().shader_defs.extend(["NVF_LEGACY_LIT_CANDIDATE", "NVF_LEGACY_NO_SPECULAR_CANDIDATE"].into_iter().map(ShaderDefVal::from));
-        assert!(specialize_legacy_lit(&mut d, MeshPipelineKey::BLEND_OPAQUE | MeshPipelineKey::NVF_LEGACY_WORLD_LIT, &surface, true));
+        assert!(specialize_legacy_lit(&mut d, MeshPipelineKey::BLEND_OPAQUE | MeshPipelineKey::NVF_LEGACY_WORLD_LIT, &surface, true, true));
         assert!(d.fragment.as_ref().unwrap().shader_defs.contains(&ShaderDefVal::from("NVF_LEGACY_NO_SPECULAR")));
         for (marker, eligible) in [
             ("NVF_LEGACY_HW_ADD_CANDIDATE", "NVF_LEGACY_HW_ADD_ELIGIBLE"),
