@@ -73,7 +73,8 @@ pub fn main_opaque_pass_3d(
         occlusion_query_set: None,
         multiview_mask: None,
     });
-    let pass_span = diagnostics.pass_span(&mut render_pass, "main_opaque_pass_3d");
+    let pass_span = diagnostics.pass_span(&mut render_pass,
+        crate::prepass::legacy_pass_name(world, view_entity, "main_opaque_pass_3d"));
     let coverage_frame = world.get_resource::<FrameCount>().map(|n| n.0);
     if coverage_frame.is_some_and(bevy_render::render_phase::LegacyDrawCoverage::sample_frame) {
         render_pass.enable_legacy_coverage();

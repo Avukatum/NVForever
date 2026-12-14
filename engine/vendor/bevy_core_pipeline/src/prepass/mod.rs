@@ -86,6 +86,23 @@ pub(crate) fn legacy_role(world: &World, view: Entity) -> &'static str {
     }
 }
 
+/// Tag existing timings without reserving any new timestamp queries.
+/// The recorder also publishes their ordinary all-view paths unchanged.
+pub(crate) fn legacy_pass_name(world: &World, view: Entity, label: &'static str) -> std::borrow::Cow<'static, str> {
+    static PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*PROFILE.get_or_init(|| std::env::var("NVF_RENDERER").is_ok_and(|v| v == "legacy")
+        && std::env::var("NVF_LEGACY_GPU_PASSES").is_ok_and(|v| v == "1"))
+    { return label.into(); }
+    let kind = match label {
+        "early prepass" => "depth",
+        "main_opaque_pass_3d" if world.get::<NvfLateDepth>(view).is_some() => "late",
+        "main_opaque_pass_3d" if world.get::<ViewPrepassTextures>(view).is_none() => "no-depth",
+        "main_opaque_pass_3d" => "opaque",
+        _ => return label.into(),
+    };
+    format!("{label}|nvf-view {kind} {} {}", legacy_role(world, view), view.to_bits()).into()
+}
+
 /// Render-world decision shared by the prepass, mesh keys and depth copy.
 /// Keep DepthPrepass for texture allocation and the sampled view layout.
 #[derive(Component)]

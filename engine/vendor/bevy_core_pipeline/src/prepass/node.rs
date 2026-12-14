@@ -198,7 +198,7 @@ fn run_prepass_system(
         occlusion_query_set: None,
         multiview_mask: None,
     });
-    let pass_span = diagnostics.pass_span(&mut render_pass, label);
+    let pass_span = diagnostics.pass_span(&mut render_pass, super::legacy_pass_name(world, view_entity, label));
 
     if let Some(viewport) =
         Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override)

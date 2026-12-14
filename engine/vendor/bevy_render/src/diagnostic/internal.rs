@@ -579,7 +579,10 @@ impl FrameData {
     fn diagnostic_path(&self, range: &Range<usize>, field: &str) -> DiagnosticPath {
         DiagnosticPath::from_components(
             core::iter::once("render")
-                .chain(self.path_components[range.clone()].iter().map(|v| &**v))
+                .chain(self.path_components[range.clone()].iter().map(|v| {
+                    // Preserve root and nested paths, including CPU/statistics.
+                    v.split_once("|nvf-view ").map_or(&**v, |(label, _)| label)
+                }))
                 .chain(core::iter::once(field)),
         )
     }
@@ -738,6 +741,11 @@ impl FrameData {
                 }
 
                 if valid {
+                    // Publish per-view measurements before the existing all-view
+                    // reduction. Children keep their own names and are never added.
+                    if let Some((_, tag)) = self.path_components[span.path_range.end - 1].split_once("|nvf-view ") {
+                        push_sum(DiagnosticPath::from_components(["render", "legacy-view", tag, "elapsed_gpu"]), "ms", value);
+                    }
                     push_sum(
                         self.diagnostic_path(&span.path_range, "elapsed_gpu"),
                         "ms",
@@ -938,7 +946,7 @@ pub fn sync_diagnostics(
     legacy_transparent.0.clear();
     for diagnostic in diagnostics.0 {
         let path = diagnostic.path.as_str();
-        if path.starts_with("render/main_transparent_pass_3d/legacy-") {
+        if path.starts_with("render/main_transparent_pass_3d/legacy-") || path.starts_with("render/legacy-view/") {
             if path.ends_with("/elapsed_gpu") {
                 legacy_transparent.0.push(diagnostic);
             }

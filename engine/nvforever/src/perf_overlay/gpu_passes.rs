@@ -30,9 +30,22 @@ impl Stats {
     }
 }
 
+// Keep dynamic view identifiers within one import. Persist only bounded
+// role aggregates. Frame wall and nested Mask remain independent.
+#[derive(Default)]
+struct ViewPairs {
+    both: Stats,
+    depth_only: usize,
+    opaque_only: usize,
+    late: Stats,
+    no_depth: Stats,
+}
+
 #[derive(Default)]
 pub(super) struct PassWindow {
     imported: usize,
+    views: BTreeMap<String, ViewPairs>,
+    missing_view_imports: usize,
     lag: Stats,
     root_sum: Stats,
     wall: Stats,
@@ -65,6 +78,8 @@ impl PassWindow {
         if lag_ms.is_finite() && lag_ms >= 0.0 {
             self.lag.add(lag_ms);
         }
+        let mut view_pairs = BTreeMap::<(&str, u64), (Option<f64>, Option<f64>)>::new();
+        let mut view_present = false;
         let mut root_sum = None;
         let mut transparent_sum = None;
         let mut transparent_parent = None;
@@ -85,6 +100,20 @@ impl PassWindow {
             let Some(name) = path.strip_prefix("render/").and_then(|p| p.strip_suffix("/elapsed_gpu")) else {
                 continue;
             };
+            if let Some(tag) = name.strip_prefix("legacy-view/") {
+                let mut fields = tag.split_whitespace();
+                let (Some(kind), Some(role), Some(id)) = (fields.next(), fields.next(), fields.next()) else { continue };
+                let Ok(view) = id.parse::<u64>() else { continue };
+                match kind {
+                    "depth" => view_pairs.entry((role, view)).or_default().0 = Some(ms),
+                    "opaque" => view_pairs.entry((role, view)).or_default().1 = Some(ms),
+                    "late" => self.views.entry(role.to_owned()).or_default().late.add(ms),
+                    "no-depth" => self.views.entry(role.to_owned()).or_default().no_depth.add(ms),
+                    _ => continue,
+                }
+                view_present = true;
+                continue;
+            }
             if name == "zz:rejected_gpu_wall" {
                 self.rejected_wall.add(ms);
                 continue;
@@ -138,6 +167,16 @@ impl PassWindow {
                 let mut stats = Stats::default();
                 stats.add(ms);
                 group.insert(name.to_owned(), stats);
+            }
+        }
+        self.missing_view_imports += usize::from(!view_present);
+        for ((role, _), (depth, opaque)) in view_pairs {
+            let pair = self.views.entry(role.to_owned()).or_default();
+            match (depth, opaque) {
+                (Some(d), Some(o)) => pair.both.add(d + o),
+                (Some(_), None) => pair.depth_only += 1,
+                (None, Some(_)) => pair.opaque_only += 1,
+                _ => {}
             }
         }
         if let (Some(partition), Some(parent)) = (transparent_sum, transparent_parent) {
@@ -233,10 +272,16 @@ impl PassWindow {
     }
 
     pub(super) fn report(&self, seconds: f64) -> String {
+        let pairs = self.views.iter().map(|(role, p)| {
+            let partial = p.depth_only + p.opaque_only;
+            let share = 100.0 * partial as f64 / (partial + p.both.n).max(1) as f64;
+            format!("{role} paired_depth_plus_opaque={} depth_only={} opaque_only={} incomplete={share:.1}% late_opaque={} without_prepass={}",
+                p.both.describe(), p.depth_only, p.opaque_only, p.late.describe(), p.no_depth.describe())
+        }).collect::<Vec<_>>().join(", ");
         format!(
-            "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} rejected_gpu_wall={} rejected_timestamp_pairs={} | roots [{}] | nested (not added) [{}] | LR-004 nested depth [{}] | LR-003 transparent={} conversion_sum={} matched_transparent={} partial_conversion_sample={} rejected_conversion_frames={} | transparent matched_parent={} partition_sum={} | transparent coverage [{}] | transparent detailed (not added) [{}] | transparent coarse (not added) [{}]",
+            "import_window={seconds:.2}s imported={} root_frames={} record_to_import={} measured_root_sum={} frame_gpu_wall={} rejected_gpu_wall={} rejected_timestamp_pairs={} | roots [{}] | nested (not added) [{}] | LR-004 nested depth [{}] views [{pairs}] imports_without_view={} | LR-003 transparent={} conversion_sum={} matched_transparent={} partial_conversion_sample={} rejected_conversion_frames={} | transparent matched_parent={} partition_sum={} | transparent coverage [{}] | transparent detailed (not added) [{}] | transparent coarse (not added) [{}]",
             self.imported, self.root_sum.n, self.lag.describe(), self.root_sum.describe(),
-            self.wall.describe(), self.rejected_wall.describe(), self.rejected_pairs, Self::ranked(&self.roots, 12), Self::ranked(&self.nested, 8), Self::ranked(&self.depth, 4),
+            self.wall.describe(), self.rejected_wall.describe(), self.rejected_pairs, Self::ranked(&self.roots, 12), Self::ranked(&self.nested, 8), Self::ranked(&self.depth, 4), self.missing_view_imports,
             self.transparent_total.describe(), self.conversion_total.describe(),
             self.conversion_parent_matched.describe(), self.conversion_partial.describe(), self.rejected_conversions,
             self.transparent_parent_matched.describe(), self.transparent_partition.describe(),
@@ -252,6 +297,24 @@ mod tests {
     const PARENT: &str = "render/main_transparent_pass_3d/elapsed_gpu";
     const ENCODE: &str = "render/main_transparent_pass_3d/legacy_display_encode/elapsed_gpu";
     const DECODE: &str = "render/main_transparent_pass_3d/legacy_display_decode/elapsed_gpu";
+
+    #[test]
+    fn e024_never_pairs_across_views_imports_or_skipped_prepasses() {
+        let mut w = PassWindow::default();
+        const D: &str = "render/legacy-view/depth outside 12/elapsed_gpu";
+        const O: &str = "render/legacy-view/opaque outside 12/elapsed_gpu";
+        w.note_frame(180.0, [(D, 20.0), (O, 10.0), ("render/early prepass/elapsed_gpu", 20.0),
+            ("render/main_opaque_pass_3d/elapsed_gpu", 10.0), ("render/early prepass/legacy_depth_mask/elapsed_gpu", 8.0)]);
+        w.note_frame(180.0, [(D, 21.0), ("render/legacy-view/opaque outside 13/elapsed_gpu", 40.0)]);
+        w.note_frame(180.0, [(D, f64::NAN), (O, 40.0), ("render/legacy-view/late reflection 11/elapsed_gpu", 7.0)]);
+        w.note_frame(180.0, []);
+        let p = &w.views["outside"];
+        assert_eq!((p.both.mean(), p.both.n, p.depth_only, p.opaque_only), (Some(30.0), 1, 1, 2));
+        assert_eq!(w.views["reflection"].late.mean(), Some(7.0));
+        assert_eq!(w.root_sum.mean(), Some(30.0));
+        assert_eq!(w.missing_view_imports, 1);
+        assert!(w.report(5.0).contains("incomplete=75.0%"));
+    }
 
     #[test]
     fn compact_samples_can_identify_a_single_draw_but_never_fill_partition_or_conversion() {
