@@ -544,6 +544,7 @@ impl From<&NifSurfaceBlendColour> for NifSurfaceBlendKey {
     fn from(s: &NifSurfaceBlendColour) -> Self {
         Self(NifSurfaceKey {
             legacy_coverage: false,
+            legacy_alpha_cut: false,
             // Terrain-blended materials keep their existing separate lighting path.
             authored_lighting: false,
             decal: s.decal,

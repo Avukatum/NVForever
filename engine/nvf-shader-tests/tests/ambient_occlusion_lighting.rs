@@ -400,6 +400,42 @@ fn compact_display_variants() {
             #[cfg(feature = "legacy-gl-depth")]
             if !storage { e020_glsl(&shader, "fragment", "land"); }
         }
+        // A real no-cut specialization must lose the holes texture and the
+        // extension's discard while preserving Mask and instance dither.
+        for extra in [
+            vec![],
+            vec!["MAY_DISCARD", "STANDARD_MATERIAL_NORMAL_MAP"],
+            vec!["VISIBILITY_RANGE_DITHER", "NVF_LEGACY_FAST_FALLOFF"],
+            vec!["BLEND_PREMULTIPLIED_ALPHA", "PREMULTIPLY_ALPHA"],
+            vec!["BLEND_PREMULTIPLIED_ALPHA", "PREMULTIPLY_ALPHA", "NVF_LEGACY_HW_DISPLAY_ADD", "NVF_LEGACY_DISPLAY_LIT"],
+        ] {
+            let mut defs = vec!["NVF_LEGACY_WORLD_LIT", "DEPTH_PREPASS", "DISTANCE_FOG",
+                "VIEW_PROJECTION_PERSPECTIVE", "VIEW_TRANSMISSION_TEXTURE"];
+            if !storage { defs.push("LEGACY_GL_PCF"); }
+            defs.extend(extra);
+            let full = compiler.compile_view("nvf_assets/nif_material.wesl", &defs, storage);
+            assert!(has_fn(&full, "holes_alpha") && has_fn(&full, "falloff_opacity"));
+            defs.push("NVF_LEGACY_PLAIN_SURFACE");
+            let plain = compiler.compile_view("nvf_assets/nif_material.wesl", &defs, storage);
+            check_resource_subset(&full, &plain, storage);
+            assert!(!has_fn(&plain, "holes_alpha") && !has_fn(&plain, "falloff_opacity"));
+            assert!(!has_fn(&plain, "soft_fade") && !has_fn(&plain, "shade_weighted"));
+            assert!(has_fn(&plain, "alpha_discard"));
+            assert_eq!(has_fn(&plain, "visibility_range_dither"), defs.contains(&"VISIBILITY_RANGE_DITHER"));
+            assert_eq!(binds(&plain, 24), defs.contains(&"BLEND_PREMULTIPLIED_ALPHA") && !defs.contains(&"NVF_LEGACY_HW_DISPLAY_ADD"));
+            if defs.contains(&"BLEND_PREMULTIPLIED_ALPHA") { assert!(has_fn(&plain, "legacy_additive_fog")); }
+            let code = naga::back::spv::write_vec(&plain.module, &plain.info, &naga::back::spv::Options::default(),
+                Some(&naga::back::spv::PipelineOptions { shader_stage: naga::ShaderStage::Fragment, entry_point: "fragment".into() })).unwrap();
+            let mut pc = 5;
+            let mut kill = false;
+            while pc < code.len() {
+                kill |= (code[pc] & 0xffff) == 252; // SPIR-V OpKill
+                pc += (code[pc] >> 16) as usize;
+            }
+            assert_eq!(kill, defs.contains(&"MAY_DISCARD") || defs.contains(&"VISIBILITY_RANGE_DITHER"), "{defs:?}");
+            #[cfg(feature = "legacy-gl-depth")]
+            if !storage { e020_glsl(&plain, "fragment", "plain"); }
+        }
         let depth_defs = ["PREPASS_PIPELINE", "DEPTH_PREPASS", "MAY_DISCARD", "VISIBILITY_RANGE_DITHER", "NVF_LEGACY_MASK_DEPTH"];
         let depth = compiler.compile_view("nvf_assets/nif_prepass.wesl", &depth_defs, storage);
         let vertex = compiler.compile_view("bevy_pbr/prepass/prepass.wesl", &depth_defs, storage);
@@ -459,7 +495,7 @@ fn compact_display_variants() {
             let words = spirv(&original, "fragment");
             for (index, extra) in [
                 vec!["NVF_LEGACY_CARD_PLAIN"],
-                vec!["NVF_LEGACY_CARD_PLAIN", "NVF_LEGACY_CARD_UNTEXTURED"],
+                vec!["NVF_LEGACY_CARD_PLAIN", "NVF_LEGACY_CARD_UNTEXTURED", "NVF_LEGACY_PLAIN_SURFACE"],
                 vec!["DEBAND_DITHER", "VISIBILITY_RANGE_DITHER", "STANDARD_MATERIAL_BASE_COLOR_UV_B"],
                 vec!["DISTANCE_FOG"],
                 vec!["NVF_LEGACY_CARD_PLAIN"],

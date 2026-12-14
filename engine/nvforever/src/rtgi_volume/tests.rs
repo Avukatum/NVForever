@@ -273,6 +273,7 @@ fn which_surfaces_read() {
         let on = |i: u32| set >> i & 1 == 1;
         let surface = NifSurfaceKey {
             legacy_coverage: false,
+            legacy_alpha_cut: false,
             authored_lighting: false,
             refract: on(0),
             first_person: on(1),

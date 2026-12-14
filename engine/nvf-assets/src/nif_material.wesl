@@ -92,7 +92,7 @@ import bevy_pbr::{
 @if(NVF_LEGACY_DISPLAY_COMPACT && TONEMAP_IN_SHADER) import bevy_core_pipeline::tonemapping::{tone_mapping, screen_space_dither};
 @if(NVF_LEGACY_DISPLAY_COMPACT && TONEMAP_IN_SHADER && DEBAND_DITHER) import bevy_render::maths::powsafe;
 @if(!PREPASS_PIPELINE && DISTANCE_FOG && ((BLEND_MULTIPLY && NVF_PHYSICAL_PBR) || NVF_LEGACY_DISPLAY_COMPACT)) import bevy_pbr::render::pbr_functions::apply_fog;
-@if(!PREPASS_PIPELINE && (NVF_LEGACY_STATIC_UNLIT || NVF_LEGACY_DISPLAY_LIT) && (!TONEMAP_IN_SHADER || NVF_LEGACY_DISPLAY_COMPACT) && DISTANCE_FOG) import bevy_pbr::render::mesh_view_types::{FOG_MODE_LINEAR, FOG_MODE_EXPONENTIAL, FOG_MODE_EXPONENTIAL_SQUARED};
+@if(!PREPASS_PIPELINE && (NVF_LEGACY_STATIC_UNLIT || NVF_LEGACY_WORLD_LIT) && (!TONEMAP_IN_SHADER || NVF_LEGACY_DISPLAY_COMPACT) && DISTANCE_FOG) import bevy_pbr::render::mesh_view_types::{FOG_MODE_LINEAR, FOG_MODE_EXPONENTIAL, FOG_MODE_EXPONENTIAL_SQUARED};
 @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) import bevy_pbr::prepass::utils as prepass_utils;
 @if(!PREPASS_PIPELINE && NVF_SOFT_FADE && DEPTH_PREPASS) import bevy_pbr::render::view_transformations::{position_ndc_to_world, depth_ndc_to_view_z};
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::mesh_functions::get_world_from_local;
@@ -392,7 +392,7 @@ fn fogged_addition(fogged: vec3<f32>, fogged_black: vec3<f32>) -> vec3<f32> {
 // LR-003: without in-shader tonemapping, fog(C) - fog(0) = C * T.
  // The inscattering term (including directional shadow sampling) cancels.
  // Keep the original two evaluations when the nonlinear tonemapper follows fog.
-@if(!PREPASS_PIPELINE && (NVF_LEGACY_STATIC_UNLIT || NVF_LEGACY_DISPLAY_LIT) && (!TONEMAP_IN_SHADER || NVF_LEGACY_DISPLAY_COMPACT))
+@if(!PREPASS_PIPELINE && (NVF_LEGACY_STATIC_UNLIT || NVF_LEGACY_WORLD_LIT) && (!TONEMAP_IN_SHADER || NVF_LEGACY_DISPLAY_COMPACT))
 fn legacy_additive_fog(colour: vec3<f32>, flags: u32, world_position: vec3<f32>) -> vec3<f32> {
     var transmission = vec3(1.0);
     @if(DISTANCE_FOG) if (flags & STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u {
@@ -911,7 +911,7 @@ fn fragment(in: LegacyCard) -> FragmentOutput {
         opacity = falloff_opacity(abs(dot(normalize(in.world_normal), v)), surface.falloff);
     }
     base.a *= opacity;
-    if base.a < surface.alpha_cut { discard; }
+    @if(!NVF_LEGACY_PLAIN_SURFACE) if base.a < surface.alpha_cut { discard; }
 
     @if(NVF_LEGACY_HW_DISPLAY_ADD) let scale = 1.0;
     @else let scale = select(view_emissive_scale(), 1.0, surface.emissive_rule.x > 0.5);
@@ -1033,7 +1033,7 @@ fn nif_fragment(
     @if(PIPBOY_SCREEN && VERTEX_UVS_A) let screen_dy = dpdy(screen_uv);
     // Holes (nif_material.rs "Holes"): 1 in the edge band, 0 elsewhere.
     var holes_band = 0.0;
-    @if(VERTEX_UVS_A) if surface.holes.x >= 0.0 && surface.holes.x < 255.0 {
+    @if(VERTEX_UVS_A && !NVF_LEGACY_PLAIN_SURFACE) if surface.holes.x >= 0.0 && surface.holes.x < 255.0 {
         let h = holes_alpha(in.instance_index, in.uv) * 255.0;
         let cut_out = (surface.holes.z > 0.5);
         if select((h >= surface.holes.x), (h < surface.holes.x), cut_out) {
@@ -1358,18 +1358,19 @@ fn nif_fragment(
     // shapes; abs() also covers single-sided ones seen edge-on.
     // Falloff::NONE is exactly constant opacity. Skip angle math only for this
     // canonical value; retain the full formula for every authored falloff.
-    @if(NVF_LEGACY_FAST_FALLOFF) var angle_falloff = 1.0;
-    @if(NVF_LEGACY_FAST_FALLOFF) if any(surface.falloff != vec4<f32>(1.0, 0.0, 1.0, 1.0)) {
+    @if(NVF_LEGACY_PLAIN_SURFACE) let angle_falloff = 1.0;
+    @if(!NVF_LEGACY_PLAIN_SURFACE && NVF_LEGACY_FAST_FALLOFF) var angle_falloff = 1.0;
+    @if(!NVF_LEGACY_PLAIN_SURFACE && NVF_LEGACY_FAST_FALLOFF) if any(surface.falloff != vec4<f32>(1.0, 0.0, 1.0, 1.0)) {
         angle_falloff = falloff_opacity(abs(dot(normalize(pbr_input.world_normal), pbr_input.V)), surface.falloff);
     }
-    @if(!NVF_LEGACY_FAST_FALLOFF) let angle_falloff = falloff_opacity(abs(dot(normalize(pbr_input.world_normal), pbr_input.V)), surface.falloff);
+    @if(!NVF_LEGACY_PLAIN_SURFACE && !NVF_LEGACY_FAST_FALLOFF) let angle_falloff = falloff_opacity(abs(dot(normalize(pbr_input.world_normal), pbr_input.V)), surface.falloff);
     @if(PREPASS_PIPELINE) let falloff = angle_falloff;
     // LR-001: authored angle opacity is independent of the two artificial fades.
     // The Legacy specialization does not call soft_fade at all.
-    @if(!PREPASS_PIPELINE && NVF_LEGACY_NO_FADE) let falloff = angle_falloff;
-    @if(!PREPASS_PIPELINE && !NVF_LEGACY_NO_FADE) let falloff = angle_falloff * soft_fade(in.position, pbr_input.world_position.xyz, surface.soft.x);
+    @if(!PREPASS_PIPELINE && (NVF_LEGACY_NO_FADE || NVF_LEGACY_PLAIN_SURFACE)) let falloff = angle_falloff;
+    @if(!PREPASS_PIPELINE && !NVF_LEGACY_NO_FADE && !NVF_LEGACY_PLAIN_SURFACE) let falloff = angle_falloff * soft_fade(in.position, pbr_input.world_position.xyz, surface.soft.x);
     pbr_input.material.base_color.a *= falloff;
-    if pbr_input.material.base_color.a < surface.alpha_cut {
+    @if(!NVF_LEGACY_PLAIN_SURFACE) if pbr_input.material.base_color.a < surface.alpha_cut {
         discard;
     }
     // Alpha-tested shape in a multisampled view (nif_material.rs `soft_edges`): the share
@@ -1644,7 +1645,7 @@ fn nif_fragment(
         @if(!NVF_LEGACY_WORLD_LIT) out.color = unlit_surface_colour(pbr_input.material.base_color, pbr_input.material.emissive.rgb, pbr_input.material.flags, surface.emissive_rule.y);
     }
     @if(!PREPASS_PIPELINE && NVF_LEGACY_STATIC_UNLIT) out.color = unlit_surface_colour(pbr_input.material.base_color, pbr_input.material.emissive.rgb, pbr_input.material.flags, surface.emissive_rule.y);
-    @if(!PREPASS_PIPELINE) out.color = vec4(mix(out.color.rgb, surface.holes_edge.rgb, holes_band), out.color.a);
+    @if(!PREPASS_PIPELINE && !NVF_LEGACY_PLAIN_SURFACE) out.color = vec4(mix(out.color.rgb, surface.holes_edge.rgb, holes_band), out.color.a);
     // Physical lighting: a blended unlit colour is scaled before the fog and tonemapping
     // (the original-look order scales it after them, below).
     @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && NVF_PHYSICAL_PBR) let blend_mode = pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
@@ -1694,7 +1695,10 @@ fn nif_fragment(
                 @else out.color = vec4(pow(max(fogged, vec3(0.0)), vec3(1.0 / 2.2)) * saturate(add_a), 0.0);
             }
         }
-        @elif(NVF_LEGACY_STATIC_UNLIT && !ADD_LINEAR) {
+        // The exact Add candidate also reaches the cold/reference path.
+        // Keep both evaluations across a nonlinear tone map, or just C*T
+        // when there is no tone map between fog and subtraction.
+        @elif((NVF_LEGACY_STATIC_UNLIT || NVF_LEGACY_WORLD_LIT) && !ADD_LINEAR) {
             let source = out.color.rgb;
             out.color = vec4(0.0);
             if saturate(add_a) > 0.0 && any(source != vec3(0.0)) {
