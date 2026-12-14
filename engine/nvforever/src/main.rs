@@ -2608,8 +2608,8 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .add_systems(Startup, move || cpu_placed.report())
     .add_plugins(start_times::StartTimesPlugin);
     if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
-        && !std::env::var("NVF_LEGACY_DEPTH").is_ok_and(|v| matches!(v.as_str(), "early" | "e021" | "e022"))
     {
+        info!("Legacy depth policy {:?}", bevy::pbr::NvfDepthPolicy::current());
         app.add_systems(Last, legacy_world_depth);
     }
     // Android keeps local crash logs but exposes neither player-report collection nor its form.
@@ -3326,8 +3326,8 @@ fn vertical_fov(setting_deg: f32) -> f32 {
     nvf_play::free_cam::vertical_fov(setting_deg)
 }
 
-// Interiors keep E021's early rejection of covered room geometry. Request a
-// single pass outdoors, where a second traversal of foliage dominated Depth.
+// Tag the gameplay view even with early depth. Only the explicit E023
+// control can defer its prepass, subject to all the live reader checks.
 // Run after travel and live graphics settings, before extraction. A concrete
 // role in both directions avoids relying on removal of an extracted component.
 fn legacy_world_depth(

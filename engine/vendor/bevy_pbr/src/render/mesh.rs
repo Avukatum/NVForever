@@ -375,6 +375,22 @@ fn nvf_late_depth_compatible(key: MeshPipelineKey) -> bool {
         )
 }
 
+fn nvf_defer_depth(
+    role: Option<&bevy_core_pipeline::prepass::NvfLegacyView>,
+    policy: crate::NvfDepthPolicy,
+    key: MeshPipelineKey,
+    full_view: bool,
+    guarded: bool,
+) -> bool {
+    use bevy_core_pipeline::prepass::NvfLegacyView;
+    let requested = match role {
+        Some(NvfLegacyView::World { exterior: true }) => policy.late_exterior,
+        Some(NvfLegacyView::LateReflection) => policy.late_reflection,
+        _ => false,
+    };
+    requested && full_view && !guarded && nvf_late_depth_compatible(key)
+}
+
 pub fn check_views_need_specialization(
     mut commands: Commands,
     mut view_key_cache: ResMut<ViewKeyCache>,
@@ -592,10 +608,11 @@ pub fn check_views_need_specialization(
         use bevy_core_pipeline::prepass::{NvfLateDepth, NvfLegacyView};
         let (ambient, layers, role) = overrides.get(view_entity).unwrap_or_default();
         let (was_late, occlusion, history, scaled) = depth_guards.get(view_entity).unwrap_or_default();
-        let late = matches!(role, Some(NvfLegacyView::World { exterior: true } | NvfLegacyView::LateReflection))
-            && !occlusion && !history && !scaled
-            && camera.is_some_and(|c| c.viewport.is_none() && c.physical_target_size.is_some())
-            && nvf_late_depth_compatible(view_key);
+        let late = crate::nvf_renderer() == crate::NvfRenderer::Legacy && nvf_defer_depth(
+            role, crate::NvfDepthPolicy::current(), view_key,
+            camera.is_some_and(|c| c.viewport.is_none() && c.physical_target_size.is_some()),
+            occlusion || history || scaled,
+        );
         if late {
             view_key |= MeshPipelineKey::NVF_LEGACY_LATE_DEPTH;
         }
@@ -5098,6 +5115,23 @@ mod tests {
             K::NVF_RTGI_VOLUME, K::SCREEN_SPACE_REFLECTIONS, K::OIT_ENABLED, K::ATMOSPHERE,
         ] {
             assert!(!super::nvf_late_depth_compatible(base | early), "{early:?}");
+        }
+    }
+
+    #[test]
+    fn legacy_depth_rechecks_each_view_after_travel() {
+        use bevy_core_pipeline::prepass::NvfLegacyView::*;
+        let key = MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::VIEW_PROJECTION_PERSPECTIVE;
+        let outside = World { exterior: true };
+        let room = World { exterior: false };
+        for name in [None, Some("e022"), Some("e023"), Some("early"), Some("e021")] {
+            let policy = crate::NvfDepthPolicy::from_name(name);
+            let late = |role| super::nvf_defer_depth(Some(role), policy, key, true, false);
+            assert_eq!([&room, &outside, &room].map(late), [false, name == Some("e023"), false]);
+            assert_eq!(late(&LateReflection), policy.late_reflection);
+            assert!(!late(&Vigor) && !late(&Lockpick));
+            assert!(!super::nvf_defer_depth(Some(&outside), policy, key, false, false));
+            assert!(!super::nvf_defer_depth(Some(&outside), policy, key, true, true));
         }
     }
 

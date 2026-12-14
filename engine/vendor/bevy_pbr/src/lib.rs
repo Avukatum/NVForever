@@ -71,6 +71,8 @@ pub use material::*;
 pub use medium::*;
 pub use mesh_material::*;
 pub use parallax::*;
+mod legacy_depth;
+pub use legacy_depth::NvfDepthPolicy;
 pub use pbr_material::*;
 pub use prepass::*;
 pub use render::*;

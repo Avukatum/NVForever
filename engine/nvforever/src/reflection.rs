@@ -180,7 +180,7 @@ fn setup_reflection(mut commands: Commands, mut images: ResMut<Assets<Image>>, w
         RenderLayers::from_layers(&[0, crate::sky::BODY_LAYER, crate::volumetric_clouds::FLAT_CLOUD_LAYER, MIRROR_CLOUD_LAYER]),
     ));
     if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
-        && !std::env::var("NVF_LEGACY_DEPTH").is_ok_and(|v| v == "e021" || v == "early")
+        && bevy::pbr::NvfDepthPolicy::current().late_reflection
     {
         camera.insert(bevy::core_pipeline::prepass::NvfLegacyView::LateReflection);
     }

@@ -1355,7 +1355,7 @@ impl From<&StandardMaterial> for StandardMaterialKey {
         // Only exact alpha modes qualify. Premultiplied glass, water and
         // arbitrary linear additive effects are not equivalent to straight alpha.
         if nvf_renderer() == NvfRenderer::Legacy && matches!(material.alpha_mode, AlphaMode::Mask(_))
-            && !std::env::var("NVF_LEGACY_DEPTH").is_ok_and(|v| v == "e021")
+            && NvfDepthPolicy::current().mask_specialization
         {
             key.insert(StandardMaterialKey::NVF_LEGACY_MASK);
         }
