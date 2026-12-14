@@ -115,3 +115,5 @@ P0 критический блокер; P1 обязательная функци
 
 
 [2026-12-14 E022 hardware] PARTIAL PASS; suspected performance regression vs E021, mirror exact prewarm ready 7/7 main and 3/3 depth, creator retained; exterior 6–14 FPS, GPU 75–144ms, mask depth up to 36.73ms. See [E022](experiments/E022.md). Next E023: isolate regression, preserve prewarm gains, audit LR-001–006 and PERF-004/009; PLAY-002/003 remain open, PERF-008 retained. No dispatch or source changes.
+
+[2026-12-14, поручение владельца] [E023](experiments/E023.md) IN_PROGRESS. PERF-004, LR-001–006 — локализовать регресс E022 относительно E021 и сократить повторную работу глубины и освещения при сохранении исходной картинки, включая прозрачность. PERF-009 — сохранить подготовку E022 и проверить стоимость после загрузки. Критерий на P5200 — вернуть как минимум уровень E021 в сопоставимых сценах без ухудшения переходов и качества. Этап A завершается локальной фиксацией, этап B начинается по команде владельца. PERF-008, PLAY-002/003 и визуальная приёмка остаются открыты.
