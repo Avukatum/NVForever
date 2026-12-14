@@ -15,7 +15,7 @@ use bevy_render::{
     render_phase::{DrawFunctions, SortedRenderPhase},
     render_resource::*,
     renderer::{RenderAdapter, RenderContext},
-    view::{ViewDepthStencilTexture, ViewTarget},
+    view::{ExtractedView, ViewDepthStencilTexture, ViewTarget},
 };
 use bevy_shader::ShaderDefVal;
 use std::{
@@ -390,6 +390,21 @@ pub(super) fn render(
     let encode_bind = &display.encode.as_ref().unwrap().1;
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
+    // PERF-008: compact rendering bypasses the regular phase's detailed
+    // windows. Sample actual sorted draws under the existing timer budget.
+    static DETAIL: OnceLock<bool> = OnceLock::new();
+    let detail = diagnostics.is_some()
+        && *DETAIL.get_or_init(|| {
+            std::env::var("NVF_LEGACY_GPU_PASSES").is_ok_and(|v| v == "1")
+                && std::env::var("NVF_LEGACY_TRANSPARENT_DETAIL").is_ok_and(|v| v == "1")
+                && !std::env::var("NVF_PLAY_TEST_PROFILE_STATS").is_ok_and(|v| v.trim() == "1")
+        })
+        && world.resource::<bevy_render::renderer::RenderDevice>().features()
+            .contains(WgpuFeatures::TIMESTAMP_QUERY_INSIDE_PASSES);
+    let sampled_view = if detail {
+        world.get::<ExtractedView>(view).map(|v| v.retained_view_entity.main_entity.id())
+    } else { None };
+    let picks = if sampled_view.is_some() { plan::sampled_batches(frame, draws.len()) } else { 0..0 };
     let total = diagnostics.time_span(ctx.command_encoder(), "main_transparent_pass_3d");
     let draw_functions = world.resource::<DrawFunctions<Transparent3d>>();
     let mut draw_functions = draw_functions.write();
@@ -407,7 +422,7 @@ pub(super) fn render(
                 .count();
         let hardware = mode != Mode::Linear;
         let (enc_label, dec_label) = if diagnostics_on() {
-            counts.timing(pair, frame).unzip()
+            counts.timing(pair, frame, detail).unzip()
         } else {
             (None, None)
         };
@@ -491,7 +506,7 @@ pub(super) fn render(
                 pass.draw(0..3, 0..1);
                 span.end(&mut pass);
             }
-            for &(index, _, id) in &draws[start..end] {
+            for (offset, &(index, actual_mode, id)) in draws[start..end].iter().enumerate() {
                 let (_, item) = phase.items.get_index(index).unwrap();
                 let selected = Transparent3d {
                     sorting_info: item.sorting_info,
@@ -503,6 +518,20 @@ pub(super) fn render(
                     extra_index: item.extra_index.clone(),
                     indexed: item.indexed,
                 };
+                let sample = if let Some(camera) = sampled_view.filter(|_| picks.contains(&(start + offset))) {
+                    let descriptor = cache.try_get_render_pipeline_descriptor(id);
+                    let family = match descriptor.and_then(|d| d.fragment.as_ref()) {
+                        Some(f) if has(f, "NVF_LEGACY_WORLD_LIT") => "lit",
+                        Some(f) if has(f, "NVF_LEGACY_STATIC_UNLIT") => "unlit",
+                        Some(f) if has(f, "BLEND_MULTIPLY") => "multiply",
+                        _ => "other",
+                    };
+                    let write = descriptor.and_then(|d| d.depth_stencil.as_ref()).and_then(|d| d.depth_write_enabled);
+                    Some(diagnostics.time_span(&mut pass, format!(
+                        "legacy-batch calls=1 instances={} main_bits={} view_bits={} mode={actual_mode:?} family={family} depth_write={write:?} pipeline={id:?}",
+                        item.batch_range.len(), item.entity.1.id().to_bits(), camera.to_bits(),
+                    )))
+                } else { None };
                 if let Err(err) = draw_functions
                     .get_mut(item.draw_function)
                     .unwrap()
@@ -510,6 +539,7 @@ pub(super) fn render(
                 {
                     bevy_log::error!("Legacy display transparent draw: {err:?}");
                 }
+                if let Some(sample) = sample { sample.end(&mut pass); }
             }
         }
         if !compact && hardware {

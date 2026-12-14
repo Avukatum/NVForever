@@ -109,9 +109,10 @@ pub fn main_opaque_pass_3d(
 
     if let (Some(c), Some(frame)) = (render_pass.finish_legacy_coverage(), coverage_frame) {
         bevy_log::info!(
-            "LR-005 opaque/cutout commands frame={frame} view={view_entity:?} lit={} reference={} (settings={} base={} view={} surface_or_shader={} unknown={}) other={} indirect_max_draws={} geometry[terrain,grass,leaves,bark,billboards]={:?}",
+            "LR-005 opaque/cutout commands frame={frame} view={view_entity:?} lit={} reference={} (settings={} base={} view={} surface_or_shader={} unknown={}) other={} indirect_max_draws={} geometry[terrain,grass,leaves,bark,billboards]={:?} late_depth={}",
             c.lit_commands, c.reference_commands(), c.settings, c.base_material, c.view,
             c.surface_or_shader, c.unknown, c.other_commands, c.indirect_max_draws, c.land,
+            world.get::<NvfLateDepth>(view_entity).is_some(),
         );
     }
     if let (Some(skybox_pipeline), Some(SkyboxBindGroup(skybox_bind_group))) =

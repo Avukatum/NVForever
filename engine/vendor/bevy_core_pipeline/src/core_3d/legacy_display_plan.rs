@@ -65,15 +65,24 @@ impl Counts {
     }
 
     // PERF-008. Rotate over long phases without claiming a complete timing.
-    pub(super) fn timing(&self, pair: usize, frame: usize) -> Option<(&'static str, &'static str)> {
-        if self.pairs <= TIMED_PAIRS {
+    pub(super) fn timing(&self, pair: usize, frame: usize, detail: bool) -> Option<(&'static str, &'static str)> {
+        // Reserve one pair of spans for two real batches on the detail path.
+        let budget = TIMED_PAIRS - usize::from(detail);
+        if self.pairs <= budget {
             Some(("legacy_display_encode", "legacy_display_decode"))
         } else {
-            let start = frame.wrapping_mul(TIMED_PAIRS) % self.pairs;
-            ((pair + self.pairs - start) % self.pairs < TIMED_PAIRS)
+            let start = frame.wrapping_mul(budget) % self.pairs;
+            ((pair + self.pairs - start) % self.pairs < budget)
                 .then_some(("legacy_partial_encode", "legacy_partial_decode"))
         }
     }
+}
+
+// PERF-008. Select whole batches after the regular batch jumps. Never
+// change the order, split instanced draws or count a batch twice.
+pub(super) fn sampled_batches(frame: usize, len: usize) -> std::ops::Range<usize> {
+    let start = frame.wrapping_mul(2) % len.max(1);
+    start..(start + 2).min(len)
 }
 
 /// Follow SortedRenderPhase::render_range. No copies of empty items or the
@@ -144,6 +153,22 @@ mod tests {
     }
 
     #[test]
+    fn batch_samples_share_the_budget_and_rotate_through_odd_and_even_lengths() {
+        for len in [0, 1, 2, 7, 8, 9, 203, 242] {
+            let stats = Counts { pairs: len, ..Counts::default() };
+            let mut seen = vec![false; len];
+            for frame in 0..=len / 2 {
+                let picks = super::sampled_batches(frame, len);
+                let timed = (0..len).filter_map(|pair| stats.timing(pair, frame, true)).collect::<Vec<_>>();
+                assert!(2 * timed.len() + picks.len() <= 2 * TIMED_PAIRS);
+                assert!(timed.iter().all(|(label, _)| label.contains("partial") == (len >= TIMED_PAIRS)));
+                for pick in picks { seen[pick] = true; }
+            }
+            assert!(seen.iter().all(|&v| v));
+        }
+    }
+
+    #[test]
     fn timed_windows_never_extrapolate_or_exceed_the_budget() {
         let mut stats = Counts::default();
         stats.pairs = 31;
@@ -151,7 +176,7 @@ mod tests {
         for frame in 0..4 {
             let mut timed = 0;
             for (p, hit) in seen.iter_mut().enumerate() {
-                if let Some(labels) = stats.timing(p, frame) {
+                if let Some(labels) = stats.timing(p, frame, false) {
                     assert!(labels.0.contains("partial") && labels.1.contains("partial"));
                     *hit = true;
                     timed += 1;

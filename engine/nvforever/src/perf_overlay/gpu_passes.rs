@@ -115,7 +115,11 @@ impl PassWindow {
             {
                 *transparent_sum.get_or_insert(0.0) += ms;
             }
-            let group = if name.starts_with("main_transparent_pass_3d/legacy-run ") {
+            // The compact path samples individual batches. They can identify
+            // hot entities but never constitute a partition of the parent.
+            let group = if name.starts_with("main_transparent_pass_3d/legacy-run ")
+                || name.starts_with("main_transparent_pass_3d/legacy-batch ")
+            {
                 &mut self.transparent_runs
             } else if name.starts_with("main_transparent_pass_3d/legacy-coarse ") {
                 &mut self.transparent_coarse
@@ -248,6 +252,21 @@ mod tests {
     const PARENT: &str = "render/main_transparent_pass_3d/elapsed_gpu";
     const ENCODE: &str = "render/main_transparent_pass_3d/legacy_display_encode/elapsed_gpu";
     const DECODE: &str = "render/main_transparent_pass_3d/legacy_display_decode/elapsed_gpu";
+
+    #[test]
+    fn compact_samples_can_identify_a_single_draw_but_never_fill_partition_or_conversion() {
+        let mut w = PassWindow::default();
+        w.note_frame(80.0, [
+            (PARENT, 34.0),
+            ("render/main_transparent_pass_3d/legacy-batch calls=1 instances=1 main_bits=17 view_bits=42 mode=Add family=unlit/elapsed_gpu", 7.0),
+            ("render/main_transparent_pass_3d/legacy-batch calls=1 instances=3 main_bits=18 view_bits=42 mode=Linear family=other/elapsed_gpu", 10.0),
+        ]);
+        assert_eq!(w.hot_entities(), [(17, 42, 7.0, 1)]);
+        assert_eq!(w.root_sum.mean(), Some(34.0));
+        assert_eq!(w.transparent_partition.mean(), None);
+        assert_eq!(w.conversion_total.mean(), None);
+        assert_eq!(w.transparent_coverage(), "unavailable");
+    }
 
     #[test]
     fn depth_detail_is_partial_and_never_part_of_the_root_sum() {
