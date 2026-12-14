@@ -148,6 +148,9 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
         }
     }
     compact_display_variants();
+    // The Legacy package workflow runs this test by exact name.
+    e024_grass_single_sample_mask_matches_depth_in_both_lighting_paths();
+    e024_separate_land_preserves_interfaces_and_uses_the_shipped_lights_layout();
     // LR-005: exercise the actual opaque fragment and production display-lighting hook
     // in the existing workflow test, including the unchanged Modern path.
     fn continues(block: &naga::Block) -> usize {
@@ -528,7 +531,6 @@ fn compact_display_variants() {
     }
 }
 
-#[test]
 fn e024_grass_single_sample_mask_matches_depth_in_both_lighting_paths() {
     let mut compiler = Compiler::with_legacy_display_lighting();
     for classic in [false, true] {
@@ -564,7 +566,6 @@ fn e024_grass_single_sample_mask_matches_depth_in_both_lighting_paths() {
     assert!(mismatches > 0);
 }
 
-#[test]
 fn e024_separate_land_preserves_interfaces_and_uses_the_shipped_lights_layout() {
     use naga::{AddressSpace, ShaderStage, TypeInner, back::spv};
     let mut compiler = Compiler::with_legacy_display_lighting();
@@ -622,8 +623,16 @@ fn e024_separate_land_preserves_interfaces_and_uses_the_shipped_lights_layout() 
                     assert!(lights || stage == ShaderStage::Vertex);
                     let limits = [12, if storage { 8 } else { 0 }, 16, 16];
                     assert!(resources.iter().zip(limits).all(|(&n, max)| n <= max), "{stage:?} {resources:?}");
-                    spv::write_vec(m, &compiled.info, &spv::Options::default(),
+                    let words = spv::write_vec(m, &compiled.info, &spv::Options::default(),
                         Some(&spv::PipelineOptions { shader_stage: stage, entry_point: entry.name.clone() })).unwrap();
+                    if std::env::var_os("NVF_LEGACY_GLSLANG").is_some() {
+                        use std::{io::Write, process::{Command, Stdio}};
+                        let mut check = Command::new("spirv-val").arg("-").stdin(Stdio::piped())
+                            .spawn().expect("spirv-tools with glslang-tools");
+                        let bytes: Vec<_> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+                        check.stdin.take().unwrap().write_all(&bytes).unwrap();
+                        assert!(check.wait().unwrap().success(), "{stage:?} {defs:?}");
+                    }
                 }
                 #[cfg(feature = "legacy-gl-depth")]
                 if gl { e020_glsl(&shader, "fragment", "separate-land"); }
