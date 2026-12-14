@@ -2350,6 +2350,22 @@ mod tests {
     }
 
     #[test]
+    fn exterior_masks_retest_alpha_and_write_reverse_z_on_the_only_draw() {
+        let mask = MeshPipelineKey::MAY_DISCARD | MeshPipelineKey::DEPTH_PREPASS;
+        for (key, expected) in [(mask, EQUAL_DEPTH), (mask | MeshPipelineKey::NVF_LEGACY_LATE_DEPTH, UPSTREAM_DEPTH)] {
+            let mut draw = main_pipeline(1, None);
+            soft_edges(&mut draw, key);
+            assert_eq!(depth_state(&draw), expected);
+            assert!(!draw.multisample.alpha_to_coverage_enabled);
+            assert!(!draw.fragment.unwrap().shader_defs.contains(&"PREPASS_COVERAGE".into()));
+            let mut grass = main_pipeline(1, None);
+            assert!(!grass_edges(&mut grass, key));
+            depth_equal(&mut grass, key);
+            assert_eq!(depth_state(&grass), expected);
+        }
+    }
+
+    #[test]
     fn soft_edges_are_written_by_the_prepass_in_a_multisampled_view_with_a_depth_only_prepass() {
         let key = MeshPipelineKey::MAY_DISCARD | MeshPipelineKey::DEPTH_PREPASS;
         let has = |d: &RenderPipelineDescriptor, def: &'static str| d.fragment.as_ref().is_some_and(|f| f.shader_defs.contains(&def.into()));

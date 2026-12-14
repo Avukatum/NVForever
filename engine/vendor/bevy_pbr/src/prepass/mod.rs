@@ -169,7 +169,9 @@ impl Plugin for PrepassPlugin {
             .add_systems(
                 Render,
                 (
-                    check_prepass_views_need_specialization.in_set(PrepareAssets),
+                    check_prepass_views_need_specialization
+                        .in_set(PrepareAssets)
+                        .after(crate::check_views_need_specialization),
                     specialize_prepass_material_meshes
                         .in_set(RenderSystems::PrepareMeshes)
                         .after(prepare_assets::<RenderMesh>)
@@ -965,11 +967,11 @@ pub fn check_prepass_views_need_specialization(
         Option<&DepthPrepass>,
         Option<&NormalPrepass>,
         Option<&MotionVectorPrepass>,
-        Option<&bevy_core_pipeline::prepass::NvfLegacyView>,
+        Has<NvfLateDepth>,
     )>,
 ) {
-    for (view, msaa, depth_prepass, normal_prepass, motion_vector_prepass, role) in views.iter_mut() {
-        if role == Some(&bevy_core_pipeline::prepass::NvfLegacyView::LateReflection) {
+    for (view, msaa, depth_prepass, normal_prepass, motion_vector_prepass, late) in views.iter_mut() {
+        if late {
             view_key_cache.remove(&view.retained_view_entity);
             continue;
         }
@@ -1323,13 +1325,13 @@ pub fn queue_prepass_material_meshes(
     mut alpha_mask_prepass_render_phases: ResMut<ViewBinnedRenderPhases<AlphaMask3dPrepass>>,
     mut opaque_deferred_render_phases: ResMut<ViewBinnedRenderPhases<Opaque3dDeferred>>,
     mut alpha_mask_deferred_render_phases: ResMut<ViewBinnedRenderPhases<AlphaMask3dDeferred>>,
-    views: Query<(&ExtractedView, &RenderVisibleEntities)>,
+    views: Query<(&ExtractedView, &RenderVisibleEntities, Has<NvfLateDepth>)>,
     specialized_material_pipeline_cache: Res<SpecializedPrepassMaterialPipelineCache>,
     mut pending_prepass_mesh_material_queues: ResMut<PendingPrepassMeshMaterialQueues>,
     dirty_specializations: Res<DirtySpecializations>,
     mut mesh_instances_queued_this_iteration_scratch_space: Local<MainEntityHashSet>,
 ) {
-    for (extracted_view, visible_entities) in &views {
+    for (extracted_view, visible_entities, late) in &views {
         let (
             mut opaque_phase,
             mut alpha_mask_phase,
@@ -1341,6 +1343,19 @@ pub fn queue_prepass_material_meshes(
             opaque_deferred_render_phases.get_mut(&extracted_view.retained_view_entity),
             alpha_mask_deferred_render_phases.get_mut(&extracted_view.retained_view_entity),
         );
+
+        // Bins survive prepare_for_new_frame. Drain the old indoor bins
+        // once, before batching, so they cannot reappear on return travel.
+        // Specialization already expired the late view's cache and retries.
+        if late {
+            if let Some(phase) = opaque_phase.as_mut().filter(|p| p.nvf_binned_len() != 0) {
+                phase.nvf_retain_binned(|_, _| false);
+            }
+            if let Some(phase) = alpha_mask_phase.as_mut().filter(|p| p.nvf_binned_len() != 0) {
+                phase.nvf_retain_binned(|_, _| false);
+            }
+            continue;
+        }
 
         let Some(view_specialized_material_pipeline_cache) =
             specialized_material_pipeline_cache.get(&extracted_view.retained_view_entity)

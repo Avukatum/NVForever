@@ -129,8 +129,10 @@ pub fn main_opaque_pass_3d(
 
     pass_span.end(&mut render_pass);
     drop(render_pass);
-    use crate::prepass::{NvfLegacyView, ViewPrepassTextures};
-    if world.get::<NvfLegacyView>(view_entity) == Some(&NvfLegacyView::LateReflection)
+    // Both opaque and alpha-tested draws have stored reverse-Z. Decals,
+    // water, transmission and transparent soft intersections run later.
+    use crate::prepass::{NvfLateDepth, ViewPrepassTextures};
+    if world.get::<NvfLateDepth>(view_entity).is_some()
         && let Some(textures) = world.get::<ViewPrepassTextures>(view_entity)
         && let Some(readable) = &textures.depth
     {

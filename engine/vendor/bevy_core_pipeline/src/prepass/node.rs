@@ -153,7 +153,7 @@ fn run_prepass_system(
     ctx: &mut RenderContext,
     label: &'static str,
 ) {
-    if world.get::<super::NvfLegacyView>(view_entity) == Some(&super::NvfLegacyView::LateReflection) {
+    if world.get::<super::NvfLateDepth>(view_entity).is_some() {
         return;
     }
     let (Some(opaque_prepass_phase), Some(alpha_mask_prepass_phase)) = (

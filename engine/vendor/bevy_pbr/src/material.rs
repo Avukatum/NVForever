@@ -1367,8 +1367,14 @@ use nvf_prewarm::{nvf_prewarm_materials, NvfWarmState};
 // for the main pass are not valid keys for the prepass or vice versa.
 fn main_material_key(view: MeshPipelineKey, mesh: &RenderMesh, props: &MaterialProperties) -> MeshPipelineKey {
     let bits: MeshPipelineKey = props.mesh_pipeline_key_bits.downcast();
-    view | MeshPipelineKey::from_bits_retain(mesh.key_bits.bits()) | bits
-        | alpha_mode_pipeline_key(props.alpha_mode, &Msaa::from_samples(view.msaa_samples()))
+    let mut key = view | MeshPipelineKey::from_bits_retain(mesh.key_bits.bits()) | bits
+        | alpha_mode_pipeline_key(props.alpha_mode, &Msaa::from_samples(view.msaa_samples()));
+    // Blended materials never use Equal or prepass coverage. Reuse their
+    // pipeline across travel, including real and speculative display variants.
+    if matches!(props.alpha_mode, AlphaMode::Blend | AlphaMode::Premultiplied | AlphaMode::Add | AlphaMode::Multiply) {
+        key.remove(MeshPipelineKey::NVF_LEGACY_LATE_DEPTH);
+    }
+    key
 }
 
 pub(crate) struct SpecializationWorkItem {

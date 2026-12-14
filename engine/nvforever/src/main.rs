@@ -2607,6 +2607,11 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .add_systems(Startup, (crash::report_start, report_archives))
     .add_systems(Startup, move || cpu_placed.report())
     .add_plugins(start_times::StartTimesPlugin);
+    if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
+        && !std::env::var("NVF_LEGACY_DEPTH").is_ok_and(|v| matches!(v.as_str(), "early" | "e021" | "e022"))
+    {
+        app.add_systems(Last, legacy_world_depth);
+    }
     // Android keeps local crash logs but exposes neither player-report collection nor its form.
     if !cfg!(target_os = "android") {
         app.add_plugins(reports::ReportsPlugin { plugins: args.plugins.clone(), data: args.data().to_path_buf(), mo2: fnv_install::mo2::usvfs_loaded(), mo2_folders: report_mo2_folders(&args), handoff: args.handoff.is_some(), start_kind: if args.load.is_some() { "save_load" } else { "new_game" } });
@@ -3319,6 +3324,27 @@ struct StartPose {
 /// on four reference frames, docs/spec-notes/camera.md].
 fn vertical_fov(setting_deg: f32) -> f32 {
     nvf_play::free_cam::vertical_fov(setting_deg)
+}
+
+// Interiors keep E021's early rejection of covered room geometry. Request a
+// single pass outdoors, where a second traversal of foliage dominated Depth.
+// Run after travel and live graphics settings, before extraction. A concrete
+// role in both directions avoids relying on removal of an extracted component.
+fn legacy_world_depth(
+    mut commands: Commands,
+    streamer: Res<Streamer>,
+    graphics: Res<graphics::Graphics>,
+    cameras: Query<(Entity, Option<&bevy::core_pipeline::prepass::NvfLegacyView>), fly::WorldCamera>,
+) {
+    use bevy::core_pipeline::prepass::NvfLegacyView;
+    let Ok((camera, current)) = cameras.single() else { return };
+    let exterior = streamer.interior.is_none() && !graphics.ambient_occlusion
+        && !graphics.fine_shadows && !graphics.subsurface_scattering
+        && graphics.upscaler == upscaler::UpscalerChoice::Off;
+    let next = NvfLegacyView::World { exterior };
+    if current != Some(&next) {
+        commands.entity(camera).insert(next);
+    }
 }
 
 fn setup(mut commands: Commands, start: Res<StartPose>) {

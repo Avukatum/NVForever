@@ -358,7 +358,25 @@ fn mark_all_meshes_for_reextraction(
 #[derive(Resource, Deref, DerefMut, Default, Debug, Clone)]
 pub struct ViewKeyCache(HashMap<RetainedViewEntity, MeshPipelineKey>);
 
+// Only the audited single-sample views may defer the readable copy.
+// The normal, motion and deferred outputs and all pre-opaque readers
+// still need the regular prepass, even on an exterior camera.
+fn nvf_late_depth_compatible(key: MeshPipelineKey) -> bool {
+    use MeshPipelineKey as K;
+    key.msaa_samples() == 1
+        && key.contains(K::DEPTH_PREPASS)
+        && key.intersection(K::VIEW_PROJECTION_RESERVED_BITS) == K::VIEW_PROJECTION_PERSPECTIVE
+        && !key.intersects(
+            K::NORMAL_PREPASS | K::MOTION_VECTOR_PREPASS | K::DEFERRED_PREPASS
+                | K::TEMPORAL_JITTER | K::SCREEN_SPACE_AMBIENT_OCCLUSION
+                | K::CONTACT_SHADOWS | K::NVF_AMBIENT_OCCLUSION | K::NVF_SKIN_ALBEDO
+                | K::NVF_RTGI_VOLUME | K::SCREEN_SPACE_REFLECTIONS | K::OIT_ENABLED
+                | K::ATMOSPHERE,
+        )
+}
+
 pub fn check_views_need_specialization(
+    mut commands: Commands,
     mut view_key_cache: ResMut<ViewKeyCache>,
     mut dirty_specializations: ResMut<DirtySpecializations>,
     mut views: Query<(
@@ -403,13 +421,19 @@ pub fn check_views_need_specialization(
         Option<Res<bevy_light::GlobalAmbientLight>>,
         Query<&RenderLayers, With<ExtractedRectLight>>,
         Query<(Option<&bevy_light::AmbientLight>, Option<&RenderLayers>, Option<&bevy_core_pipeline::prepass::NvfLegacyView>)>,
+        Query<(
+            Has<bevy_core_pipeline::prepass::NvfLateDepth>,
+            Has<bevy_render::occlusion_culling::OcclusionCulling>,
+            Has<bevy_core_pipeline::prepass::DepthPrepassDoubleBuffer>,
+            Has<bevy_camera::MainPassResolutionOverride>,
+        )>,
     ),
 ) {
     seen_views.clear();
     // Original LIGH range/spot, animated colour, projected textures and finite
     // punctual highlights no longer affect pipeline keys. Rectangular area
     // lights are not an original LIGH type; preserve their reference renderer.
-    let (global_ambient, rectangles, overrides) = legacy_lights;
+    let (global_ambient, rectangles, overrides, depth_guards) = legacy_lights;
     static LEGACY_ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     static LEGACY_TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let legacy_enabled = *LEGACY_ENABLED.get_or_init(|| crate::nvf_renderer() == crate::NvfRenderer::Legacy
@@ -565,10 +589,22 @@ pub fn check_views_need_specialization(
             view_key |= MeshPipelineKey::VIEW_TRANSMISSION_TEXTURE;
             view_key |= transmission.quality.pipeline_key();
         }
-        use bevy_core_pipeline::prepass::NvfLegacyView;
+        use bevy_core_pipeline::prepass::{NvfLateDepth, NvfLegacyView};
         let (ambient, layers, role) = overrides.get(view_entity).unwrap_or_default();
-        if role == Some(&NvfLegacyView::LateReflection) {
+        let (was_late, occlusion, history, scaled) = depth_guards.get(view_entity).unwrap_or_default();
+        let late = matches!(role, Some(NvfLegacyView::World { exterior: true } | NvfLegacyView::LateReflection))
+            && !occlusion && !history && !scaled
+            && camera.is_some_and(|c| c.viewport.is_none() && c.physical_target_size.is_some())
+            && nvf_late_depth_compatible(view_key);
+        if late {
             view_key |= MeshPipelineKey::NVF_LEGACY_LATE_DEPTH;
+        }
+        if was_late != late {
+            if late {
+                commands.entity(view_entity).insert(NvfLateDepth);
+            } else {
+                commands.entity(view_entity).remove::<NvfLateDepth>();
+            }
         }
         let layers = layers.unwrap_or_default();
         let legacy_punctual = legacy_enabled
@@ -5046,6 +5082,24 @@ mod tests {
     use core::sync::atomic::{AtomicU64, Ordering};
 
     use super::{AtomicU64ZeroBitIter, MeshPipelineKey};
+
+    #[test]
+    fn late_depth_requires_a_single_sample_perspective_view_without_early_readers() {
+        use MeshPipelineKey as K;
+        let base = K::DEPTH_PREPASS | K::VIEW_PROJECTION_PERSPECTIVE
+            | K::DISTANCE_FOG | K::VIEW_TRANSMISSION_TEXTURE;
+        assert!(super::nvf_late_depth_compatible(base));
+        assert!(!super::nvf_late_depth_compatible(base - K::DEPTH_PREPASS));
+        assert!(!super::nvf_late_depth_compatible(base - K::VIEW_PROJECTION_PERSPECTIVE));
+        for early in [
+            K::from_msaa_samples(4), K::NORMAL_PREPASS, K::MOTION_VECTOR_PREPASS,
+            K::DEFERRED_PREPASS, K::TEMPORAL_JITTER, K::SCREEN_SPACE_AMBIENT_OCCLUSION,
+            K::CONTACT_SHADOWS, K::NVF_AMBIENT_OCCLUSION, K::NVF_SKIN_ALBEDO,
+            K::NVF_RTGI_VOLUME, K::SCREEN_SPACE_REFLECTIONS, K::OIT_ENABLED, K::ATMOSPHERE,
+        ] {
+            assert!(!super::nvf_late_depth_compatible(base | early), "{early:?}");
+        }
+    }
 
     #[test]
     fn mesh_key_msaa_samples() {
