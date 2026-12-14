@@ -200,10 +200,14 @@ fn fragment(
         let uv = (material.uv_transform * vec3(in.uv, 1.0)).xy;
         base *= base_color_texel(in.instance_index, uv, view.mip_bias);
     }
-    @if(NVF_LEGACY_GRASS) let cutoff = max(material.alpha_cutoff, 0.01);
+    @if(NVF_LEGACY_GRASS) let raw_cutoff = material.alpha_cutoff;
     @if(NVF_LEGACY_GRASS) let alpha = base.a;
     @if(!NVF_LEGACY_GRASS) var pbr_input = pbr_input_from_standard_material(in, is_front);
-    @if(!NVF_LEGACY_GRASS) let cutoff = max(pbr_input.material.alpha_cutoff, 0.01);
+    @if(!NVF_LEGACY_GRASS) let raw_cutoff = pbr_input.material.alpha_cutoff;
+    // Legacy 1x must match Mask in the depth pass, even for an authored zero.
+    // The lower bound protects the coverage division at higher sample counts.
+    @if(NVF_LEGACY_GRASS_MASK) let cutoff = raw_cutoff;
+    @if(!NVF_LEGACY_GRASS_MASK) let cutoff = max(raw_cutoff, 0.01);
     @if(!NVF_LEGACY_GRASS) let alpha = pbr_input.material.base_color.a;
     @if(!PREPASS_PIPELINE && GRASS_COVERAGE) let coverage = saturate(alpha / cutoff);
     @if(!PREPASS_PIPELINE && GRASS_COVERAGE) if coverage < 0.03 {

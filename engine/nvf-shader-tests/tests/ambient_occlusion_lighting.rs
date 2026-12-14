@@ -382,7 +382,7 @@ fn compact_display_variants() {
                 assert!(!has_fn(&shader, "finite_highlight_direction"));
                 assert!(!binds(&shader, 53));
                 for extra in [
-                    &["VISIBILITY_RANGE_DITHER", "NVF_AMBIENT_OCCLUSION"][..],
+                    &["VISIBILITY_RANGE_DITHER", "NVF_AMBIENT_OCCLUSION", "NVF_LEGACY_GRASS_MASK"][..],
                     &["GRASS_COVERAGE", "MULTISAMPLED", "NVF_CANOPY"],
                     &["PREPASS_COVERAGE", "MULTISAMPLED"],
                 ] {
@@ -526,4 +526,40 @@ fn compact_display_variants() {
             }
         }
     }
+}
+
+#[test]
+fn e024_grass_single_sample_mask_matches_depth_in_both_lighting_paths() {
+    let mut compiler = Compiler::with_legacy_display_lighting();
+    for classic in [false, true] {
+        let mut defs = vec!["NVF_LEGACY_GRASS_MASK", "VISIBILITY_RANGE_DITHER", "MAY_DISCARD",
+            "DEPTH_PREPASS", "VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG", "LEGACY_GL_PCF"];
+        if classic {
+            defs.extend(["NVF_LEGACY_WORLD_LIT", "NVF_LEGACY_GRASS", "NVF_LEGACY_NO_SPECULAR"]);
+        }
+        let shader = compiler.compile_view("nvforever/grass.wesl", &defs, false);
+        #[cfg(feature = "legacy-gl-depth")]
+        e020_glsl(&shader, "fragment", "grass-mask");
+        assert!(has_fn(&shader, "visibility_range_dither"));
+        let entry = shader.module.entry_points.iter().find(|e| e.name == "fragment").unwrap();
+        // Inspect the actual lowered cutoff, not just a pair of identical CPU formulae.
+        let cutoff = entry.function.named_expressions.iter()
+            .find(|(_, name)| name.as_str() == "cutoff").expect("grass cutoff").0;
+        assert!(!matches!(entry.function.expressions[*cutoff],
+            naga::Expression::Math { fun: naga::MathFunction::Max, .. }));
+    }
+    // Old clamp could discard a fragment already written by prepass. Grass vertex
+    // alpha after foot unpacking is 1, independently of the packed input.
+    let mut mismatches = 0;
+    for raw in [0.0_f32, 0.5 / 255.0, 0.01, 128.0 / 255.0] {
+        for alpha in [0.0, 1.0 / 255.0, raw, 0.01, 1.0] {
+            for visible in [false, true] {
+                let depth = visible && alpha >= raw;
+                let old = visible && alpha >= raw.max(0.01);
+                mismatches += usize::from(depth && !old);
+                if raw >= 0.01 { assert_eq!(depth, old); }
+            }
+        }
+    }
+    assert!(mismatches > 0);
 }
