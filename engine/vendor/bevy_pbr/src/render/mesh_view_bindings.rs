@@ -782,6 +782,16 @@ pub fn init_mesh_pipeline_view_layouts(
     let visibility_ranges_buffer_binding_type =
         render_device.get_supported_read_only_binding_type(VISIBILITY_RANGES_STORAGE_BUFFER_COUNT);
 
+    if crate::nvf_renderer() == crate::NvfRenderer::Legacy
+        && (std::env::var_os("NVF_LEGACY_COMPARE").is_some()
+            || std::env::var("NVF_LEGACY_GPU_PASSES").is_ok_and(|v| v == "1"))
+    {
+        let limits = render_device.limits();
+        tracing::info!("E024 view backend={:?} lights={clustered_forward_buffer_binding_type:?} limits[ubo,storage,textures,samplers]={:?} max_ubo_bytes={}",
+            render_adapter.get_info().backend, [limits.max_uniform_buffers_per_shader_stage,
+                limits.max_storage_buffers_per_shader_stage, limits.max_sampled_textures_per_shader_stage,
+                limits.max_samplers_per_shader_stage], limits.max_uniform_buffer_binding_size);
+    }
     let res = MeshPipelineViewLayouts {
         params: Arc::new(MeshPipelineViewLayoutParams {
             clustered_forward_buffer_binding_type,

@@ -1176,19 +1176,58 @@ fn separate_land_enabled() -> bool {
         && matches!(std::env::var("NVF_LEGACY_SEPARATE_LAND").as_deref(), Err(std::env::VarError::NotPresent) | Ok("1")))
 }
 
+// Group 0 comes from the actual mesh view. No new layout, slot, storage
+// allocation or texture is permitted for the specialized LAND fragment.
+fn land_bindings_match(d: &RenderPipelineDescriptor, rgb: bool) -> bool {
+    use bevy::render::render_resource::{BindingType, BufferBindingType, ShaderStages};
+    let Some(view) = d.layout.first() else { return false };
+    let buffer = |slot, expected, bytes| view.entries.iter().any(|entry| {
+        entry.binding == slot && entry.count.is_none() && entry.visibility.contains(ShaderStages::FRAGMENT)
+            && matches!(entry.ty, BindingType::Buffer { ty, min_binding_size: Some(size), .. }
+                if ty == expected && size.get() >= bytes)
+    });
+    buffer(1, BufferBindingType::Uniform, bevy::pbr::GpuLights::min_size().get())
+        && (!rgb || buffer(53, BufferBindingType::Storage { read_only: true }, 16))
+}
+
+fn report_land_layout(d: &RenderPipelineDescriptor, layer: bool, selected: bool) {
+    use bevy::render::render_resource::{BindingType, BufferBindingType, ShaderStages};
+    static REPORTED: [std::sync::Once; 4] = [const { std::sync::Once::new() }; 4];
+    REPORTED[usize::from(layer) * 2 + usize::from(selected)].call_once(|| {
+        let counts = |stage| {
+            let mut n = [0u32; 5];
+            for e in d.layout.iter().flat_map(|group| &group.entries).filter(|e| e.visibility.contains(stage)) {
+                if e.count.is_some() { n[4] += 1; continue; }
+                match e.ty {
+                    BindingType::Buffer { ty: BufferBindingType::Uniform, .. } => n[0] += 1,
+                    BindingType::Buffer { .. } => n[1] += 1,
+                    BindingType::Texture { .. } => n[2] += 1,
+                    BindingType::Sampler(_) => n[3] += 1,
+                    _ => {}
+                }
+            }
+            n
+        };
+        info!("E024 LAND specialization (may be prewarm) layer={layer} lit={selected} groups={} [ubo,storage,textures,samplers,array_slots] vertex={:?} fragment={:?} defs={:?}",
+            d.layout.len(), counts(ShaderStages::VERTEX), counts(ShaderStages::FRAGMENT),
+            d.fragment.as_ref().map(|f| &f.shader_defs));
+    });
+}
+
 fn separate_land_eligible(d: &RenderPipelineDescriptor, key: MeshPipelineKey, surface: &NifSurfaceKey) -> bool {
     use bevy::render::render_resource::{BlendState, TextureFormat};
     let Some(f) = &d.fragment else { return false };
     let [Some(target)] = f.targets.as_slice() else { return false };
     let has = |name: &'static str| f.shader_defs.contains(&ShaderDefVal::from(name));
-    if !surface.terrain_layer || !has("TERRAIN_LAYER") || surface.depth_write || surface.soft || surface.hdr
+    if !surface.terrain_layer || !has("TERRAIN_LAYER")
+        || !land_bindings_match(d, has("NVF_LEGACY_CPU_LIGHT_RGB")) || surface.depth_write || surface.soft || surface.hdr
         || surface.legacy_coverage || surface.legacy_alpha_cut || surface.hard_edges
         || d.multisample.count != 1 || d.multisample.alpha_to_coverage_enabled
         || !matches!(target.format, TextureFormat::Bgra8UnormSrgb | TextureFormat::Rgba8UnormSrgb
             | TextureFormat::Bgra8Unorm | TextureFormat::Rgba8Unorm)
         || key.intersects(MeshPipelineKey::NVF_LEGACY_LINEAR_RIG | MeshPipelineKey::NVF_RTGI_VOLUME
             | MeshPipelineKey::MAY_DISCARD | MeshPipelineKey::NVF_LEGACY_LATE_DEPTH)
-        || ["BINDLESS", "SURFACE_BAKE", "NVF_HDR", "OIT_ENABLED", "TERRAIN_ANTI_TILING",
+        || ["BINDLESS", "SURFACE_BAKE", "NVF_HDR", "OIT_ENABLED", "MATERIAL_OIT_ENABLED", "TERRAIN_ANTI_TILING",
             "NVF_LEGACY_HW_ALPHA_ELIGIBLE", "NVF_LEGACY_HW_ADD_ELIGIBLE", "NVF_LEGACY_HW_MULTIPLY_ELIGIBLE",
             "NVF_LEGACY_NO_SPECULAR_CANDIDATE", "STANDARD_MATERIAL_DEPTH_MAP"].into_iter().any(has)
     {
@@ -1244,6 +1283,7 @@ fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: Me
     {
         if report {
             descriptor.label = Some(format!("{} legacy-lit-reference:{reason}", descriptor.label.as_deref().unwrap_or("nif")).into());
+            if surface.terrain_layer { report_land_layout(descriptor, blend == MeshPipelineKey::BLEND_ALPHA, false); }
         }
         return false;
     }
@@ -1258,6 +1298,7 @@ fn specialize_legacy_lit(descriptor: &mut RenderPipelineDescriptor, mesh_key: Me
     if no_specular {
         fragment.shader_defs.push("NVF_LEGACY_NO_SPECULAR".into());
     }
+    if report && land { report_land_layout(descriptor, blend == MeshPipelineKey::BLEND_ALPHA, true); }
     true
 }
 
@@ -2090,6 +2131,13 @@ mod tests {
         for layer in [false, true] {
             let key = view | if layer { MeshPipelineKey::BLEND_ALPHA } else { MeshPipelineKey::BLEND_OPAQUE };
             let mut original = main_pipeline(1, layer.then_some(BlendState::ALPHA_BLENDING));
+            use bevy::render::render_resource::{BindGroupLayoutEntry, BindingType, BufferBindingType, ShaderStages};
+            let entry = |binding, ty, size| BindGroupLayoutEntry {
+                binding, visibility: ShaderStages::FRAGMENT, count: None,
+                ty: BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: std::num::NonZeroU64::new(size) },
+            };
+            original.layout.push(default());
+            original.layout[0].entries.push(entry(1, BufferBindingType::Uniform, 8016));
             let ds = original.depth_stencil.as_mut().unwrap();
             ds.depth_write_enabled = Some(!layer);
             ds.bias.constant = if layer { 6 } else { 0 };
@@ -2100,6 +2148,16 @@ mod tests {
             f.shader_defs.push("NVF_LEGACY_LIT_CANDIDATE".into());
             if layer { f.shader_defs.push("NVF_LEGACY_HW_ALPHA_CANDIDATE".into()); }
             specialize_legacy_hw_blend(&mut original, &base, true);
+            let mut rgb = original.clone();
+            rgb.fragment.as_mut().unwrap().shader_defs.push("NVF_LEGACY_CPU_LIGHT_RGB".into());
+            assert!(!specialize_legacy_lit(&mut rgb.clone(), key, &base, true, true));
+            rgb.layout[0].entries.push(entry(53, BufferBindingType::Storage { read_only: true }, 16));
+            assert!(specialize_legacy_lit(&mut rgb.clone(), key, &base, true, true));
+            rgb.layout[0].entries[1].visibility = ShaderStages::VERTEX;
+            assert!(!specialize_legacy_lit(&mut rgb, key, &base, true, true));
+            let mut short = original.clone();
+            short.layout[0].entries[0] = entry(1, BufferBindingType::Uniform, 7568);
+            assert!(!specialize_legacy_lit(&mut short, key, &base, true, true));
             for (enabled, allowed) in [(true, true), (true, false), (false, true)] {
                 let mut d = original.clone();
                 assert_eq!(specialize_legacy_lit(&mut d, key, &base, allowed, enabled), allowed && enabled);

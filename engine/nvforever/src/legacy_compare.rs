@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub fn install(app: &mut App) {
+pub fn install(app: &mut App, load_start: Instant) {
     let Ok(mode) = std::env::var("NVF_LEGACY_COMPARE") else {
         return;
     };
@@ -25,7 +25,11 @@ pub fn install(app: &mut App) {
         "E024 trial mode={mode} depth_policy={:?} first_to_first wait=5s min=30s/200 max=90s",
         bevy::pbr::NvfDepthPolicy::current()
     );
-    app.add_systems(First, observe.after(bevy::time::TimeSystems));
+    app.insert_resource(Trial {
+        first: Some(load_start),
+        ..default()
+    })
+    .add_systems(First, observe.after(bevy::time::TimeSystems));
 }
 
 #[derive(Clone, Debug)]
@@ -66,7 +70,7 @@ impl Scene {
     }
 }
 
-#[derive(Default)]
+#[derive(Resource, Default)]
 struct Trial {
     first: Option<Instant>,
     visible: Option<Instant>,
@@ -140,7 +144,7 @@ impl Trial {
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn observe(
-    mut trial: Local<Trial>,
+    mut trial: ResMut<Trial>,
     mut cells: Local<Vec<(i32, i32)>>,
     cameras: Query<
         (
