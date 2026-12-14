@@ -370,11 +370,32 @@ fn compact_display_variants() {
     for storage in [false, true] {
         for name in ["nvforever/grass.wesl", "nvforever/terrain.wesl"] {
             let mut land = vec!["NVF_LEGACY_WORLD_LIT", "DEPTH_PREPASS", "VIEW_PROJECTION_PERSPECTIVE", "DISTANCE_FOG"];
-            if name.contains("grass") { land.extend(["NVF_LEGACY_NO_SPECULAR", "MAY_DISCARD"]); }
+            if name.contains("grass") { land.extend(["NVF_LEGACY_NO_SPECULAR", "NVF_LEGACY_GRASS", "MAY_DISCARD"]); }
             else { land.push("STANDARD_MATERIAL_NORMAL_MAP"); }
             if !storage { land.push("LEGACY_GL_PCF"); }
             let shader = compiler.compile_view(name, &land, storage);
-            assert!(has_fn(&shader, "shade_weighted") && !has_fn(&shader, "apply_pbr_lighting"));
+            assert!(has_fn(&shader, "shade_world") && !has_fn(&shader, "apply_pbr_lighting"));
+            assert!(!has_fn(&shader, "shade_weighted"));
+            if name.contains("grass") {
+                assert!(has_fn(&shader, "base_color_texel"));
+                assert!(!has_fn(&shader, "pbr_input_from_standard_material"));
+                assert!(!has_fn(&shader, "finite_highlight_direction"));
+                assert!(!binds(&shader, 53));
+                for extra in [
+                    &["VISIBILITY_RANGE_DITHER", "NVF_AMBIENT_OCCLUSION"][..],
+                    &["GRASS_COVERAGE", "MULTISAMPLED", "NVF_CANOPY"],
+                    &["PREPASS_COVERAGE", "MULTISAMPLED"],
+                ] {
+                    let mut variant = land.clone();
+                    variant.extend_from_slice(extra);
+                    let compiled = compiler.compile_view(name, &variant, storage);
+                    spirv(&compiled, "fragment");
+                    #[cfg(feature = "legacy-gl-depth")]
+                    if !storage { e020_glsl(&compiled, "fragment", "grass-coverage"); }
+                }
+            } else {
+                assert!(has_fn(&shader, "finite_highlight_direction"));
+            }
             spirv(&shader, "fragment");
             #[cfg(feature = "legacy-gl-depth")]
             if !storage { e020_glsl(&shader, "fragment", "land"); }

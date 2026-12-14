@@ -31,7 +31,7 @@
 // (its vertex colour), glows like embers while it burns (fragment), and over the second
 // half sinks into the ground the way distant grass does.
 
-@if(NVF_LEGACY_WORLD_LIT) import bevy_pbr::render::legacy_world_lit::{LegacySurface, shade_weighted};
+@if(NVF_LEGACY_WORLD_LIT) import bevy_pbr::render::legacy_world_lit::{LegacySurface, shade_world};
 import bevy_pbr::{
     render::mesh_functions,
     render::mesh_view_bindings::view,
@@ -42,6 +42,9 @@ import bevy_render::globals::Globals;
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::forward_io::{Vertex, VertexOutput, FragmentOutput};
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::mesh_view_bindings::globals;
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
+@if(NVF_LEGACY_GRASS) import bevy_pbr::render::pbr_fragment::pbr_input_from_vertex_output;
+@if(NVF_LEGACY_GRASS) import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT;
+@if(NVF_LEGACY_GRASS) import nvf_assets::nif_surface_bindings::{standard_material, base_color_texel};
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::pbr_functions::{nvf_apply_pbr_lighting, main_pass_post_lighting_processing};
 @if(!PREPASS_PIPELINE && VISIBILITY_RANGE_DITHER) import bevy_pbr::render::pbr_functions::visibility_range_dither;
 @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS) import bevy_pbr::prepass::bindings::previous_view_uniforms;
@@ -55,7 +58,7 @@ struct GrassParams {
     // x: wave angular speed (rad/s); y: distance at which the grass starts to go; z:
     // distance over which it goes; w: unused.
     motion: vec4<f32>,
-    // x: factor on the ambient light; y: factor on every other light (the sun).
+    // xy: ambient and direct factors. zw: corresponding display values.
     light: vec4<f32>,
     previous_wind: vec4<f32>,
     previous_motion: vec4<f32>,
@@ -186,9 +189,22 @@ fn fragment(
     @builtin(front_facing) is_front: bool,
 ) -> FragmentOutput {
     @if(!PREPASS_PIPELINE && VISIBILITY_RANGE_DITHER) visibility_range_dither(in.position, in.visibility_range_dither);
-    var pbr_input = pbr_input_from_standard_material(in, is_front);
-    let cutoff = max(pbr_input.material.alpha_cutoff, 0.01);
-    let alpha = pbr_input.material.base_color.a;
+    // load_model constructs Mask grass with ground normals on both sides,
+    // a single base texture and no other material maps. Test that sample
+    // before normal or lighting work. The original MSAA thresholds follow.
+    @if(NVF_LEGACY_GRASS) let material = standard_material(in.instance_index);
+    @if(NVF_LEGACY_GRASS) var base = material.base_color;
+    @if(NVF_LEGACY_GRASS && VERTEX_COLORS) base *= in.color;
+    @if(NVF_LEGACY_GRASS && VERTEX_UVS_A)
+    if (material.flags & STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u {
+        let uv = (material.uv_transform * vec3(in.uv, 1.0)).xy;
+        base *= base_color_texel(in.instance_index, uv, view.mip_bias);
+    }
+    @if(NVF_LEGACY_GRASS) let cutoff = max(material.alpha_cutoff, 0.01);
+    @if(NVF_LEGACY_GRASS) let alpha = base.a;
+    @if(!NVF_LEGACY_GRASS) var pbr_input = pbr_input_from_standard_material(in, is_front);
+    @if(!NVF_LEGACY_GRASS) let cutoff = max(pbr_input.material.alpha_cutoff, 0.01);
+    @if(!NVF_LEGACY_GRASS) let alpha = pbr_input.material.base_color.a;
     @if(!PREPASS_PIPELINE && GRASS_COVERAGE) let coverage = saturate(alpha / cutoff);
     @if(!PREPASS_PIPELINE && GRASS_COVERAGE) if coverage < 0.03 {
         discard;
@@ -199,6 +215,9 @@ fn fragment(
     @if(!PREPASS_PIPELINE && !GRASS_COVERAGE && !PREPASS_COVERAGE) if alpha < cutoff {
         discard;
     }
+    @if(NVF_LEGACY_GRASS) var pbr_input = pbr_input_from_vertex_output(in, is_front, false);
+    @if(NVF_LEGACY_GRASS) pbr_input.material.flags = material.flags;
+    @if(NVF_LEGACY_GRASS) pbr_input.material.base_color = base;
     pbr_input.material.base_color.a = 1.0;
     // Canopy shading: the dense root darker (occlusion and colour), the tips open.
     @if(!PREPASS_PIPELINE && NVF_CANOPY) {
@@ -216,13 +235,12 @@ fn fragment(
     // alone is scaled by the factor as light. Under Physical lighting the sun keeps its whole
     // light and the canopy's root shading grounds the tuft instead [design, #3828's branch].
     @if(NVF_PHYSICAL_PBR) let grass_weights = vec2<f32>(1.0, 1.0);
-    @if(!NVF_PHYSICAL_PBR) let grass_weights = pow(max(grass.light.xy, vec2(0.0)), vec2(1.0 / 2.2));
-    @if(NVF_LEGACY_WORLD_LIT) var lit = shade_weighted(LegacySurface(
+    @if(!NVF_PHYSICAL_PBR && !NVF_LEGACY_GRASS) let grass_weights = pow(max(grass.light.xy, vec2(0.0)), vec2(1.0 / 2.2));
+    @if(NVF_LEGACY_GRASS) var lit = shade_world(LegacySurface(
         pbr_input.world_position, pbr_input.frag_coord.xy, pbr_input.world_normal,
-        pbr_input.N, pbr_input.V, pbr_input.material.base_color, pbr_input.material.emissive,
-        pbr_input.material.reflectance, pbr_input.material.perceptual_roughness, vec3(0.0),
-        pbr_input.diffuse_occlusion, pbr_input.flags, pbr_input.is_orthographic,
-        pbr_input.directional_shadow_factor), grass_weights).rgb;
+        pbr_input.N, pbr_input.material.base_color, pbr_input.diffuse_occlusion,
+        pbr_input.flags, pbr_input.is_orthographic, pbr_input.directional_shadow_factor,
+        grass.light.zw)).rgb;
     @else var lit = nvf_apply_pbr_lighting(pbr_input, grass_weights).rgb;
     // Embers while the patch burns, flickering, brighter at the foot [chosen].
     let burn = burn_at(in.world_position.xyz);

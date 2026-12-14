@@ -65,16 +65,17 @@ struct LegacySurface {
     fragment: vec2<f32>,
     geometric_normal: vec3<f32>,
     normal: vec3<f32>,
-    eye: vec3<f32>,
+    @if(!NVF_LEGACY_GRASS) eye: vec3<f32>,
     base: vec4<f32>,
-    emission: vec4<f32>,
-    reflectance: vec3<f32>,
-    roughness: f32,
-    authored_lobe: vec3<f32>,
+    @if(!NVF_LEGACY_GRASS) emission: vec4<f32>,
+    @if(!NVF_LEGACY_GRASS) reflectance: vec3<f32>,
+    @if(!NVF_LEGACY_GRASS) roughness: f32,
+    @if(!NVF_LEGACY_GRASS) authored_lobe: vec3<f32>,
     occlusion: vec3<f32>,
     flags: u32,
     orthographic: bool,
     directional_shadow: f32,
+    @if(NVF_LEGACY_GRASS) weights: vec2<f32>,
 };
 
 fn display_encode(c: vec3<f32>) -> vec3<f32> {
@@ -87,11 +88,6 @@ fn display_decode(c: vec3<f32>) -> vec3<f32> {
 }
 
 fn shade_world(s: LegacySurface) -> vec4<f32> {
-    return shade_weighted(s, vec2(1.0));
-}
-
-// Game grass factors apply to the display sum, before saturation and decode.
-fn shade_weighted(s: LegacySurface, weights: vec2<f32>) -> vec4<f32> {
     let exposure = vb::view.exposure;
     let scale = exposure / PI;
     @if(!NVF_LEGACY_LINEAR_RIG) let base_display = display_encode(s.base.rgb);
@@ -218,9 +214,8 @@ fn shade_weighted(s: LegacySurface, weights: vec2<f32>) -> vec4<f32> {
             @else let projected = 1.0;
             let h = L + s.eye;
             let nh = saturate(dot(s.normal, h) * inverseSqrt(max(dot(h,h), 1e-8)));
-            @if(NVF_LEGACY_LINEAR_RIG) let directional_rgb = colour;
-            @else let directional_rgb = vb::lights.legacy_directional_rgb[i].rgb;
-            highlight += directional_rgb * (pow(nh, gloss) * ndotl * shadow * projected);
+            @if(NVF_LEGACY_LINEAR_RIG) highlight += colour * (pow(nh, gloss) * ndotl * shadow * projected);
+            @else highlight += vb::lights.legacy_directional_rgb[i].rgb * (pow(nh, gloss) * ndotl * shadow * projected);
         }
     }
     var ambient = vb::lights.ambient_color.rgb * exposure * s.occlusion;
@@ -230,8 +225,11 @@ fn shade_weighted(s: LegacySurface, weights: vec2<f32>) -> vec4<f32> {
     // by the common NIF surface stage and fog/tonemap is still applied once.
     // Dedicated menu layers provide linear light, with no display marker.
     @if(NVF_LEGACY_LINEAR_RIG) let lit = s.base.rgb * max(ambient + diffuse, vec3(0.0));
-    @else let lit = display_decode(min(base_display * max(ambient * weights.x + diffuse * weights.y, vec3(0.0)), vec3(1.0)));
-    let emitted = s.emission.rgb * s.base.a * mix(1.0, exposure, s.emission.a);
+    @elif(NVF_LEGACY_GRASS) let lit = display_decode(min(base_display * max(ambient * s.weights.x + diffuse * s.weights.y, vec3(0.0)), vec3(1.0)));
+    @else let lit = display_decode(min(base_display * max(ambient + diffuse, vec3(0.0)), vec3(1.0)));
+    // GRAS has no emissive channel. Its burn map adds embers after lighting.
+    @if(NVF_LEGACY_GRASS) let emitted = vec3(0.0);
+    @else let emitted = s.emission.rgb * s.base.a * mix(1.0, exposure, s.emission.a);
     @if(!NVF_LEGACY_NO_SPECULAR) var result = vec4(max(lit + highlight * spec_strength + emitted, vec3(0.0)), s.base.a);
     @else var result = vec4(max(lit + emitted, vec3(0.0)), s.base.a);
     @if(NVF_SUN_VISIBILITY) if nvf_sun_debug_mode() != 0u { result = vec4(vec3(sun_debug), result.a); }

@@ -48,7 +48,7 @@
 // coordinate. Faded out with distance (the material's values), none
 // on a surface seen head-on. Only the main pass; without it every path above is as it was.
 
-@if(NVF_LEGACY_WORLD_LIT) import bevy_pbr::render::legacy_world_lit::{LegacySurface, shade_weighted};
+@if(NVF_LEGACY_WORLD_LIT) import bevy_pbr::render::legacy_world_lit::{LegacySurface, shade_world};
 import bevy_pbr::{
     render::forward_io::{VertexOutput, FragmentOutput},
     render::pbr_fragment::pbr_input_from_standard_material,
@@ -953,12 +953,12 @@ fn fragment(
     pbr_input.material.base_color.a = 1.0;
 
     var out: FragmentOutput;
-    @if(NVF_LEGACY_WORLD_LIT) out.color = shade_weighted(LegacySurface(
+    @if(NVF_LEGACY_WORLD_LIT) out.color = shade_world(LegacySurface(
         pbr_input.world_position, pbr_input.frag_coord.xy, pbr_input.world_normal,
         pbr_input.N, pbr_input.V, pbr_input.material.base_color, pbr_input.material.emissive,
         pbr_input.material.reflectance, pbr_input.material.perceptual_roughness, vec3(0.0),
         pbr_input.diffuse_occlusion, pbr_input.flags, pbr_input.is_orthographic,
-        pbr_input.directional_shadow_factor), vec2(1.0));
+        pbr_input.directional_shadow_factor));
     @else out.color = apply_pbr_lighting(pbr_input);
     // Bevy's ambient specular out again in display-value mode, as in nif_material.wesl
     // (the game's ambient light is a flat colour; highlights come from lights).

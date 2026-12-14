@@ -52,7 +52,7 @@ pub struct GrassParams {
     /// distance over which it goes (game units); w: the shape's tuft height before the plant's
     /// scale (game units), for the canopy's root shading (grass.wesl `NVF_CANOPY`).
     pub motion: Vec4,
-    /// x: factor on the ambient light; y: factor on every other light (the sun).
+    /// xy: linear ambient and direct factors. zw: their display values for Legacy.
     pub light: Vec4,
     /// Parameters before the most recent change; used only on that rendered frame.
     pub previous_wind: Vec4,
@@ -330,6 +330,13 @@ fn cull(
     }
 }
 
+// These settings are immutable for the cached grass material. Keep xy for
+// the reference shader, and use the spare lanes instead of two per-pixel powers.
+fn grass_lighting((ambient, direct): (f32, f32)) -> Vec4 {
+    let display = |v: f32| v.max(0.0).powf(1.0 / 2.2);
+    Vec4::new(ambient, direct, display(ambient), display(direct))
+}
+
 impl GrassCtx<'_> {
     /// Index of a grass type in the cache (loading its record on first use).
     fn kind(&mut self, world: &WorldData, grass: u32) -> Option<usize> {
@@ -355,7 +362,7 @@ impl GrassCtx<'_> {
         let params = GrassParams {
             wind: Vec4::ZERO,
             motion: Vec4::new(wave_speed(g.wave_period), self.config.fade_start, self.config.fade_range.max(1.0), 0.0),
-            light: Vec4::new(self.config.light.0, self.config.light.1, 0.0, 0.0),
+            light: grass_lighting(self.config.light),
             ..default()
         };
         let name = g.edid.clone().unwrap_or_else(|| format!("{:08X}", g.form_id));
@@ -778,6 +785,16 @@ mod tests {
 
     fn plant(position: [f32; 3], normal: [f32; 3]) -> Plant {
         Plant { kind: 0, position, normal, yaw: 0.0, scale: [1.0, 2.0], shade: 1.0 }
+    }
+
+    #[test]
+    fn legacy_weights_keep_linear_inputs_and_scale_before_saturation() {
+        for (a, d) in [(-0.2, 0.0), (0.25, 0.7), (1.0, 1.75)] {
+            let w = grass_lighting((a, d));
+            assert_eq!((w.x, w.y), (a, d));
+            assert!((w.z.powf(2.2) - a.max(0.0)).abs() < 1e-6);
+            assert!((w.w.powf(2.2) - d.max(0.0)).abs() < 1e-6);
+        }
     }
 
     #[test]

@@ -582,11 +582,17 @@ pub fn legacy_land_lighting(d: &mut RenderPipelineDescriptor, key: MeshPipelineK
         || f.shader_defs.contains(&ShaderDefVal::from("SURFACE_BAKE"))
         || f.shader_defs.contains(&ShaderDefVal::from("DIRECTIONAL_LIGHT_SHADOW_MAP_DEBUG_CASCADES"))
     { return; }
+    let diffuse_only = f.shader_defs.contains(&ShaderDefVal::from("NVF_LEGACY_NO_SPECULAR_CANDIDATE"));
+    if grass {
+        // Only the GRAS material built by load_model has this sampling contract.
+        if !diffuse_only || key.intersects(MeshPipelineKey::SCREEN_SPACE_AMBIENT_OCCLUSION
+            | MeshPipelineKey::NORMAL_PREPASS) { return; }
+        f.shader_defs.push("NVF_LEGACY_GRASS".into());
+    }
     f.shader_defs.push("NVF_LEGACY_WORLD_LIT".into());
-    if f.shader_defs.contains(&ShaderDefVal::from("NVF_LEGACY_NO_SPECULAR_CANDIDATE")) {
+    if diffuse_only {
         f.shader_defs.push("NVF_LEGACY_NO_SPECULAR".into());
     }
-
 }
 
 /// The shader def under which the lighting takes the bounce light of a probe volume
