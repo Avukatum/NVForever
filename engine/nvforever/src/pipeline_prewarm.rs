@@ -52,7 +52,9 @@ impl Plugin for PipelinePrewarmPlugin {
         if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
             && !std::env::var("NVF_LEGACY_STREAM").is_ok_and(|v| v == "0")
         {
-            app.add_systems(PostUpdate, stream_hints);
+            app.init_resource::<StreamArrivals>()
+                .add_observer(remember_mesh)
+                .add_systems(PostUpdate, stream_hints);
         }
         // Before this frame's culling, so the frame the screen comes down on is culled
         // already (the marks' removal is applied at the sync point Bevy puts before it).
@@ -65,23 +67,41 @@ impl Plugin for PipelinePrewarmPlugin {
     }
 }
 
+// Added<Mesh3d> is a per-entity filter. A quiet frame used to scan all
+// resident meshes. Record just the new entity IDs and resolve their final
+// material/layer in PostUpdate after spawn commands have been applied.
+#[derive(Resource, Default)]
+struct StreamArrivals(Vec<Entity>);
+
+fn remember_mesh(add: On<Add<Mesh3d>>, mut pending: ResMut<StreamArrivals>) {
+    if pending.0.len() < 1024 {
+        pending.0.push(add.entity);
+    }
+}
+
 /// New shapes of neighbouring cells can still be hidden while their siblings
 /// load. Submit real asset IDs without changing visibility or forcing a draw.
 #[allow(clippy::type_complexity)]
 fn stream_hints(
+    mut pending: ResMut<StreamArrivals>,
     upload: Option<ResMut<bevy::pbr::NvfLegacyAreaPrewarm>>,
     camera: Query<(Entity, Option<&bevy::camera::visibility::RenderLayers>), crate::fly::WorldCamera>,
-    arrivals: Query<(Entity, &Mesh3d, Option<&bevy::camera::visibility::RenderLayers>,
+    arrivals: Query<(&Mesh3d, Option<&bevy::camera::visibility::RenderLayers>,
         Option<&MeshMaterial3d<crate::terrain::TerrainMaterial>>,
         Option<&MeshMaterial3d<crate::grass::GrassMaterial>>,
         Option<&MeshMaterial3d<crate::tree::LeafMaterial>>,
         Option<&MeshMaterial3d<crate::tree::BarkMaterial>>,
         Option<&MeshMaterial3d<crate::tree::BillboardMaterial>>,
-        Option<&MeshMaterial3d<nvf_assets::NifMaterial>>), Added<Mesh3d>>,
+        Option<&MeshMaterial3d<nvf_assets::NifMaterial>>)>,
 ) {
+    // Drop the remainder on an early return or at the existing hint budget.
+    // These are optional requests, never ownership of real assets.
+    let pending = pending.0.drain(..);
     let (Some(mut out), Ok((camera, layers))) = (upload, camera.single()) else { return };
+    if pending.len() == 0 && out.camera == Some(camera.into()) { return; }
     let mut batch = Vec::new();
-    for (entity, mesh, group, terrain, grass, leaf, bark, lod, nif) in arrivals.iter().take(1024) {
+    for entity in pending {
+        let Ok((mesh, group, terrain, grass, leaf, bark, lod, nif)) = arrivals.get(entity) else { continue };
         if !layers.unwrap_or_default().intersects(group.unwrap_or_default()) { continue; }
         let material = terrain.map(|m| m.id().untyped())
             .or_else(|| grass.map(|m| m.id().untyped()))
@@ -159,6 +179,32 @@ fn prewarm(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_hints_are_bounded_and_do_not_replay_idle_or_removed_meshes() {
+        use bevy::pbr::NvfLegacyAreaPrewarm;
+        let mut app = App::new();
+        app.init_resource::<StreamArrivals>().init_resource::<NvfLegacyAreaPrewarm>()
+            .add_observer(remember_mesh).add_systems(PostUpdate, stream_hints);
+        app.world_mut().spawn((Camera3d::default(), crate::fly::FlyCam { yaw: 0.0, pitch: 0.0, speed: 0.0 }));
+        let shape = || (Mesh3d::default(), MeshMaterial3d::<nvf_assets::NifMaterial>::default());
+        let gone = app.world_mut().spawn(shape()).id();
+        app.world_mut().despawn(gone);
+        app.world_mut().spawn((shape(), bevy::camera::visibility::RenderLayers::layer(12)));
+        let live = app.world_mut().spawn(shape()).id();
+        app.update();
+        let hints = app.world().resource::<NvfLegacyAreaPrewarm>();
+        assert_eq!(hints.shapes.len(), 1);
+        assert_eq!(hints.shapes[0].0.id(), live);
+        let generation = hints.generation;
+        app.update();
+        assert_eq!(app.world().resource::<NvfLegacyAreaPrewarm>().generation, generation);
+        for _ in 0..1030 { app.world_mut().spawn(shape()); }
+        assert_eq!(app.world().resource::<StreamArrivals>().0.len(), 1024);
+        app.update();
+        assert_eq!(app.world().resource::<NvfLegacyAreaPrewarm>().shapes.len(), 256);
+        assert!(app.world().resource::<StreamArrivals>().0.is_empty());
+    }
 
     #[test]
     fn marks_meshes_while_the_screen_is_up_and_clears_them_after() {

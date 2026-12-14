@@ -71,7 +71,8 @@ pub struct DepthPrepass;
 pub enum NvfLegacyView {
     World { exterior: bool },
     LateReflection,
-    LinearRig,
+    Vigor,
+    Lockpick,
 }
 
 /// Render-world decision shared by the prepass, mesh keys and depth copy.

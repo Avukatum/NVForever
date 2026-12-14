@@ -613,7 +613,7 @@ pub fn check_views_need_specialization(
             .map(|a| (a.color, a.brightness))
             .or_else(|| global_ambient.as_deref().map(|a| (a.color, a.brightness)))
             .is_some_and(|(color, brightness)| bevy_color::LinearRgba::from(color).alpha * brightness < 0.0);
-        let linear_rig = role == Some(&NvfLegacyView::LinearRig) && !world_display
+        let linear_rig = matches!(role, Some(NvfLegacyView::Vigor | NvfLegacyView::Lockpick)) && !world_display
             && ambient.is_some() && !has_environment_maps && !depth_prepass
             && !distance_fog && !ssao && !has_contact_shadows && !nvf_ambient_occlusion;
         if legacy_punctual && (world_display || linear_rig) && !has_atmosphere && !has_irradiance_volumes

@@ -152,7 +152,7 @@ fn spawn(commands: &mut Commands, images: &mut Assets<Image>, size: Extent3d, pl
     if bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
         && !std::env::var("NVF_LEGACY_RIG").is_ok_and(|v| v == "0")
     {
-        commands.entity(camera).insert(bevy::core_pipeline::prepass::NvfLegacyView::LinearRig);
+        commands.entity(camera).insert(bevy::core_pipeline::prepass::NvfLegacyView::Vigor);
     }
     for (name, brightness, color, at) in [("Vigor Tester key light", KEY, KEY_COLOR, KEY_AT), ("Vigor Tester fill light", FILL, FILL_COLOR, FILL_AT)] {
         commands.spawn((

@@ -67,6 +67,7 @@ impl NvfWarmState {
         view: RetainedViewEntity,
         request: &NvfLegacyMaterialPrewarm,
     ) {
+        if self.reports >= 40 { return; }
         let main = world
             .resource::<SpecializedMaterialPipelineCache>()
             .get(&view);
@@ -98,9 +99,7 @@ impl NvfWarmState {
                 }
             }
         }
-        if self.reports >= 40
-            || (self.reports >= 16 && self.last.is_some_and(|(_, h)| h == self.hits))
-        {
+        if self.reports >= 16 && self.last.is_some_and(|(_, h)| h == self.hits) {
             return;
         }
         let mut stats = [
@@ -313,6 +312,7 @@ pub(super) struct AreaState {
     hits: [usize; 3],
     trace: bool,
     reports: u32,
+    rig_sample_frames: u8,
     probes: std::collections::VecDeque<(MainEntity, bool, Id, u8)>,
     stream_hits: [[u32; 3]; 2],
     stream_reports: u32,
@@ -387,9 +387,13 @@ impl AreaState {
                     self.stream.push_back((shape, 0));
                 }
             }
-            if self.trace && self.first.len() < rig.shapes.len() && self.reports < 16 {
+            // Some hidden parts never specialize. Bound observation in
+            // actual Vigor frames, without spending it on an unrelated menu.
+            if self.trace && self.first.len() < rig.shapes.len() && self.reports < 16
+                && self.rig_sample_frames < 120
+            {
                 for (view, role) in p.rigs.iter() {
-                    if *role != bevy_core_pipeline::prepass::NvfLegacyView::LinearRig {
+                    if *role != bevy_core_pipeline::prepass::NvfLegacyView::Vigor {
                         continue;
                     }
                     let id = view.retained_view_entity;
@@ -399,8 +403,10 @@ impl AreaState {
                     else {
                         continue;
                     };
+                    self.rig_sample_frames = self.rig_sample_frames.saturating_add(1);
                     let prior = self.first.len();
                     for &(entity, _, _) in &rig.shapes {
+                        if self.first.contains(&entity) { continue; }
                         let Some(pipeline) = main.get(&entity) else {
                             continue;
                         };
@@ -427,6 +433,11 @@ impl AreaState {
                         );
                     }
                 }
+            }
+            if self.rig.is_empty() && self.stream.is_empty() && self.display.is_empty()
+                && self.probes.is_empty()
+            {
+                return;
             }
             // This sample is restricted to *new* area keys that had no
             // live specialization when requested. A timeout is not a miss.
