@@ -4,9 +4,11 @@
 
 ## Точка продолжения
 
-[E023](experiments/E023.md) AWAITING_CI. Источник legacy-opengl `73213275eb102fd9da7369f4009c147c5907c52e`. Обе конфигурации cargo check прошли. Rust — 7249 успешно, 9 пропущено. Шейдеры — 36 успешно. Следующий шаг — сборка legacy-build.yml из main и проверка на P5200.
+**[E023](experiments/E023.md) AWAITING_TEST**. [CI PASS 49202925350](https://github.com/Avukatum/NVForever/actions/runs/49202925350), [архив Linux x86_64](https://github.com/Avukatum/NVForever/actions/runs/49202925350/artifacts/16714006958). Исходники legacy-opengl `73213275eb102fd9da7369f4009c147c5907c52e`. Обе конфигурации cargo check прошли. Rust — 7249 успешно, 9 пропущено. Шейдеры — 36 успешно.
 
-## Последняя проверенная сборка
+На P5200 GL проверить диалог, зеркало, редактор, Vigor, улицу с травой и возвращение в дом при 1280×800 Vanilla Low. Сохранить полный лог. Восстановление производительности E021 пока не подтверждено.
+
+## Предыдущая сборка с аппаратными наблюдениями
 
 [CI 2026-12-13] **E022 CI PASS / аппаратный PARTIAL PASS.** [Сборка 49167215804](https://github.com/Avukatum/NVForever/actions/runs/49167215804), [архив Linux x86_64](https://github.com/Avukatum/NVForever/actions/runs/49167215804/artifacts/16699007230), источник legacy-opengl `375273009318ce54d4d17cec936bf95f9504f6a9`. Локально прошли обе конфигурации cargo check, 7244 теста Rust (9 пропущены), 36 тестов шейдеров и 16 отдельных проверок. См. [журнал E022](experiments/E022.md).
 

@@ -36,4 +36,4 @@
 
 - [E022](experiments/E022.md) — [CI PASS 49167215804](https://github.com/Avukatum/NVForever/actions/runs/49167215804), исходники `375273009`. Глубина отражений и масок, освещение мира и меню, прозрачность, прогрев и загрузка ячеек. Аппаратный PARTIAL PASS, подозрение на регресс.
 
-- [E023](experiments/E023.md) AWAITING_CI. Источник legacy-opengl `73213275eb102fd9da7369f4009c147c5907c52e`. Обе конфигурации cargo check прошли. Rust — 7249 успешно, 9 пропущено. Шейдеры — 36 успешно. Следующий шаг — сборка legacy-build.yml из main и проверка на P5200.
+- [E023](experiments/E023.md) — [CI PASS 49202925350](https://github.com/Avukatum/NVForever/actions/runs/49202925350), [архив Linux x86_64](https://github.com/Avukatum/NVForever/actions/runs/49202925350/artifacts/16714006958). Исходники `73213275e`. Глубина, освещение и прогрев. AWAITING_TEST.
