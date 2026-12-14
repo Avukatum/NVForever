@@ -4,6 +4,10 @@
 
 ## Точка продолжения
 
+**[E024](experiments/E024.md) — этап A, аудит IN_PROGRESS.** До команды владельца на B сохранять только локальную документацию.
+
+## Последняя испытанная сборка
+
 **[E023](experiments/E023.md) аппаратный PARTIAL FUNCTIONAL PASS / PERFORMANCE FAIL**. [CI PASS 49202925350](https://github.com/Avukatum/NVForever/actions/runs/49202925350), [архив Linux x86_64](https://github.com/Avukatum/NVForever/actions/runs/49202925350/artifacts/16714006958). Исходники legacy-opengl `73213275eb102fd9da7369f4009c147c5907c52e`. Обе конфигурации cargo check прошли. Rust — 7249 успешно, 9 пропущено. Шейдеры — 36 успешно.
 
 [наблюдение 2026-12-14] E023: 19–21 FPS диалог, 30–32 редактор, 5–11 наружный мир; GPU wall наружный 101–186ms, opaque 64–137ms, late_depth=true, отдельный prepass отсутствует. Exact prewarm зеркала/редактора сохранён; exit 0. Цель E021 не достигнута. Главная гипотеза — потеря early depth/overdraw, не доказана. Контроль E023 завершён: late_depth=false, 7–16 FPS снаружи, GPU wall 66–137ms (median 114.12 vs 119.33), opaque median 33.98 vs 85.99, opaque+depth median 64.09. E021 не восстановлена. E024 source work READY: вернуть раннюю глубину по умолчанию Legacy, сохранить prewarm, изолировать маски/прозрачность/CPU и диагностическую нагрузку; сопоставимый autosave/камера. [Подробности](experiments/E023.md).
