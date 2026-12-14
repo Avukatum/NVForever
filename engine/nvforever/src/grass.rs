@@ -128,9 +128,10 @@ impl MaterialExtension for GrassSway {
         let prepass = descriptor.vertex.shader_defs.contains(&"PREPASS_PIPELINE".into());
         if !prepass && descriptor.multisample.count == 1
             && bevy::pbr::nvf_renderer() == bevy::pbr::NvfRenderer::Legacy
-            && let Some(fragment) = descriptor.fragment.as_mut()
         {
-            fragment.shader_defs.push("NVF_LEGACY_GRASS_MASK".into());
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push("NVF_LEGACY_GRASS_MASK".into());
+            }
         }
         if !prepass && descriptor.multisample.count > 1 {
             if let Some(fragment) = descriptor.fragment.as_mut() {
