@@ -151,6 +151,7 @@ fn legacy_unlit_transparent_no_fade_compiles_to_spirv() {
     // The Legacy package workflow runs this test by exact name.
     e024_grass_single_sample_mask_matches_depth_in_both_lighting_paths();
     e024_separate_land_preserves_interfaces_and_uses_the_shipped_lights_layout();
+    e025_premultiplied_shader_matrix();
     // LR-005: exercise the actual opaque fragment and production display-lighting hook
     // in the existing workflow test, including the unchanged Modern path.
     fn continues(block: &naga::Block) -> usize {
@@ -636,6 +637,71 @@ fn e024_separate_land_preserves_interfaces_and_uses_the_shipped_lights_layout() 
                 }
                 #[cfg(feature = "legacy-gl-depth")]
                 if gl { e020_glsl(&shader, "fragment", "separate-land"); }
+            }
+        }
+    }
+}
+
+
+// Keep this independent test as well as invoking its body from the exact
+// existing package-workflow test. No YAML changes are needed.
+#[test]
+fn e025_premultiplied_compiles_in_linear() {
+    e025_premultiplied_shader_matrix();
+}
+
+fn e025_premultiplied_shader_matrix() {
+    use naga::{ShaderStage, TypeInner, back::spv};
+    let mut compiler = Compiler::with_legacy_display_lighting();
+    for (gl, storage, rgb) in [(true, false, false), (true, true, true), (false, true, false), (false, true, true)] {
+        for normal in [false, true] {
+            for tone in [false, true] {
+                let mut defs = vec!["VIEW_PROJECTION_PERSPECTIVE", "DEPTH_PREPASS", "DISTANCE_FOG",
+                    "VIEW_TRANSMISSION_TEXTURE", "PREMULTIPLY_ALPHA", "BLEND_PREMULTIPLIED_ALPHA",
+                    "PBR_SPECULAR_TEXTURES_SUPPORTED", "VISIBILITY_RANGE_DITHER"];
+                if gl { defs.push("LEGACY_GL_PCF"); }
+                if rgb { defs.push("NVF_LEGACY_CPU_LIGHT_RGB"); }
+                if normal { defs.push("STANDARD_MATERIAL_NORMAL_MAP"); }
+                if tone { defs.extend(["TONEMAP_IN_SHADER", "TONEMAP_METHOD_TONY_MC_MAPFACE", "DEBAND_DITHER"]); }
+                let vertex = compiler.compile_view("bevy_pbr/render/mesh.wesl", &["VISIBILITY_RANGE_DITHER"], storage);
+                for lit in [false, true] {
+                    let mut selected = defs.clone();
+                    if lit { selected.extend(["NVF_LEGACY_WORLD_LIT", "NVF_LEGACY_PREMUL_LIT"]); }
+                    let shader = compiler.compile_view("nvf_assets/nif_material.wesl", &selected, storage);
+                    assert_eq!(has_fn(&shader, "shade_world"), lit);
+                    assert_eq!(has_fn(&shader, "apply_pbr_lighting"), !lit);
+                    assert!(has_fn(&shader, "holes_alpha") && has_fn(&shader, "falloff_opacity"));
+                    check_varyings(&vertex, &shader, false);
+                    let (_, lights) = shader.module.global_variables.iter().find(|(_, var)|
+                        var.binding.as_ref().is_some_and(|b| b.group == 0 && b.binding == 1)).expect("Lights");
+                    let TypeInner::Struct { span, .. } = &shader.module.types[lights.ty].inner else { panic!("Lights") };
+                    assert_eq!(*span, 8016);
+                    for (compiled, stage, entry) in [(&vertex, ShaderStage::Vertex, "vertex"), (&shader, ShaderStage::Fragment, "fragment")] {
+                        spv::write_vec(&compiled.module, &compiled.info, &spv::Options::default(),
+                            Some(&spv::PipelineOptions { shader_stage: stage, entry_point: entry.into() }))
+                            .expect("E025 Linear SPIR-V");
+                    }
+                    #[cfg(feature = "legacy-gl-depth")]
+                    if gl { e020_glsl(&shader, "fragment", "e025-premultiplied"); }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn e025_premultiplied_composition_preserves_reflection_at_zero_alpha() {
+    // Algebraic contract; rendered pixels still need hardware comparison.
+    let blend = |base: f32, reflection: f32, mask: f32, alpha: f32, dst: f32| {
+        let src = base * alpha + reflection * mask;
+        src + (1.0 - alpha) * dst
+    };
+    for alpha in [0.0, 0.5, 1.0] {
+        for reflection in [0.0, 0.2] {
+            for mask in [0.0, 0.5, 1.0] {
+                let actual = blend(0.4, reflection, mask, alpha, 0.1);
+                let expected = 0.1 + 0.3 * alpha + reflection * mask;
+                assert!((actual - expected).abs() < 1e-6);
             }
         }
     }
