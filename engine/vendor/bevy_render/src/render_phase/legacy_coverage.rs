@@ -30,6 +30,11 @@ pub struct LegacyDrawCoverage {
     pub separate: [u64; 2],
     /// NIF, actor material, special NIF, sky material, unclassified.
     pub surfaces: [u64; 5],
+    /// E025 categories: lit, eligible control, settings, view, rejected.
+    pub premul_commands: [u64; 5],
+    pub premul_instances: [u64; 5],
+    pub premul_indirect_max: [u64; 5],
+    premul: Option<usize>,
     geometry: Option<usize>,
     family: Family,
 }
@@ -39,7 +44,7 @@ impl LegacyDrawCoverage {
         static INTERVAL: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
         let every = *INTERVAL.get_or_init(|| {
             if !std::env::var("NVF_RENDERER").is_ok_and(|v| v == "legacy") { return 0; }
-            if std::env::var_os("NVF_LEGACY_COMPARE").is_some() { return 60; }
+            if std::env::var_os("NVF_LEGACY_COMPARE").is_some() || std::env::var("NVF_LEGACY_HOME_TIMING").is_ok_and(|v| v == "1") { return 60; }
             if std::env::var_os("NVF_PLAY_TEST_PIPELINE_LOG").is_some()
                 || std::env::var("NVF_LEGACY_GPU_PASSES").is_ok_and(|v| v == "1") { 120 } else { 0 }
         });
@@ -53,6 +58,14 @@ impl LegacyDrawCoverage {
     // Classification by final shader definition and the marker written by
     // specialize_legacy_lit. Unlabelled pipelines are not assumed to be NIFs.
     pub(crate) fn select(&mut self, lit: bool, label: Option<&str>) {
+        self.premul = label.and_then(|s| s.split_whitespace().find_map(|part| match part {
+            "e025-premul:lit" if lit => Some(0),
+            "e025-premul:control" => Some(1),
+            "e025-premul:settings" => Some(2),
+            "e025-premul:view" => Some(3),
+            "e025-premul:rejected" => Some(4),
+            _ => None,
+        }));
         self.geometry = match label.and_then(|s| s.split_whitespace().next()) {
             Some("legacy-terrain") => Some(0),
             Some("legacy-grass") => Some(1),
@@ -80,6 +93,10 @@ impl LegacyDrawCoverage {
         };
     }
 
+    pub(crate) fn count_instances(&mut self, instances: u32) {
+        if let Some(i) = self.premul { self.premul_instances[i] += u64::from(instances); }
+    }
+
     pub(crate) fn count(&mut self, indirect_max: u32) {
         let counter = match self.family {
             Family::Lit => &mut self.lit_commands,
@@ -98,12 +115,32 @@ impl LegacyDrawCoverage {
             _ => self.surfaces[4] += 1,
         }
         self.indirect_max_draws += u64::from(indirect_max);
+        if let Some(i) = self.premul {
+            self.premul_commands[i] += 1;
+            self.premul_indirect_max[i] += u64::from(indirect_max);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn e025_premul_counts_executed_commands_not_selection() {
+        let mut c = LegacyDrawCoverage::default();
+        c.select(true, Some("legacy-nif e025-premul:lit"));
+        c.count(0);
+        c.count_instances(7);
+        c.select(false, Some("legacy-nif e025-premul:control legacy-lit-reference:settings"));
+        c.count(4);
+        c.select(false, Some("legacy-nif e025-premul:rejected"));
+        c.select(false, None);
+        c.count(0);
+        assert_eq!(c.premul_commands, [1, 1, 0, 0, 0]);
+        assert_eq!(c.premul_instances, [7, 0, 0, 0, 0]);
+        assert_eq!(c.premul_indirect_max, [0, 4, 0, 0, 0]);
+    }
 
     #[test]
     fn e024_separate_land_is_distinct_from_folded_and_skipped_work() {
