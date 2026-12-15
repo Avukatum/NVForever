@@ -39,3 +39,5 @@
 - [E023](experiments/E023.md) — [CI PASS 49202925350](https://github.com/Avukatum/NVForever/actions/runs/49202925350), [архив Linux x86_64](https://github.com/Avukatum/NVForever/actions/runs/49202925350/artifacts/16714006958). Исходники `73213275e`. Глубина, освещение и прогрев. Hardware PARTIAL FUNCTIONAL PASS / PERFORMANCE FAIL; 5–11 FPS снаружи, контроль ранней глубины завершён: 7–16 FPS, E021 не восстановлена; E024 READY.
 
 - [E024](experiments/E024.md) — [CI PASS 49260275850](https://github.com/Avukatum/NVForever/actions/runs/49260275850), исходники `94386db48`. Ранняя глубина и кандидат LAND. На P5200 GL получено 19–22 FPS в диалоге. [Три запуска](experiments/E024/hardware.md), один выход в мир. В двух профилях флаги трассировки отключили захват мыши. Команда исправлена, PLAY-004 и контроль LAND ожидают проверки.
+
+- [E025](experiments/E025.md) — **техническое задание**. Первый опыт с освещением прозрачных материалов Premultiplied, контроль на прежней цели Linear. [Следующие методы](experiments/E025/methods.md). Код и сборка ещё не начаты.
