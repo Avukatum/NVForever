@@ -1296,10 +1296,16 @@ fn specialize_premul(d: &mut RenderPipelineDescriptor, key: MeshPipelineKey, s: 
         if zero { f.shader_defs.push("NVF_LEGACY_NO_SPECULAR".into()); }
         d.label = Some("legacy-nif e025-premul:lit".into());
     } else {
-        d.label = Some((if eligible { "legacy-nif e025-premul:control legacy-lit-reference:settings" }
-            else if !allowed { "legacy-nif e025-premul:settings legacy-lit-reference:settings" }
-            else if !key.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT) { "legacy-nif e025-premul:view legacy-lit-reference:view" }
-            else { "legacy-nif e025-premul:rejected legacy-lit-reference:surface-or-shader" }).into());
+        let geometry = if s.terrain_layer { "legacy-land" }
+            else if s.skin || s.eye || s.hair || s.facegen || s.outfit { "legacy-actor" }
+            else if s.refract || s.first_person || s.pipboy_screen || s.decal
+                || s.soft || s.add_linear || s.depth_write || s.authored_lighting { "legacy-special" }
+            else { "legacy-nif" };
+        let reason = if eligible { "control legacy-lit-reference:settings" }
+            else if !allowed { "settings legacy-lit-reference:settings" }
+            else if !key.contains(MeshPipelineKey::NVF_LEGACY_WORLD_LIT) { "view legacy-lit-reference:view" }
+            else { "rejected legacy-lit-reference:surface-or-shader" };
+        d.label = Some(format!("{geometry} e025-premul:{reason}").into());
     }
     true
 }
