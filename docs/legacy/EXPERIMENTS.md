@@ -38,4 +38,4 @@
 
 - [E023](experiments/E023.md) — [CI PASS 49202925350](https://github.com/Avukatum/NVForever/actions/runs/49202925350), [архив Linux x86_64](https://github.com/Avukatum/NVForever/actions/runs/49202925350/artifacts/16714006958). Исходники `73213275e`. Глубина, освещение и прогрев. Hardware PARTIAL FUNCTIONAL PASS / PERFORMANCE FAIL; 5–11 FPS снаружи, контроль ранней глубины завершён: 7–16 FPS, E021 не восстановлена; E024 READY.
 
-- [E024](experiments/E024.md) — аудит A сохранён локально. Выбрана ранняя глубина и проверка освещения раздельных LAND. Этап B завершён локально, код `94386db48`, первичные проверки прошли. Этап C открыт, локальные проверки прошли, готовится CI.
+- [E024](experiments/E024.md) — [CI PASS 49260275850](https://github.com/Avukatum/NVForever/actions/runs/49260275850), исходники `94386db48`. Ранняя глубина и кандидат LAND. На P5200 GL получено 19–22 FPS в диалоге. Только один выход в мир, два сообщения о потере управления в трёх запусках. PLAY-004 блокирует приёмку, контроль LAND открыт.
