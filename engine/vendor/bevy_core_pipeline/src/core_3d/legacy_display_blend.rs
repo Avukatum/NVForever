@@ -90,6 +90,7 @@ fn has(f: &FragmentState, def: &'static str) -> bool {
 }
 
 fn classify(f: &FragmentState) -> Option<(Mode, &'static str)> {
+    if has(f, "NVF_LEGACY_PREMUL_LIT") { return None; }
     let source = has(f, "NVF_LEGACY_STATIC_UNLIT") || has(f, "NVF_LEGACY_WORLD_LIT");
     if has(f, "NVF_LEGACY_HW_ADD_ELIGIBLE") && source {
         Some((Mode::Add, "NVF_LEGACY_HW_DISPLAY_ADD"))
