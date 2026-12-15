@@ -302,6 +302,7 @@ impl<'a> TrackedRenderPass<'a> {
         #[cfg(feature = "detailed_trace")]
         trace!("draw: {:?} {:?}", vertices, instances);
         self.count_legacy_draw(0);
+        if let Some(c) = &mut self.legacy_coverage { c.count_instances(instances.end.saturating_sub(instances.start)); }
         self.pass.draw(vertices, instances);
     }
 
@@ -431,6 +432,7 @@ impl<'a> TrackedRenderPass<'a> {
             instances
         );
         self.count_legacy_draw(0);
+        if let Some(c) = &mut self.legacy_coverage { c.count_instances(instances.end.saturating_sub(instances.start)); }
         self.pass.draw_indexed(indices, base_vertex, instances);
     }
 
