@@ -732,7 +732,8 @@ impl MaterialExtension for NifSurfaceBlend {
         // This type shares the specialization function but changes the sampled material
         // to the landscape in its fragment. Never consume a base lit candidate as ordinary.
         if let Some(fragment) = descriptor.fragment.as_mut() {
-            fragment.shader_defs.retain(|d| *d != ShaderDefVal::from("NVF_LEGACY_LIT_CANDIDATE"));
+            fragment.shader_defs.retain(|d| *d != ShaderDefVal::from("NVF_LEGACY_LIT_CANDIDATE")
+                && *d != ShaderDefVal::from("NVF_LEGACY_PREMUL_CANDIDATE"));
         }
         NifSurface::specialize(pipeline, descriptor, layout, MaterialExtensionKey::<NifSurface> { mesh_key: key.mesh_key, bind_group_data: key.bind_group_data.0 })?;
         blend_interface(descriptor, key.bind_group_data.1);
