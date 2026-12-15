@@ -13,10 +13,14 @@ use std::{
 };
 
 pub fn install(app: &mut App, load_start: Instant) {
-    let Ok(mode) = std::env::var("NVF_LEGACY_COMPARE") else {
+    let home = bevy::pbr::nvf_legacy_home_timing();
+    let mode = std::env::var("NVF_LEGACY_COMPARE").unwrap_or_default();
+    if home && !mode.is_empty() {
+        warn!("E025 home timing conflicts with E024 comparison");
         return;
-    };
-    if !matches!(mode.as_str(), "R" | "L" | "P" | "D")
+    }
+    let mode = if home { "HOME".to_string() } else { mode };
+    if !matches!(mode.as_str(), "R" | "L" | "P" | "D" | "HOME")
         || bevy::pbr::nvf_renderer() != bevy::pbr::NvfRenderer::Legacy
     {
         return;
@@ -25,7 +29,11 @@ pub fn install(app: &mut App, load_start: Instant) {
         "E024 trial mode={mode} depth_policy={:?} first_to_first wait=5s min=30s/200 max=90s",
         bevy::pbr::NvfDepthPolicy::current()
     );
+    if home {
+        info!("E025 home timing requested_premul={:?} enabled={} (actual draws reported separately)", std::env::var("NVF_LEGACY_PREMUL_LIT"), bevy::pbr::nvf_legacy_premul_lit());
+    }
     app.insert_resource(Trial {
+        home,
         first: Some(load_start),
         ..default()
     })
@@ -45,13 +53,14 @@ struct Scene {
     weather: u32,
     previous_weather: Option<u32>,
     travel: u64,
+    interior: Option<u32>,
     cells: u64,
     ring: usize,
 }
 
 impl Scene {
     fn changed(&self, next: &Self) -> Option<&'static str> {
-        if self.cells != next.cells || self.travel != next.travel || self.ring != next.ring {
+        if self.interior != next.interior || self.cells != next.cells || self.travel != next.travel || self.ring != next.ring {
             Some("stream")
         } else if self.weather != next.weather || self.previous_weather != next.previous_weather {
             Some("weather")
@@ -72,6 +81,7 @@ impl Scene {
 
 #[derive(Resource, Default)]
 struct Trial {
+    home: bool,
     first: Option<Instant>,
     visible: Option<Instant>,
     previous: Option<Instant>,
@@ -179,8 +189,8 @@ fn observe(
             return Err("loading/menu");
         }
         if !stream.settled
-            || stream.loaded.is_empty()
-            || stream.interior.is_some()
+            || (trial.home && stream.interior.is_none())
+            || (!trial.home && (stream.loaded.is_empty() || stream.interior.is_some()))
             || !stream.fades.is_empty()
             || !stream.spawning.is_empty()
             || !stream.dying.is_empty()
@@ -223,6 +233,7 @@ fn observe(
             weather: sky.weather.form_id,
             previous_weather: sky.prev.as_ref().map(|w| w.form_id),
             travel: stream.travels,
+            interior: stream.interior,
             cells: hash.finish(),
             ring: counts.read().ring_refs,
         })
@@ -236,7 +247,8 @@ fn observe(
     let load = trial
         .visible
         .map(|t| (t - trial.first.unwrap()).as_secs_f64());
-    info!("E024 window {event:?} frame={} age_s={age:.3} first_play_s={load:?} before_window_max_ms={:.2} day={} hour={:.5} weather_fade={:.4} visible_meshes={meshes} cells={} pending={} waiting={waiting:?} anchor={:?}",
+    let experiment = if trial.home { "E025 HOME" } else { "E024" };
+    info!("{experiment} window {event:?} frame={} age_s={age:.3} first_play_s={load:?} before_window_max_ms={:.2} day={} hour={:.5} weather_fade={:.4} visible_meshes={meshes} cells={} pending={} waiting={waiting:?} anchor={:?}",
         frame.0, trial.approach_max.as_secs_f64()*1000.0, sky.days_passed, sky.hour, sky.fade,
         stream.loaded.len(), gate.busy(), trial.anchor.as_ref().map(|(_, scene)| scene));
     if event == Event::Begin {
@@ -246,12 +258,12 @@ fn observe(
     if event == Event::Complete {
         let seconds = (now - trial.start.unwrap()).as_secs_f64();
         let s = trial.samples.summary();
-        info!("E024 stable n={} seconds={seconds:.4} fps={:.3} p50_ms={:.3} p95_ms={:.3} p99_ms={:.3} p99_descriptive={} worst_ms={:.3} over100ms={}",
+        info!("{experiment} stable n={} seconds={seconds:.4} fps={:.3} p50_ms={:.3} p95_ms={:.3} p99_ms={:.3} p99_descriptive={} worst_ms={:.3} over100ms={}",
             s.samples, s.samples as f64/seconds, s.p50_ms.unwrap(), s.p95_ms.unwrap(), s.p99_ms.unwrap(),
             s.samples < 1000, s.worst_ms.unwrap(), s.above_100_ms);
     } else {
         warn!(
-            "E024 invalid window n={} reason={event:?}, no stable result",
+            "{experiment} invalid window n={} reason={event:?}, no stable result",
             trial.n
         );
     }
@@ -276,9 +288,22 @@ mod tests {
             weather: 1,
             previous_weather: None,
             travel: 0,
+            interior: None,
             cells: 5,
             ring: 9,
         }
+    }
+
+    #[test]
+    fn e025_home_rejects_interior_change() {
+        let start = Instant::now();
+        let mut trial = Trial { home: true, ..default() };
+        let room = Scene { interior: Some(1), ..scene() };
+        assert_eq!(trial.step(start, true, Ok(room.clone())), Event::Wait);
+        assert_eq!(trial.step(start + Duration::from_secs(5), true, Ok(room.clone())), Event::Begin);
+        assert_eq!(trial.step(start + Duration::from_secs(6), true,
+            Ok(Scene { interior: Some(2), ..room })), Event::Invalid("stream"));
+        assert_eq!(trial.n, 0);
     }
 
     #[test]
