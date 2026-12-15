@@ -1292,6 +1292,46 @@ bitflags! {
     }
 }
 
+/// The two Lit bits form one mutually exclusive family field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NvfLegacyLitFamily { None, Opaque, AddOrBlend, Premultiplied }
+
+impl StandardMaterialKey {
+    const LIT_FAMILY_MASK: Self = Self::NVF_LEGACY_LIT_OPAQUE.union(Self::NVF_LEGACY_LIT_BLEND);
+
+    pub fn legacy_lit_family(self) -> NvfLegacyLitFamily {
+        match self.intersection(Self::LIT_FAMILY_MASK).bits() {
+            0 => NvfLegacyLitFamily::None,
+            0x01000000 => NvfLegacyLitFamily::Opaque,
+            0x80000000 => NvfLegacyLitFamily::AddOrBlend,
+            _ => NvfLegacyLitFamily::Premultiplied,
+        }
+    }
+
+    pub fn with_legacy_lit_family(mut self, family: NvfLegacyLitFamily) -> Self {
+        self.remove(Self::LIT_FAMILY_MASK);
+        self.insert(match family {
+            NvfLegacyLitFamily::None => Self::empty(),
+            NvfLegacyLitFamily::Opaque => Self::NVF_LEGACY_LIT_OPAQUE,
+            NvfLegacyLitFamily::AddOrBlend => Self::NVF_LEGACY_LIT_BLEND,
+            NvfLegacyLitFamily::Premultiplied => Self::LIT_FAMILY_MASK,
+        });
+        self
+    }
+}
+
+/// E025: fixed before real and speculative specialization. Unknown values
+/// deliberately retain E024. Home timing marks the same candidates in both arms.
+pub fn nvf_legacy_premul_lit() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("NVF_LEGACY_PREMUL_LIT").is_ok_and(|v| v == "1"))
+}
+
+pub fn nvf_legacy_home_timing() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("NVF_LEGACY_HOME_TIMING").is_ok_and(|v| v == "1"))
+}
+
 const STANDARD_MATERIAL_KEY_DEPTH_BIAS_SHIFT: u64 = 32;
 
 /// Independent of API, Look and Quality. Direct engine runs default to Modern;
@@ -1311,6 +1351,13 @@ impl NvfRenderer {
     }
 
     pub fn candidate_key(self, material: &StandardMaterial) -> StandardMaterialKey {
+        self.candidate_key_with_policy(material,
+            !std::env::var("NVF_LEGACY_LIT_BLEND").is_ok_and(|v| v == "0"),
+            (nvf_legacy_premul_lit() || nvf_legacy_home_timing())
+                && !std::env::var("NVF_LEGACY_CLASSIC_LIGHT").is_ok_and(|v| v == "0"))
+    }
+
+    pub fn candidate_key_with_policy(self, material: &StandardMaterial, lit_blend: bool, premul: bool) -> StandardMaterialKey {
         // The shared mesh blend key cannot distinguish unlit/lit and Add/Premultiplied.
         // Leave genuine screen-space transmission on its existing path.
         if self == Self::Legacy
@@ -1324,16 +1371,18 @@ impl NvfRenderer {
             && (matches!(material.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_) | AlphaMode::AlphaToCoverage)
                 || (matches!(material.alpha_mode, AlphaMode::Add | AlphaMode::Blend)
                     && material.depth_map.is_none()
-                    && !std::env::var("NVF_LEGACY_LIT_BLEND").is_ok_and(|v| v == "0")))
+                    && lit_blend)
+                || (material.alpha_mode == AlphaMode::Premultiplied && premul && material.depth_map.is_none()))
             && material.diffuse_transmission == 0.0 && material.specular_transmission == 0.0
             && material.clearcoat == 0.0 && material.anisotropy_strength == 0.0
             && material.metallic == 0.0 && material.metallic_roughness_texture.is_none()
         {
-            let mut key = if matches!(material.alpha_mode, AlphaMode::Blend | AlphaMode::Add) {
-                StandardMaterialKey::NVF_LEGACY_LIT_BLEND
-            } else {
-                StandardMaterialKey::NVF_LEGACY_LIT_OPAQUE
+            let family = match material.alpha_mode {
+                AlphaMode::Blend | AlphaMode::Add => NvfLegacyLitFamily::AddOrBlend,
+                AlphaMode::Premultiplied => NvfLegacyLitFamily::Premultiplied,
+                _ => NvfLegacyLitFamily::Opaque,
             };
+            let mut key = StandardMaterialKey::empty().with_legacy_lit_family(family);
             key.set(StandardMaterialKey::NVF_LEGACY_LIT_NO_SPECULAR, material.reflectance == 0.0);
             key
         } else {
@@ -1359,7 +1408,7 @@ impl From<&StandardMaterial> for StandardMaterialKey {
         {
             key.insert(StandardMaterialKey::NVF_LEGACY_MASK);
         }
-        if nvf_renderer() == NvfRenderer::Legacy && (material.unlit || key.contains(StandardMaterialKey::NVF_LEGACY_LIT_BLEND))
+        if nvf_renderer() == NvfRenderer::Legacy && (material.unlit || key.legacy_lit_family() == NvfLegacyLitFamily::AddOrBlend)
             && material.specular_transmission == 0.0 && material.diffuse_transmission == 0.0
             && material.depth_map.is_none() {
             key |= match material.alpha_mode {
@@ -1579,8 +1628,13 @@ impl Material for StandardMaterial {
             if key.bind_group_data.contains(StandardMaterialKey::NVF_LEGACY_UNLIT_TRANSPARENT) {
                 shader_defs.push("NVF_LEGACY_UNLIT_CANDIDATE".into());
             }
-            if key.bind_group_data.intersects(StandardMaterialKey::NVF_LEGACY_LIT_OPAQUE | StandardMaterialKey::NVF_LEGACY_LIT_BLEND) {
-                shader_defs.push("NVF_LEGACY_LIT_CANDIDATE".into());
+            let family = key.bind_group_data.legacy_lit_family();
+            if family != NvfLegacyLitFamily::None {
+                shader_defs.push((if family == NvfLegacyLitFamily::Premultiplied {
+                    "NVF_LEGACY_PREMUL_CANDIDATE"
+                } else {
+                    "NVF_LEGACY_LIT_CANDIDATE"
+                }).into());
                 if key.bind_group_data.contains(StandardMaterialKey::NVF_LEGACY_LIT_NO_SPECULAR) {
                     shader_defs.push("NVF_LEGACY_NO_SPECULAR_CANDIDATE".into());
                 }
