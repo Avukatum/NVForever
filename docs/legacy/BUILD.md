@@ -2,9 +2,9 @@
 
 ## E024
 
-[Решение владельца](experiments/E024.md) для этапа C имеет приоритет над обычным порядком ниже. Только после отдельных команд на B и C, проверки и публикации обеих веток передать **точный SHA** проверенного кода в source_sha, experiment=E024, ref=main, оба кеша и keep_debug_info включены. В текущей среде доступен GitHub CLI. Проверить права и актуальность workflow перед запуском. На A и B запуск не предусмотрен.
+[Этап C завершён](experiments/E024.md#результат-c-и-аппаратная-проверка). [CI PASS 49260275850](https://github.com/Avukatum/NVForever/actions/runs/49260275850) от 14 декабря 2026 г., [Linux x86_64](https://github.com/Avukatum/NVForever/actions/runs/49260275850/artifacts/16738287713). Исходники legacy-opengl `94386db48e2acea085c93ef6038b69feef9f6fd5`, workflow на main `9ae96962d36b6cc34989136d51f3c82fd9c6ac02`. В журнале приведены контрольные суммы и ограничения проверки. Для [исправленного ручного запуска](TESTING.md#ручной-запуск-e024) подходит тот же архив.
 
-[Этап B завершён локально](experiments/E024.md#контрольная-точка-b). Перед публикацией выполнить [план C](experiments/E024.md#план-c-после-отдельного-разрешения-владельца). Проверка LAND и травы встроена в существующий тест по точному имени. Для него нужны glslangValidator и spirv-val.
+Условия воспроизведения C сохранены в [плане проверки](experiments/E024.md#план-c-после-отдельного-разрешения-владельца). Передавать точный SHA исходников E024, оба кеша и keep_debug_info включены. Проверка LAND и травы встроена в существующий тест по точному имени. Для него нужны glslangValidator и spirv-val.
 
 ## Обычная новая сборка
 [Legacy OpenGL build](https://github.com/Avukatum/NVForever/actions/workflows/legacy-build.yml) → Run workflow → branch main:
