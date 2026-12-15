@@ -31,6 +31,11 @@ use bevy_render::{
 };
 
 fn report_coverage(world: &World, view: Entity, frame: u32, path: &str, c: &LegacyDrawCoverage) {
+    if std::env::var("NVF_LEGACY_HOME_TIMING").is_ok_and(|v| v == "1")
+        || std::env::var("NVF_LEGACY_PREMUL_LIT").is_ok_and(|v| v == "1") {
+        bevy_log::info!("E025 premul actual frame={frame} view={view:?} role={} path={path} categories[lit,control,settings,view,rejected] commands={:?} direct_instances={:?} indirect_max_draws={:?}",
+            crate::prepass::legacy_role(world, view), c.premul_commands, c.premul_instances, c.premul_indirect_max);
+    }
     bevy_log::info!(
         "LR-006 transparent commands frame={frame} view={view:?} role={} path={path} land_blend[lit,reference]={:?} surfaces[nif,actor,special,sky,unknown]={:?} geometry[folded,grass,leaves,bark,billboards]={:?} lit={} reference={} (settings={} base={} view={} surface_or_shader={} unknown={}) other={} indirect_max_draws={}",
         crate::prepass::legacy_role(world, view), c.separate, c.surfaces, c.land, c.lit_commands, c.reference_commands(),
