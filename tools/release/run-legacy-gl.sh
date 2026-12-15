@@ -45,6 +45,24 @@ main() {
     # Loading a specific copy avoids menu/Continue spawning a different invocation.
     local -a start=(--menu)
     local mode="${NVF_LEGACY_COMPARE:-}" save="${NVF_LEGACY_SAVE:-}"
+    local home="${NVF_LEGACY_HOME_TIMING:-0}" home_save="${NVF_LEGACY_HOME_SAVE:-}"
+    if [[ "$home" != 0 && "$home" != 1 ]]; then
+        echo 'Use NVF_LEGACY_HOME_TIMING=0 or 1.' >&2; return 2
+    fi
+    if [[ "$home" == 1 || -n "$home_save" ]]; then
+        if [[ "$home" != 1 || -n "$mode" || -n "$save" || "${NVF_RENDERER:-legacy}" != legacy ||
+              "$home_save" != /*.nvfsave || ! -f "$home_save" || ! -r "$home_save" ]]; then
+            echo 'Home timing requires Legacy, NVF_LEGACY_HOME_TIMING=1 and an absolute readable NVF_LEGACY_HOME_SAVE .nvfsave copy; incompatible with R/L/P/D.' >&2
+            return 2
+        fi
+        printf 'E025 home save_sha256='
+        sha256sum < "$home_save" || return 2
+        start=(--load "$home_save")
+        export NVF_LEGACY_HOME_TIMING=1
+        export NVF_LEGACY_GPU_PASSES="${NVF_LEGACY_GPU_PASSES:-0}"
+        export NVF_LEGACY_TRANSPARENT_DETAIL="${NVF_LEGACY_TRANSPARENT_DETAIL:-$NVF_LEGACY_GPU_PASSES}"
+        export NVF_LEGACY_CREATOR_TRACE=0
+    fi
     if [[ -n "$mode" || -n "$save" ]]; then
         case "$mode" in
             R|L|P|D) ;;
@@ -57,6 +75,7 @@ main() {
         printf 'E024 comparison=%s save_sha256=' "$mode"
         sha256sum < "$save" || return 2
         start=(--load "$save")
+        export NVF_LEGACY_PREMUL_LIT=0 NVF_LEGACY_HOME_TIMING=0
         export NVF_LEGACY_DEPTH=e022 NVF_LEGACY_SEPARATE_LAND=0 NVF_LEGACY_GPU_PASSES=0
         export NVF_LEGACY_LAND=1 NVF_LEGACY_CLASSIC_LIGHT=1 NVF_LEGACY_LIT_BLEND=1
         export NVF_LEGACY_PERF_DETAIL=1 NVF_LEGACY_CREATOR_TRACE=0
@@ -71,6 +90,8 @@ main() {
     export NVF_LEGACY_TRANSPARENT_DETAIL="${NVF_LEGACY_TRANSPARENT_DETAIL:-$NVF_LEGACY_GPU_PASSES}"
     export NVF_LEGACY_FAST_FALLOFF="${NVF_LEGACY_FAST_FALLOFF:-1}"
     export NVF_RENDERER="${NVF_RENDERER:-legacy}"
+    export NVF_LEGACY_PREMUL_LIT="${NVF_LEGACY_PREMUL_LIT:-0}"
+    printf 'E025 requested premul_lit=%s home_timing=%s\n' "$NVF_LEGACY_PREMUL_LIT" "$home"
     printf 'Renderer requested: %s\n' "$NVF_RENDERER"
     printf 'Legacy options: language_plugins=%s transparent_detail=%s fast_falloff=%s\n' "$NVF_LEGACY_LANGUAGE_PLUGINS" "$NVF_LEGACY_TRANSPARENT_DETAIL" "$NVF_LEGACY_FAST_FALLOFF"
     export NVF_PLAY_SCRIPT_FUNCTIONS="$here/schemas/script/functions.json"
